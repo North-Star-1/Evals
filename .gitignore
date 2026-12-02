@@ -1,0 +1,28 @@
+# Secrets & environment
+.env
+.env.*
+!.env.example
+
+# Data & local simulator state
+/data/
+*.db
+*.sqlite
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# JS / TS / Bun
+node_modules/
+dist/
+build/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db
