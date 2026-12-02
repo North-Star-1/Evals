@@ -1,0 +1,27 @@
+{
+  "lockfileVersion": 1,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "evals-monorepo",
+    },
+    "frontend": {
+      "name": "@evals/frontend",
+      "version": "0.1.0",
+    },
+    "shared": {
+      "name": "@evals/shared",
+      "version": "0.1.0",
+      "dependencies": {
+        "zod": "^3.23.8",
+      },
+    },
+  },
+  "packages": {
+    "@evals/frontend": ["@evals/frontend@workspace:frontend"],
+
+    "@evals/shared": ["@evals/shared@workspace:shared"],
+
+    "zod": ["zod@3.25.76", "", {}, "sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ=="],
+  }
+}

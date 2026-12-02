@@ -1,0 +1,13 @@
+{
+  "name": "evals-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "shared"
+  ],
+  "scripts": {
+    "test": "bun test shared/tests",
+    "format": "bunx prettier --write \"frontend/**/*.{ts,tsx,js,json}\" \"shared/**/*.{ts,js,json}\""
+  }
+}

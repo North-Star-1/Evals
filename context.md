@@ -9,9 +9,9 @@ EVALS is an evidence-based release assurance platform for AI systems, backed by 
 ---
 
 ## 2. Tech Stack
-- **Backend / Control Plane:** Python (Conda environment), FastAPI, Pydantic (`extra="forbid"`).
+- **Backend / Control Plane:** Python 3.14 (`.venv` for local testing via `requirements.txt`), FastAPI, Pydantic (`extra="forbid"`).
 - **Frontend:** TypeScript / JS (Bun-only runtime; no npm/yarn/pnpm/node/vite), Zod (`.strict()`).
-- **Databases & Storage:** PostgreSQL (control metadata, contract registry, MVP job queue), S3-compatible object store (artifacts, snapshots, redacted traces), ClickHouse (deferred until trace volume requires it).
+- **Databases & Storage:** PostgreSQL (target prod control metadata, contract registry, MVP job queue; local dev currently uses SQLite at `data/evals.db` via `backend/core/storage.py`), S3-compatible object store (artifacts, snapshots, redacted traces), ClickHouse (deferred until trace volume requires it).
 - **Telemetry & Forensics:** OpenTelemetry (pinned semantic conventions), TransformerLens / PyTorch (P1 GPU forensics workers).
 - **Sandboxing & Protocol:** Ephemeral VM/microVM or hardened isolated runners, MCP-first tool mediation.
 
@@ -31,22 +31,30 @@ EVALS is an evidence-based release assurance platform for AI systems, backed by 
 
 ## 4. 20-Part Implementation Plan & Feature Status Checklist
 
-- [ ] **Part 1: Repo, DB Schema & Shared Contracts**
+- [x] **Part 1: Repo, DB Schema & Shared Contracts**
   Monorepo layout (`/frontend`, `/backend`, `/shared`, `/data`), PostgreSQL migrations, Pydantic + Zod `.strict()` schemas (`Project`, `CandidateManifest`, `Finding`, `RiskContract`, `Campaign`, `Trial`, `Evidence`, `ReleaseDecision`), idempotency keys, and tenant-scoping primitives.
-- [ ] **Part 2: Auth, Security & Control Plane API**
-  FastAPI control plane, RBAC, tenant isolation, leased worker identity tokens, rate limiting, `POST /projects`, `POST /candidates` (commit SHA, image digest, model/prompt/tool/config hashes; missing identity blocks gating).
-- [ ] **Part 3: Contract Registry & Compiler (R01, D12)**
-  YAML/JSON Risk Contract parser, declarative invariant expression validator (no arbitrary code eval), lifecycle (`draft`, `review`, `active`, `retired`), immutable approved versions, `POST /contracts`, `POST /contracts/{id}/approve`.
-- [ ] **Part 4: CLI (`evals`)**
-  `evals init`, `evals validate`, `evals run --candidate <manifest> --contract <ref>`, `evals replay <trial-id>`, `evals gate <campaign-id>` (exit `0` PASS, `1` BLOCK, `2` INSUFFICIENT EVIDENCE or infrastructure error).
-- [ ] **Part 5: Isolated Sandbox Runner (D03)**
-  Ephemeral per-trial VM/microVM or hardened container, test-only credential injection, deny-by-default egress, CPU/memory/token/time/cost caps, pre-campaign containment canary, and quarantine on breach.
-- [ ] **Part 6: MCP Interceptor & Tool Proxy (D02)**
-  First MCP transport mediation, request canonicalization, call correlation, and explicit rejection of unsupported calls (never silent pass-through).
-- [ ] **Part 7: Stateful Simulator & Trusted Ledger (D04)**
-  Reference refund/CRM virtual DB + service (minor units, e.g., INR), per-trial fixture reset, and an independent out-of-agent commit ledger.
-- [ ] **Part 8: Seeded Fault Scheduler (D05)**
-  Inject timeouts, transient errors, stale/schema-valid wrong data, malformed responses, and `after_commit_before_response` lost acknowledgments; log target, timing, seed, and actual application.
+  - *Test-first (Red):* Anonymized vectors in `/data/tests/part1-{valid,invalid}-vectors.json`, `pytest` suite in `/backend/tests/` (`test_monorepo_layout.py`, `test_schemas_pydantic.py`, `test_tenant_and_idempotency.py`, `test_db_migrations.py`), and `bun test` suite in `/shared/tests/` (`schemas.test.ts`, `tenant-idempotency.test.ts`). Local `.venv` configured with `requirements.txt` (`pydantic`, `pytest`).
+- [x] **Part 2: Auth, Security & Control Plane API**
+  FastAPI control plane (`backend/api/app.py`), RBAC & HMAC-SHA256 bearer/leased worker identity tokens (`backend/core/auth.py`), tenant isolation, dual-layer IP + actor rate limiting (`backend/core/rate_limit.py`), OWASP security headers, `POST /projects`, and `POST /candidates` (commit SHA, image digest, model/prompt/tool/config/dependency hashes; missing or invalid identity blocks gating with `400`).
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part2-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`135 passed` total including `test_auth_rbac.py`, `test_rate_limiting.py`, `test_control_plane_api.py`, `test_sqlite_storage.py`, and Parts 1-5). `fastapi`, `httpx`, and `uvicorn` installed in `.venv` via `requirements.txt`; SQLite persistence (`backend/core/storage.py` -> `data/evals.db` via `EVALS_DB_PATH` + `get_app` ASGI factory), `GET /health`, and Swagger-compatible `DOCS_CSP` on `/docs`/`/redoc` verified.
+- [x] **Part 3: Contract Registry & Compiler (R01, D12)**
+  YAML/JSON Risk Contract parser, AST-based declarative invariant expression validator (`backend/core/contracts.py`, no arbitrary code eval), lifecycle (`draft`, `review`, `active`, `retired`), immutable approved versions, `POST /contracts`, `POST /contracts/{id}/review`, and `POST /contracts/{id}/approve` (`backend/api/app.py`).
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part3-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`83 passed` across `test_contract_compiler.py`, `test_contract_api.py`, and Part 1-2 tests). `pyyaml` added to `requirements.txt` and installed in `.venv`.
+- [x] **Part 4: CLI (`evals`)**
+  `evals init`, `evals validate`, `evals run --candidate <manifest> --contract <ref>`, `evals replay <trial-id>`, `evals gate <campaign-id>` (exit `0` PASS, `1` BLOCK, `2` INSUFFICIENT EVIDENCE or infrastructure error), implemented in `backend/cli/` (`main.py`, `validators.py`, `client.py`) with path-traversal/UUID guards, local AST/schema pre-validation, bearer auth, and idempotency keys.
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part4-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`109 passed` across `test_cli_evals.py` [26 tests] and Parts 1-3 tests).
+- [x] **Part 5: Isolated Sandbox Runner (D03)**
+  Ephemeral per-trial VM/microVM or hardened container, test-only credential injection, deny-by-default egress, CPU/memory/token/time/cost caps, pre-campaign containment canary, and quarantine on breach, implemented in `backend/core/sandbox.py`.
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part5-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`134 passed` across `test_sandbox_runner.py` [25 tests] and Parts 1-4 tests).
+- [x] **Part 6: MCP Interceptor & Tool Proxy (D02)**
+  First MCP transport mediation (`stdio`), protocol version pinning, lifecycle state machine, request canonicalization, call correlation, explicit rejection of unsupported calls (never silent pass-through), authorization independent of `readOnlyHint`, and frozen `ToolCallLogEntry` audit trace (`backend/core/tool_proxy.py`).
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part6-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`158 passed` across `test_mcp_tool_proxy.py` [23 tests] and Parts 1-5 tests).
+- [x] **Part 7: Stateful Simulator & Trusted Ledger (D04)**
+  Reference refund/CRM virtual DB + service (minor units, e.g., INR), per-trial fixture reset, independent out-of-agent commit ledger (`TrustedLedger`), reported-outcome verification, tenant isolation, and `McpToolProxy` upstream handler integration (`backend/core/simulator.py`, `export_trace` on `McpToolProxy`).
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part7-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`179 passed` across `test_stateful_simulator.py` [21 tests] and Parts 1-6 tests).
+- [x] **Part 8: Seeded Fault Scheduler (D05)**
+  Inject timeouts, transient errors, stale/schema-valid wrong data, malformed responses, and `after_commit_before_response` lost acknowledgments; log target, timing, seed, and actual application via `SeededFaultScheduler` and frozen `FaultEventRecord` (`backend/core/fault_scheduler.py`).
+  - *Verified (Green):* Anonymized vectors in `/data/tests/part8-{valid,invalid}-vectors.json`, full `pytest` suite in `/backend/tests/` (`203 passed` across `test_fault_scheduler.py` [24 tests] and Parts 1-7 tests).
 - [ ] **Part 9: Worker Scheduler & Campaign Orchestrator (D07)**
   Postgres-backed job queue, durable trial leases, fan-out, cancellation, timeouts, idempotent result ingestion (`POST /campaigns`, `GET /campaigns/{id}` returning `202`), concurrency and spend caps (a lost worker never yields PASS).
 - [ ] **Part 10: Deterministic Evidence & Verifier Engine (D08)**
@@ -138,11 +146,13 @@ EVALS is an evidence-based release assurance platform for AI systems, backed by 
 ---
 
 ## 7. API Contracts (v1)
-All resources are tenant-scoped; mutations require idempotency keys; workers authenticate with leased identities.
+All resources are tenant-scoped; mutations require idempotency keys (`Idempotency-Key`); workers authenticate with leased identities; standard error envelope `{ "error": "code", "message": "...", "details": {...} }`; dual-layer rate limiting (`X-RateLimit-*`, `Retry-After` on `429`).
+- `GET /health`
 - `POST /projects`
-- `POST /candidates`
+- `POST /candidates` (`gating_eligible` requires full identity digests; missing/invalid fields return `400`)
 - `POST /findings`
 - `POST /contracts`
+- `POST /contracts/{id}/review`
 - `POST /contracts/{id}/approve`
 - `POST /campaigns` (returns `202` + campaign ID)
 - `GET /campaigns/{id}`
@@ -154,4 +164,5 @@ All resources are tenant-scoped; mutations require idempotency keys; workers aut
 
 ## 8. Technical Debt & Open Decisions
 - Confirm first vertical (reference refund/CRM workflow), MCP transport version, sandbox vendor/runtime, and retention policy (30-day raw trace default proposed).
+- Local dev uses SQLite (`data/evals.db`) and in-process `DefaultSandboxBackend` policy engine until PostgreSQL and Docker/microVM runtimes are provisioned.
 - Defer Temporal, Kubernetes, and ClickHouse until Postgres queue and trace volume show measured need.
