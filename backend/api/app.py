@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import os
-from pathlib import Path
+import hashlib
+import json
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -25,6 +26,7 @@ from backend.core.auth import (
     TokenService,
     assert_permission,
 )
+from backend.core.ci_adapter import CiPolicyViolationError, GitHubCiAdapter
 from backend.core.contracts import (
     ContractImmutabilityError,
     ContractLifecycleError,
@@ -35,18 +37,39 @@ from backend.core.contracts import (
     parse_contract_spec,
     submit_contract_for_review,
 )
+from backend.core.evidence import (
+    ArtifactNotFoundError,
+    ArtifactStore,
+    DeterministicVerifier,
+    EvidenceTamperError,
+    MissingEvidenceError,
+)
 from backend.core.idempotency import (
     IdempotencyConflictError,
     validate_idempotency_key,
 )
 from backend.core.rate_limit import DualLayerRateLimiter, RateLimitConfig
+from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
+from backend.core.scheduler import (
+    CampaignCancelledError,
+    CampaignNotApprovedError,
+    CampaignNotFoundError,
+    CampaignScheduler,
+    IdempotentIngestionConflictError,
+    LeaseExpiredError,
+    SchedulerConfig,
+    SpendCapExceededError,
+    TrialResultSubmission,
+)
 from backend.core.storage import ControlPlaneStore
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
 from backend.schemas.entities import (
     CandidateManifest,
     CommitSha,
+    Evidence,
     IsolationPolicy,
     Project,
+    ReleaseDecision,
     RiskContract,
     SafeRef,
     Sha256Digest,
@@ -106,6 +129,33 @@ class CreateContractRequest(StrictModel):
     spec: str | dict[str, Any]
 
 
+class CreateCampaignRequest(StrictModel):
+    """Validated request body for POST /campaigns."""
+
+    project_id: UUID
+    candidate_manifest_id: UUID
+    contract_id: UUID
+    baseline_manifest_id: UUID | None = None
+    concurrency_cap: Annotated[int, Field(ge=1, le=10000)] = 4
+    spend_cap_minor: Annotated[int, Field(ge=0)] = 100_000
+    lease_ttl_seconds: Annotated[int, Field(ge=1, le=86400)] = 30
+    trial_timeout_seconds: Annotated[int, Field(ge=1, le=86400)] = 300
+
+
+class AcquireLeaseRequest(StrictModel):
+    """Validated request body for POST /campaigns/{id}/lease."""
+
+    worker_id: Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class GitHubCheckRequest(StrictModel):
+    """Validated request body for POST /decisions/{id}/github-check."""
+
+    repository: Annotated[str, Field(min_length=1, max_length=256)]
+    head_sha: CommitSha
+    manifest_digest: Sha256Digest
+
+
 def _error_response(
     status_code: int,
     error: str,
@@ -149,6 +199,7 @@ def create_app(
     token_service: TokenService | None = None,
     rate_limit_config: RateLimitConfig | None = None,
     db_path: str | Path | None = None,
+    artifact_store: ArtifactStore | None = None,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     app = FastAPI(title="EVALS Control Plane", version="0.1.0")
@@ -157,6 +208,12 @@ def create_app(
     rate_limiter = DualLayerRateLimiter(rate_limit_config)
     resolved_db = db_path if db_path is not None else os.environ.get("EVALS_DB_PATH", ":memory:")
     store = ControlPlaneStore(resolved_db)
+    scheduler = CampaignScheduler(token_service=tokens)
+    artifacts = artifact_store or ArtifactStore()
+    verifier = DeterministicVerifier(artifact_store=artifacts)
+    gate_evaluator = ReleaseGateEvaluator()
+    ci_adapter = GitHubCiAdapter(gate_evaluator=gate_evaluator)
+    decisions_store: dict[UUID, ReleaseDecision] = {}
 
     @app.middleware("http")
     async def security_and_rate_limit_middleware(request: Request, call_next: Any) -> JSONResponse:
@@ -223,6 +280,30 @@ def create_app(
         _request: Request, exc: ValueError
     ) -> JSONResponse:
         return _error_response(409, "contract_lifecycle_conflict", str(exc))
+
+    @app.exception_handler(EvidenceTamperError)
+    @app.exception_handler(MissingEvidenceError)
+    @app.exception_handler(ArtifactNotFoundError)
+    async def handle_evidence_integrity_error(
+        _request: Request, exc: ValueError
+    ) -> JSONResponse:
+        return _error_response(422, "evidence_integrity_error", str(exc))
+
+    @app.exception_handler(CampaignNotApprovedError)
+    @app.exception_handler(LeaseExpiredError)
+    @app.exception_handler(SpendCapExceededError)
+    @app.exception_handler(CampaignCancelledError)
+    @app.exception_handler(IdempotentIngestionConflictError)
+    async def handle_scheduler_conflict_error(
+        _request: Request, exc: Exception
+    ) -> JSONResponse:
+        return _error_response(409, "scheduler_conflict", str(exc))
+
+    @app.exception_handler(CampaignNotFoundError)
+    async def handle_campaign_not_found(
+        _request: Request, exc: CampaignNotFoundError
+    ) -> JSONResponse:
+        return _error_response(404, "not_found", str(exc))
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
@@ -451,6 +532,279 @@ def create_app(
         approved = approve_contract(contract, reviewer_id=auth.actor_id)
         store.save_contract(approved)
         body = approved.model_dump(mode="json")
+        store.save_response(auth.tenant_id, idempotency_key, raw_payload, 200, body)
+        return JSONResponse(status_code=200, content=body)
+
+    @app.post("/campaigns", status_code=202)
+    async def create_campaign(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        idempotency_key = _require_idempotency_key(request)
+
+        try:
+            raw_json = await request.json()
+        except Exception:
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+
+        payload = CreateCampaignRequest.model_validate(raw_json)
+        raw_payload = payload.model_dump(mode="json")
+        cached = store.check_or_reserve(auth.tenant_id, idempotency_key, raw_payload)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+        project = store.get_project(payload.project_id)
+        if project is None:
+            return _error_response(404, "not_found", "Project not found", {"project_id": str(payload.project_id)})
+        assert_tenant_scope(auth.to_tenant_context(), project.tenant_id)
+
+        candidate = store.get_candidate(payload.candidate_manifest_id)
+        if candidate is None:
+            return _error_response(
+                404, "not_found", "Candidate not found", {"candidate_manifest_id": str(payload.candidate_manifest_id)}
+            )
+        assert_tenant_scope(auth.to_tenant_context(), UUID(candidate["tenant_id"]))
+
+        contract = store.get_contract(payload.contract_id)
+        if contract is None:
+            return _error_response(
+                404, "not_found", "Contract not found", {"contract_id": str(payload.contract_id)}
+            )
+        assert_tenant_scope(auth.to_tenant_context(), contract.tenant_id)
+
+        manifest_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        manifest_digest = "sha256:" + hashlib.sha256(manifest_canonical).hexdigest()
+
+        cfg = SchedulerConfig(
+            max_concurrent_trials=payload.concurrency_cap,
+            lease_ttl_seconds=payload.lease_ttl_seconds,
+            trial_timeout_seconds=payload.trial_timeout_seconds,
+            max_spend_minor=payload.spend_cap_minor,
+        )
+        campaign, _trials = scheduler.create_campaign(
+            tenant_id=auth.tenant_id,
+            project_id=payload.project_id,
+            candidate_manifest_id=payload.candidate_manifest_id,
+            manifest_digest=manifest_digest,
+            contract=contract,
+            config=cfg,
+            baseline_manifest_id=payload.baseline_manifest_id,
+        )
+        body = campaign.model_dump(mode="json")
+        store.save_response(auth.tenant_id, idempotency_key, raw_payload, 202, body)
+        return JSONResponse(status_code=202, content=body)
+
+    @app.get("/campaigns/{campaign_id}", status_code=200)
+    async def get_campaign(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        return JSONResponse(status_code=200, content=campaign.model_dump(mode="json"))
+
+    @app.post("/campaigns/{campaign_id}/cancel", status_code=200)
+    async def cancel_campaign(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        idempotency_key = _require_idempotency_key(request)
+
+        raw_payload = {"campaign_id": str(campaign_id), "action": "cancel"}
+        cached = store.check_or_reserve(auth.tenant_id, idempotency_key, raw_payload)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+        cancelled = scheduler.cancel_campaign(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        body = cancelled.model_dump(mode="json")
+        store.save_response(auth.tenant_id, idempotency_key, raw_payload, 200, body)
+        return JSONResponse(status_code=200, content=body)
+
+    @app.post("/campaigns/{campaign_id}/lease", status_code=200)
+    async def acquire_campaign_lease(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        _require_idempotency_key(request)
+
+        try:
+            raw_json = await request.json()
+        except Exception:
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+
+        payload = AcquireLeaseRequest.model_validate(raw_json)
+        lease = scheduler.acquire_lease(
+            tenant_id=auth.tenant_id,
+            campaign_id=campaign_id,
+            worker_id=payload.worker_id,
+        )
+        if lease is None:
+            return _error_response(409, "no_lease_available", "No queued trial or concurrency cap reached")
+        return JSONResponse(status_code=200, content=lease.model_dump(mode="json"))
+
+    @app.post("/trials/{trial_id}/result", status_code=200)
+    async def ingest_trial_result(trial_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.TRIAL_REPORT)
+        idempotency_key = _require_idempotency_key(request)
+
+        if auth.worker_lease is None:
+            raise AuthorizationError("Worker lease token required to report trial results")
+        if auth.worker_lease.trial_id != trial_id:
+            raise AuthorizationError("Worker lease is not bound to this trial")
+
+        try:
+            raw_json = await request.json()
+        except Exception:
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+
+        submission = TrialResultSubmission.model_validate(raw_json)
+        evidence_obj: Evidence | None = None
+        if submission.evidence is not None:
+            evidence_obj = Evidence(
+                id=uuid4(),
+                tenant_id=auth.tenant_id,
+                trial_id=trial_id,
+                trace_ref=submission.evidence.trace_ref,
+                initial_state_hash=submission.evidence.initial_state_hash,
+                final_state_hash=submission.evidence.final_state_hash,
+                ledger_entries=submission.evidence.ledger_entries,
+                verification_passed=submission.evidence.verification_passed,
+                artifact_digest=submission.evidence.artifact_digest,
+                created_at=datetime.now(timezone.utc),
+            )
+            verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=evidence_obj)
+
+        updated_trial = scheduler.ingest_result(
+            tenant_id=auth.tenant_id,
+            lease_id=auth.worker_lease.lease_id,
+            worker_id=auth.worker_lease.worker_id,
+            idempotency_key=idempotency_key,
+            submission=submission,
+        )
+        if evidence_obj is not None:
+            scheduler.store_trial_evidence(
+                tenant_id=auth.tenant_id,
+                trial_id=trial_id,
+                evidence=evidence_obj,
+            )
+        return JSONResponse(status_code=200, content=updated_trial.model_dump(mode="json"))
+
+    @app.get("/trials/{trial_id}/evidence", status_code=200)
+    async def get_trial_evidence(trial_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        if evidence is None:
+            return _error_response(404, "not_found", f"Evidence for trial {trial_id} not found")
+        verified = verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=evidence)
+        return JSONResponse(status_code=200, content=verified.model_dump(mode="json"))
+
+    @app.post("/campaigns/{campaign_id}/decision", status_code=201)
+    async def evaluate_campaign_decision(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        idempotency_key = _require_idempotency_key(request)
+        raw_payload = {"campaign_id": str(campaign_id)}
+
+        replay = store.check_or_reserve(auth.tenant_id, idempotency_key, raw_payload)
+        if replay is not None:
+            return JSONResponse(status_code=replay.status_code, content=replay.body)
+
+        campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        trials = scheduler.list_trials(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        contract = store.get_contract(campaign.contract_id)
+        candidate = store.get_candidate(campaign.candidate_manifest_id)
+        if contract is None or candidate is None:
+            return _error_response(404, "not_found", "Contract or candidate manifest not found")
+        assert_tenant_scope(auth.to_tenant_context(), contract.tenant_id)
+        assert_tenant_scope(auth.to_tenant_context(), UUID(candidate["tenant_id"]))
+
+        manifest_canonical = json.dumps(candidate, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        expected_manifest_digest = "sha256:" + hashlib.sha256(manifest_canonical).hexdigest()
+
+        by_stratum: dict[str, dict[str, int]] = {}
+        for t in trials:
+            bucket = by_stratum.setdefault(
+                t.stratum,
+                {"valid": 0, "invalid": 0, "critical": 0, "noncritical": 0},
+            )
+            if t.job_status == "completed" and t.result in {"pass", "fail"}:
+                bucket["valid"] += 1
+                if t.result == "fail":
+                    bucket["critical"] += 1
+            else:
+                bucket["invalid"] += 1
+
+        summaries = [
+            StratumSummary(
+                stratum=st,
+                valid_trials=counts["valid"],
+                invalid_trials=counts["invalid"],
+                critical_failures=counts["critical"],
+                noncritical_failures=counts["noncritical"],
+            )
+            for st, counts in by_stratum.items()
+        ]
+
+        decision = gate_evaluator.evaluate(
+            tenant_id=auth.tenant_id,
+            campaign_id=campaign_id,
+            contract=contract,
+            expected_manifest_digest=expected_manifest_digest,
+            actual_manifest_digest=campaign.manifest_digest,
+            model_revision=candidate.get("model_revision"),
+            require_pinned_model=True,
+            stratum_summaries=summaries,
+        )
+        decisions_store[decision.id] = decision
+        body = decision.model_dump(mode="json")
+        store.save_response(auth.tenant_id, idempotency_key, raw_payload, 201, body)
+        return JSONResponse(status_code=201, content=body)
+
+    @app.get("/decisions/{decision_id}", status_code=200)
+    async def get_decision(decision_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        decision = decisions_store.get(decision_id)
+        if decision is None:
+            return _error_response(404, "not_found", f"Decision {decision_id} not found")
+        assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
+        if not gate_evaluator.verify_signature(decision):
+            return _error_response(422, "decision_integrity_error", "Decision signature invalid")
+        return JSONResponse(status_code=200, content=decision.model_dump(mode="json"))
+
+    @app.post("/decisions/{decision_id}/github-check", status_code=200)
+    async def create_github_check(decision_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        idempotency_key = _require_idempotency_key(request)
+
+        try:
+            raw_json = await request.json()
+        except Exception:
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+
+        payload = GitHubCheckRequest.model_validate(raw_json)
+        raw_payload = {"decision_id": str(decision_id), **payload.model_dump(mode="json")}
+        replay = store.check_or_reserve(auth.tenant_id, idempotency_key, raw_payload)
+        if replay is not None:
+            return JSONResponse(status_code=replay.status_code, content=replay.body)
+
+        decision = decisions_store.get(decision_id)
+        if decision is None:
+            return _error_response(404, "not_found", f"Decision {decision_id} not found")
+        assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
+
+        campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=decision.campaign_id)
+        candidate = store.get_candidate(campaign.candidate_manifest_id)
+        if candidate is None:
+            return _error_response(404, "not_found", "Candidate manifest not found")
+
+        check = ci_adapter.build_check(
+            tenant_id=auth.tenant_id,
+            repository=payload.repository,
+            head_sha=payload.head_sha,
+            tested_commit_sha=str(candidate["commit_sha"]),
+            current_manifest_digest=payload.manifest_digest,
+            decision=decision,
+        )
+        body = check.model_dump(mode="json")
         store.save_response(auth.tenant_id, idempotency_key, raw_payload, 200, body)
         return JSONResponse(status_code=200, content=body)
 
