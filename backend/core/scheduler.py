@@ -223,6 +223,16 @@ class CampaignScheduler:
         _check_tenant(tenant_id, campaign.tenant_id)
         return campaign
 
+    def campaign_monitor(self, *, tenant_id: UUID, campaign_id: UUID) -> dict[str, Any]:
+        self.get_campaign(tenant_id=tenant_id, campaign_id=campaign_id)
+        with self._lock:
+            return {
+                **self._campaigns[campaign_id].model_dump(mode="json"),
+                "spend_minor": self._campaign_spend[campaign_id],
+                "spend_cap_minor": self._configs[campaign_id].max_spend_minor,
+                "stop_reason": self._campaign_stop_reason.get(campaign_id),
+            }
+
     def list_trials(self, *, tenant_id: UUID, campaign_id: UUID) -> list[Trial]:
         """Return all trials belonging to a tenant-scoped campaign."""
         self.get_campaign(tenant_id=tenant_id, campaign_id=campaign_id)
