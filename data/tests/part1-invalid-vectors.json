@@ -1,0 +1,13 @@
+{
+  "extra_field_injection": {
+    "unexpected": true
+  },
+  "invalid_commit_sha": "bad",
+  "invalid_sha256_digest": "bad",
+  "invalid_access_mode": "unknown",
+  "invalid_contract_status": "approved",
+  "negative_minor_amount": -1,
+  "float_minor_amount": 1.5,
+  "invalid_decision_status": "OK",
+  "path_traversal_ref": "../secret"
+}

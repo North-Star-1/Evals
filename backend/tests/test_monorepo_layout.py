@@ -5,6 +5,7 @@ Module: backend.tests.test_monorepo_layout
 """
 
 from pathlib import Path
+import subprocess
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
@@ -19,6 +20,25 @@ def test_required_top_level_directories_exist() -> None:
 def test_data_tests_directory_exists() -> None:
     """Verify /data/tests exists for anonymized test vectors."""
     assert (ROOT_DIR / "data" / "tests").is_dir()
+
+
+def test_test_vectors_are_available_and_not_gitignored() -> None:
+    """A fresh checkout must retain every required synthetic vector file."""
+    paths = [f"data/tests/part{part}-{kind}-vectors.json"
+             for part in range(1, 14) for kind in ("valid", "invalid")]
+    for path in paths:
+        assert (ROOT_DIR / path).is_file(), f"Missing test vector: {path}"
+    result = subprocess.run(
+        ["git", "check-ignore", "--no-index", *paths], cwd=ROOT_DIR,
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 1, result.stdout + result.stderr
+    state = subprocess.run(
+        ["git", "check-ignore", "--no-index", "data/evals.db", "data/private.json"],
+        cwd=ROOT_DIR, capture_output=True, text=True,
+    )
+    assert state.returncode == 0
+    assert set(state.stdout.splitlines()) == {"data/evals.db", "data/private.json"}
 
 
 def test_env_example_and_dependency_manifests_exist() -> None:

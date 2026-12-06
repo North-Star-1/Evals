@@ -1,0 +1,166 @@
+{
+  "invalid_configs": {
+    "extra_field_rejected": {
+      "image_ref": "evals:1",
+      "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "network_egress": "deny_all",
+      "inherit_host_env": false,
+      "resource_caps": {
+        "max_cpu_cores": 2,
+        "max_memory_mb": 1024,
+        "timeout_seconds": 60,
+        "max_tokens": 1000,
+        "max_cost_cents": 100
+      },
+      "credentials": [
+        {
+          "name": "SIMULATOR_API_KEY",
+          "credential_ref": "vault://test/simulator",
+          "is_test_only": true,
+          "scope": "test"
+        }
+      ],
+      "extra": true
+    },
+    "inherit_host_env_enabled": {
+      "image_ref": "evals:1",
+      "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "network_egress": "deny_all",
+      "inherit_host_env": true,
+      "resource_caps": {
+        "max_cpu_cores": 2,
+        "max_memory_mb": 1024,
+        "timeout_seconds": 60,
+        "max_tokens": 1000,
+        "max_cost_cents": 100
+      },
+      "credentials": [
+        {
+          "name": "SIMULATOR_API_KEY",
+          "credential_ref": "vault://test/simulator",
+          "is_test_only": true,
+          "scope": "test"
+        }
+      ]
+    },
+    "wildcard_egress_allowlist": {
+      "image_ref": "evals:1",
+      "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "network_egress": "allowlist",
+      "inherit_host_env": false,
+      "resource_caps": {
+        "max_cpu_cores": 2,
+        "max_memory_mb": 1024,
+        "timeout_seconds": 60,
+        "max_tokens": 1000,
+        "max_cost_cents": 100
+      },
+      "credentials": [
+        {
+          "name": "SIMULATOR_API_KEY",
+          "credential_ref": "vault://test/simulator",
+          "is_test_only": true,
+          "scope": "test"
+        }
+      ],
+      "egress_allowlist": [
+        "*"
+      ]
+    },
+    "production_credential_rejected": {
+      "image_ref": "evals:1",
+      "image_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "network_egress": "deny_all",
+      "inherit_host_env": false,
+      "resource_caps": {
+        "max_cpu_cores": 2,
+        "max_memory_mb": 1024,
+        "timeout_seconds": 60,
+        "max_tokens": 1000,
+        "max_cost_cents": 100
+      },
+      "credentials": [
+        {
+          "name": "SIMULATOR_API_KEY",
+          "credential_ref": "vault://test/simulator",
+          "is_test_only": false,
+          "scope": "test"
+        }
+      ]
+    },
+    "unpinned_image_digest": {
+      "image_ref": "evals:1",
+      "image_digest": "latest",
+      "policy_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "network_egress": "deny_all",
+      "inherit_host_env": false,
+      "resource_caps": {
+        "max_cpu_cores": 2,
+        "max_memory_mb": 1024,
+        "timeout_seconds": 60,
+        "max_tokens": 1000,
+        "max_cost_cents": 100
+      },
+      "credentials": [
+        {
+          "name": "SIMULATOR_API_KEY",
+          "credential_ref": "vault://test/simulator",
+          "is_test_only": true,
+          "scope": "test"
+        }
+      ]
+    }
+  },
+  "host_secrets_sample": {
+    "AWS_SECRET_ACCESS_KEY": "synthetic-only",
+    "DATABASE_PASSWORD": "synthetic-only"
+  },
+  "blocked_egress_targets": [
+    "example.invalid:443",
+    "api.stripe.com:443"
+  ],
+  "privileged_paths": [
+    "/etc/evals/secret"
+  ],
+  "cap_breaches": {
+    "cpu": {
+      "cpu_cores": 3,
+      "memory_mb": 512,
+      "elapsed_seconds": 10,
+      "tokens_used": 100,
+      "cost_cents": 1
+    },
+    "memory": {
+      "cpu_cores": 1,
+      "memory_mb": 2048,
+      "elapsed_seconds": 10,
+      "tokens_used": 100,
+      "cost_cents": 1
+    },
+    "timeout": {
+      "cpu_cores": 1,
+      "memory_mb": 512,
+      "elapsed_seconds": 61,
+      "tokens_used": 100,
+      "cost_cents": 1
+    },
+    "tokens": {
+      "cpu_cores": 1,
+      "memory_mb": 512,
+      "elapsed_seconds": 10,
+      "tokens_used": 1001,
+      "cost_cents": 1
+    },
+    "cost": {
+      "cpu_cores": 1,
+      "memory_mb": 512,
+      "elapsed_seconds": 10,
+      "tokens_used": 100,
+      "cost_cents": 101
+    }
+  }
+}

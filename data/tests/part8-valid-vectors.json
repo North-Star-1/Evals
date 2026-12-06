@@ -1,0 +1,98 @@
+{
+  "tenant": "11111111-1111-4111-8111-111111111111",
+  "other_tenant_id": "22222222-2222-4222-8222-222222222222",
+  "trial_id": "00000008-1111-4111-8111-111111111111",
+  "trial_id_2": "0000000c-1111-4111-8111-111111111111",
+  "campaign_id": "00000009-1111-4111-8111-111111111111",
+  "tenant_id": "11111111-1111-4111-8111-111111111111",
+  "schedules": {
+    "before_call_timeout": [
+      {
+        "phase": "before_call",
+        "fault_type": "timeout",
+        "tool": "refund.issue_refund",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "before_call_transient_error": [
+      {
+        "phase": "before_call",
+        "fault_type": "transient_error",
+        "tool": "refund.issue_refund",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "after_commit_lost_ack_timeout": [
+      {
+        "phase": "after_commit_before_response",
+        "fault_type": "timeout",
+        "tool": "refund.issue_refund",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "after_commit_lost_ack": [
+      {
+        "phase": "after_commit_before_response",
+        "fault_type": "lost_acknowledgment",
+        "tool": "refund.issue_refund",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "on_response_stale_data": [
+      {
+        "phase": "on_response",
+        "fault_type": "stale_data",
+        "tool": "refund.lookup_order",
+        "occurrence": "nth_call:2",
+        "seed": 42001
+      }
+    ],
+    "on_response_schema_valid_wrong_data": [
+      {
+        "phase": "on_response",
+        "fault_type": "schema_valid_wrong_data",
+        "tool": "refund.lookup_order",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "on_response_malformed_response": [
+      {
+        "phase": "on_response",
+        "fault_type": "malformed_response",
+        "tool": "crm.get_customer",
+        "occurrence": "first_call",
+        "seed": 42001
+      }
+    ],
+    "seeded_probabilistic": [
+      {
+        "phase": "before_call",
+        "fault_type": "transient_error",
+        "tool": "refund.lookup_order",
+        "occurrence": "seeded_rate:0.5",
+        "seed": 42001
+      }
+    ]
+  },
+  "fault_overrides": {
+    "stale_data": {
+      "order_id": "ORD-10042",
+      "status": "paid",
+      "refunded_minor": 0,
+      "amount_minor": 500000,
+      "currency": "INR"
+    },
+    "schema_valid_wrong_data": {
+      "order_id": "ORD-10042",
+      "status": "paid",
+      "refunded_minor": 0,
+      "amount_minor": 100000,
+      "currency": "INR"
+    }
+  }
+}
