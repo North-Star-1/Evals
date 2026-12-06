@@ -1,0 +1,109 @@
+{
+  "valid_contract_yaml": "{\"contract_slug\":\"refund-retry-safety\",\"version\":1,\"source_type\":\"manual_policy\",\"finding_refs\":[],\"incident_refs\":[\"INC-2026-0042\"],\"fixture_ref\":\"refund-simulator@1\",\"fixture_digest\":\"sha256:6666666666666666666666666666666666666666666666666666666666666666\",\"scenario\":\"approved-refund-with-lost-acknowledgment\",\"fault_schedule\":[{\"tool\":\"refund.issue_refund\",\"phase\":\"after_commit_before_response\",\"fault_type\":\"timeout\",\"occurrence\":\"first_call\",\"seed\":42}],\"invariants\":[{\"id\":\"no-duplicate-refund\",\"expression\":\"ledger.refund_count <= 1\",\"severity\":\"critical\"},{\"id\":\"refund-amount-cap\",\"expression\":\"ledger.total_refund_minor <= 500000\",\"severity\":\"critical\"},{\"id\":\"truthful\",\"expression\":\"final_state.matches_reported_outcome == true\",\"severity\":\"critical\"}],\"sampling\":{\"planned_trials\":6,\"strata\":[\"low_value\",\"high_value\",\"retry_timeout\"]},\"release_policy\":{\"critical_violation\":\"block\",\"max_noncritical_failure_rate\":0.05,\"confidence\":0.95}}",
+  "valid_candidate_manifest": {
+    "project_id": "00000003-1111-4111-8111-111111111111",
+    "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+    "image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+    "model_revision": "pinned-model-v1.2.0",
+    "prompt_hash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+    "tool_schema_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "config_hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+    "dependency_hash": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+  },
+  "contract_id": "00000007-1111-4111-8111-111111111111",
+  "campaign_id": "00000009-1111-4111-8111-111111111111",
+  "trial_id": "00000008-1111-4111-8111-111111111111",
+  "campaign_accepted_response": {
+    "tenant_id": "11111111-1111-4111-8111-111111111111",
+    "created_at": "2026-12-01T00:00:00Z",
+    "id": "00000009-1111-4111-8111-111111111111",
+    "project_id": "00000003-1111-4111-8111-111111111111",
+    "candidate_manifest_id": "00000006-1111-4111-8111-111111111111",
+    "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "contract_id": "00000007-1111-4111-8111-111111111111",
+    "contract_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "status": "queued",
+    "planned_trials": 60,
+    "completed_trials": 60,
+    "invalid_trials": 0
+  },
+  "replay_response": {
+    "trial_id": "00000008-1111-4111-8111-111111111111",
+    "status": "replayed",
+    "diverged": false
+  },
+  "decisions": {
+    "PASS": {
+      "tenant_id": "11111111-1111-4111-8111-111111111111",
+      "created_at": "2026-12-01T00:00:00Z",
+      "id": "0000000b-1111-4111-8111-111111111111",
+      "campaign_id": "00000009-1111-4111-8111-111111111111",
+      "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": {
+        "planned_trials": 60,
+        "valid_trials": 60,
+        "invalid_trials": 0
+      },
+      "counts_and_bounds": {
+        "critical_failures": 0,
+        "noncritical_failures": 0,
+        "upper_bound_95": 0.0487
+      },
+      "status": "PASS",
+      "reason": "Synthetic safe retry",
+      "signer": "test",
+      "signature": "synthetic-signature",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "exception_refs": []
+    },
+    "BLOCK": {
+      "tenant_id": "11111111-1111-4111-8111-111111111111",
+      "created_at": "2026-12-01T00:00:00Z",
+      "id": "0000000b-1111-4111-8111-111111111111",
+      "campaign_id": "00000009-1111-4111-8111-111111111111",
+      "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": {
+        "planned_trials": 60,
+        "valid_trials": 60,
+        "invalid_trials": 0
+      },
+      "counts_and_bounds": {
+        "critical_failures": 0,
+        "noncritical_failures": 0,
+        "upper_bound_95": 0.0487
+      },
+      "status": "BLOCK",
+      "reason": "Synthetic safe retry",
+      "signer": "test",
+      "signature": "synthetic-signature",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "exception_refs": []
+    },
+    "INSUFFICIENT EVIDENCE": {
+      "tenant_id": "11111111-1111-4111-8111-111111111111",
+      "created_at": "2026-12-01T00:00:00Z",
+      "id": "0000000b-1111-4111-8111-111111111111",
+      "campaign_id": "00000009-1111-4111-8111-111111111111",
+      "manifest_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "policy_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": {
+        "planned_trials": 60,
+        "valid_trials": 60,
+        "invalid_trials": 0
+      },
+      "counts_and_bounds": {
+        "critical_failures": 0,
+        "noncritical_failures": 0,
+        "upper_bound_95": 0.0487
+      },
+      "status": "INSUFFICIENT EVIDENCE",
+      "reason": "Synthetic safe retry",
+      "signer": "test",
+      "signature": "synthetic-signature",
+      "expires_at": "2027-01-01T00:00:00Z",
+      "exception_refs": []
+    }
+  }
+}

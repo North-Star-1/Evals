@@ -197,6 +197,8 @@ All resources are tenant-scoped; mutations require idempotency keys (`Idempotenc
 ---
 
 ## 8. Technical Debt & Open Decisions
+- Latest complete verification: 393 backend tests, 48 frontend tests, and 24 shared TypeScript tests pass. One existing Starlette/httpx deprecation warning remains.
+- Full-suite repair (2026-12-06): `/data/` was entirely ignored and Parts 1–8 vectors were absent from both the checkout and available Git history. Reconstructed synthetic positive/negative JSON vectors from existing test contracts without skipping or weakening assertions. Exempted only `data/tests/*.json` from data ignores, exposing existing Parts 9–13 vectors for version control. Added a regression check for fixture availability and ignore rules. Shared Zod upgraded to `^4.6.7` after npm audit reported GHSA-mrhx-c7xc-m3w5; locked dependency audit is clean. Full backend, frontend, and shared suites verified; see README for commands. These tests do not validate real container containment, candidate worker deployment, cloud persistence, or actual model/GPU execution.
 - Confirm first vertical (reference refund/CRM workflow), MCP transport version, sandbox vendor/runtime, and retention policy (30-day raw trace default proposed).
 - Local dev uses SQLite (`data/evals.db`) and in-process `DefaultSandboxBackend` policy engine until PostgreSQL and Docker/microVM runtimes are provisioned.
 - Defer Temporal, Kubernetes, and ClickHouse until Postgres queue and trace volume show measured need.

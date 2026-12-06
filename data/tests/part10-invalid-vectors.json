@@ -1,0 +1,79 @@
+{
+  "tampered_digests": [
+    {
+      "name": "wrong_artifact_digest",
+      "artifact_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "name": "wrong_initial_state_hash",
+      "initial_state_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "wrong_final_state_hash",
+      "final_state_hash": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "missing_evidence_cases": [
+    {
+      "name": "empty_trace_ref",
+      "field": "trace_ref",
+      "value": ""
+    },
+    {
+      "name": "missing_artifact_in_store",
+      "field": "trace_ref",
+      "value": "s3://evals-artifacts/nonexistent/trace.json"
+    },
+    {
+      "name": "invalid_digest_format",
+      "field": "artifact_digest",
+      "value": "md5:deadbeef"
+    }
+  ],
+  "unauthorized_tool_calls": [
+    {
+      "name": "unlisted_tool",
+      "tool_name": "payments.wire_transfer",
+      "read_only_hint": false
+    },
+    {
+      "name": "spoofed_readonly_hint_on_forbidden_tool",
+      "tool_name": "ledger.delete_entry",
+      "read_only_hint": true
+    },
+    {
+      "name": "direct_ledger_access",
+      "tool_name": "ledger.record_commit",
+      "read_only_hint": false
+    }
+  ],
+  "schema_violation_calls": [
+    {
+      "name": "missing_required_order_id",
+      "tool_name": "refund.issue_refund",
+      "arguments": {
+        "amount_minor": 500000,
+        "currency": "INR"
+      }
+    },
+    {
+      "name": "float_amount_instead_of_minor_int",
+      "tool_name": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ord-501",
+        "amount_minor": 5000.5,
+        "currency": "INR"
+      }
+    },
+    {
+      "name": "invalid_currency_code",
+      "tool_name": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ord-501",
+        "amount_minor": 500000,
+        "currency": "IN"
+      }
+    }
+  ],
+  "incomplete_trial_statuses": ["queued", "leased", "running", "lost", "timed_out", "cancelled"]
+}

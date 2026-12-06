@@ -1,0 +1,59 @@
+{
+  "unapproved_contract_statuses": ["draft", "review", "retired"],
+  "invalid_scheduler_configs": [
+    {
+      "name": "zero_concurrency",
+      "max_concurrent_trials": 0,
+      "lease_ttl_seconds": 30,
+      "trial_timeout_seconds": 120,
+      "max_spend_minor": 1000
+    },
+    {
+      "name": "negative_spend_cap",
+      "max_concurrent_trials": 2,
+      "lease_ttl_seconds": 30,
+      "trial_timeout_seconds": 120,
+      "max_spend_minor": -100
+    },
+    {
+      "name": "zero_lease_ttl",
+      "max_concurrent_trials": 2,
+      "lease_ttl_seconds": 0,
+      "trial_timeout_seconds": 120,
+      "max_spend_minor": 1000
+    },
+    {
+      "name": "zero_trial_timeout",
+      "max_concurrent_trials": 2,
+      "lease_ttl_seconds": 30,
+      "trial_timeout_seconds": 0,
+      "max_spend_minor": 1000
+    }
+  ],
+  "invalid_campaign_requests": [
+    {
+      "name": "zero_concurrency_cap",
+      "concurrency_cap": 0,
+      "spend_cap_minor": 1000
+    },
+    {
+      "name": "negative_spend_cap",
+      "concurrency_cap": 2,
+      "spend_cap_minor": -1
+    }
+  ],
+  "invalid_trial_results": [
+    {
+      "name": "invalid_result_status",
+      "result": "unknown_status",
+      "fault_applied": true,
+      "spend_minor": 100
+    },
+    {
+      "name": "negative_spend",
+      "result": "pass",
+      "fault_applied": true,
+      "spend_minor": -50
+    }
+  ]
+}

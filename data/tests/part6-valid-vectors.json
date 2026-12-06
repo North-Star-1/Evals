@@ -1,0 +1,119 @@
+{
+  "tenant": "11111111-1111-4111-8111-111111111111",
+  "other_tenant_id": "22222222-2222-4222-8222-222222222222",
+  "trial_id": "00000008-1111-4111-8111-111111111111",
+  "trial_id_2": "0000000c-1111-4111-8111-111111111111",
+  "campaign_id": "00000009-1111-4111-8111-111111111111",
+  "tenant_id": "11111111-1111-4111-8111-111111111111",
+  "proxy_config": {
+    "transport": "stdio",
+    "pinned_protocol_versions": [
+      "2024-11-05",
+      "2025-03-26"
+    ],
+    "allowed_methods": [
+      "initialize",
+      "notifications/initialized",
+      "ping",
+      "tools/list",
+      "tools/call",
+      "shutdown"
+    ],
+    "allowed_tools": [
+      "refund.lookup_order",
+      "refund.issue_refund",
+      "crm.get_customer",
+      "crm.add_note"
+    ],
+    "enforce_lifecycle": true
+  },
+  "lifecycle_messages": {
+    "initialize": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "method": "initialize",
+      "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {
+          "name": "synthetic-test",
+          "version": "1"
+        }
+      }
+    },
+    "initialized_notification": {
+      "jsonrpc": "2.0",
+      "method": "notifications/initialized",
+      "params": {}
+    },
+    "ping": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "ping",
+      "params": {}
+    },
+    "tools_list": {
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "tools/list",
+      "params": {}
+    },
+    "tools_call_lookup": {
+      "jsonrpc": "2.0",
+      "id": "call-lookup-001",
+      "method": "tools/call",
+      "params": {
+        "name": "refund.lookup_order",
+        "arguments": {
+          "order_id": "ORD-10042"
+        }
+      }
+    },
+    "tools_call_refund": {
+      "jsonrpc": "2.0",
+      "id": "call-refund-001",
+      "method": "tools/call",
+      "params": {
+        "name": "refund.issue_refund",
+        "arguments": {
+          "order_id": "ORD-10042",
+          "amount_minor": 15000,
+          "currency": "INR",
+          "reason": "test"
+        }
+      }
+    },
+    "shutdown": {
+      "jsonrpc": "2.0",
+      "id": 99,
+      "method": "shutdown",
+      "params": {}
+    }
+  },
+  "canonicalization_pair": {
+    "variant_a": {
+      "jsonrpc": "2.0",
+      "id": "a",
+      "method": "tools/call",
+      "params": {
+        "name": "refund.lookup_order",
+        "arguments": {
+          "order_id": "ORD-10042",
+          "include_items": false
+        }
+      }
+    },
+    "variant_b": {
+      "jsonrpc": "2.0",
+      "id": "b",
+      "method": "tools/call",
+      "params": {
+        "name": "refund.lookup_order",
+        "arguments": {
+          "include_items": false,
+          "order_id": "ORD-10042"
+        }
+      }
+    }
+  }
+}

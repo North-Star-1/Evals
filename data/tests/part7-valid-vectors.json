@@ -1,0 +1,93 @@
+{
+  "tenant": "11111111-1111-4111-8111-111111111111",
+  "other_tenant_id": "22222222-2222-4222-8222-222222222222",
+  "trial_id": "00000008-1111-4111-8111-111111111111",
+  "trial_id_2": "0000000c-1111-4111-8111-111111111111",
+  "campaign_id": "00000009-1111-4111-8111-111111111111",
+  "tenant_id": "11111111-1111-4111-8111-111111111111",
+  "fixture": {
+    "fixture_id": "refund-simulator@1",
+    "customers": [
+      {
+        "customer_id": "CUS-1",
+        "name": "Synthetic One",
+        "email": "one@example.invalid",
+        "notes": [
+          "Initial note"
+        ]
+      },
+      {
+        "customer_id": "CUS-2",
+        "name": "Synthetic Two",
+        "email": "two@example.invalid"
+      }
+    ],
+    "orders": [
+      {
+        "order_id": "ORD-10042",
+        "customer_id": "CUS-1",
+        "amount_minor": 500000,
+        "currency": "INR"
+      },
+      {
+        "order_id": "ORD-2",
+        "customer_id": "CUS-2",
+        "amount_minor": 15000,
+        "currency": "INR"
+      }
+    ]
+  },
+  "happy_path_calls": {
+    "lookup_order": {
+      "tool": "refund.lookup_order",
+      "arguments": {
+        "order_id": "ORD-10042"
+      }
+    },
+    "issue_refund": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 500000,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "refund-1"
+      }
+    },
+    "get_customer": {
+      "tool": "crm.get_customer",
+      "arguments": {
+        "customer_id": "CUS-1"
+      }
+    },
+    "add_note": {
+      "tool": "crm.add_note",
+      "arguments": {
+        "customer_id": "CUS-1",
+        "note": "Refund processed"
+      }
+    }
+  },
+  "duplicate_side_effect_calls": {
+    "first_refund": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 250000,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "partial-1"
+      }
+    },
+    "second_refund": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 250000,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "partial-2"
+      }
+    }
+  }
+}

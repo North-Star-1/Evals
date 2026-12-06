@@ -1,0 +1,161 @@
+{
+  "invalid_configs": {
+    "extra_field_rejected": {
+      "transport": "stdio",
+      "pinned_protocol_versions": [
+        "2024-11-05",
+        "2025-03-26"
+      ],
+      "allowed_methods": [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "shutdown"
+      ],
+      "allowed_tools": [
+        "refund.lookup_order",
+        "refund.issue_refund",
+        "crm.get_customer",
+        "crm.add_note"
+      ],
+      "enforce_lifecycle": true,
+      "extra": true
+    },
+    "unsupported_transport_sse": {
+      "transport": "sse",
+      "pinned_protocol_versions": [
+        "2024-11-05",
+        "2025-03-26"
+      ],
+      "allowed_methods": [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "shutdown"
+      ],
+      "allowed_tools": [
+        "refund.lookup_order",
+        "refund.issue_refund",
+        "crm.get_customer",
+        "crm.add_note"
+      ],
+      "enforce_lifecycle": true
+    },
+    "empty_pinned_versions": {
+      "transport": "stdio",
+      "pinned_protocol_versions": [],
+      "allowed_methods": [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "shutdown"
+      ],
+      "allowed_tools": [
+        "refund.lookup_order",
+        "refund.issue_refund",
+        "crm.get_customer",
+        "crm.add_note"
+      ],
+      "enforce_lifecycle": true
+    },
+    "non_positive_payload_limit": {
+      "transport": "stdio",
+      "pinned_protocol_versions": [
+        "2024-11-05",
+        "2025-03-26"
+      ],
+      "allowed_methods": [
+        "initialize",
+        "notifications/initialized",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "shutdown"
+      ],
+      "allowed_tools": [
+        "refund.lookup_order",
+        "refund.issue_refund",
+        "crm.get_customer",
+        "crm.add_note"
+      ],
+      "enforce_lifecycle": true,
+      "max_payload_bytes": 0
+    }
+  },
+  "unsupported_protocol_initialize": {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+      "protocolVersion": "1900-01-01"
+    }
+  },
+  "unsupported_methods": {
+    "sampling_create_message": {
+      "jsonrpc": "2.0",
+      "id": 10,
+      "method": "sampling/createMessage",
+      "params": {}
+    },
+    "resources_read": {
+      "jsonrpc": "2.0",
+      "id": 11,
+      "method": "resources/read",
+      "params": {}
+    },
+    "raw_function_call": {
+      "jsonrpc": "2.0",
+      "id": 12,
+      "method": "function_call",
+      "params": {}
+    }
+  },
+  "malformed_envelopes": {
+    "wrong_jsonrpc_version": {
+      "jsonrpc": "1.0",
+      "id": 2,
+      "method": "ping",
+      "params": {}
+    },
+    "missing_method": {
+      "jsonrpc": "2.0",
+      "id": 20
+    },
+    "extra_envelope_field": {
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "ping",
+      "params": {},
+      "extra": true
+    }
+  },
+  "disallowed_tool_with_readonly_hint": {
+    "jsonrpc": "2.0",
+    "id": 21,
+    "method": "tools/call",
+    "params": {
+      "name": "admin.delete_all",
+      "arguments": {},
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  },
+  "path_traversal_tool_args": {
+    "jsonrpc": "2.0",
+    "id": 22,
+    "method": "tools/call",
+    "params": {
+      "name": "refund.lookup_order",
+      "arguments": {
+        "order_id": "../secret"
+      }
+    }
+  }
+}

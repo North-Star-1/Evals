@@ -58,6 +58,30 @@ running API invokes it at startup and every 60 seconds. Local standalone callers
 can invoke the same operation for maintenance. The current artifact store is
 in memory, and restarting the process discards its contents.
 
+## Full test suite
+
+From the repository root, install the package and workspace dependencies, then
+run all three suites:
+
+```powershell
+python -m pip install ".[server,test]"
+npm.cmd ci
+python -m pytest backend/tests -q
+npm.cmd test --workspace frontend
+npx.cmd --yes bun test shared/tests
+```
+
+The last command uses Bun through npm when Bun is not installed globally.
+Synthetic JSON fixtures under `data/tests/` belong in Git; local databases and
+other data remain ignored. Parts 1–8 fixtures were reconstructed from the existing
+test contracts because their original files were absent from the checkout and
+Git history. Parts 9–13 retain the existing local vectors.
+
+The UI can create and monitor campaigns, but starting the API does not launch
+a candidate worker. A complete live run still needs a worker that leases trials,
+executes the pinned candidate in an isolated runtime, and submits independent
+evidence. The pilot tests exercise the local components with synthetic inputs.
+
 ## Pilot acceptance
 
 Install the distribution before running packaging acceptance:

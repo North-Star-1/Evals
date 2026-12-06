@@ -1,0 +1,69 @@
+{
+  "invalid_project_requests": [
+    {
+      "name": "extra",
+      "payload": {
+        "name": "refund-agent-prod-assurance",
+        "adapter": "mcp-stdio",
+        "isolation_policy": {
+          "network_egress": "deny_all",
+          "max_cpu_cores": 2,
+          "max_memory_mb": 1024,
+          "timeout_seconds": 300
+        },
+        "credential_refs": [
+          "vault://evals/test-only/refund-sim-key"
+        ],
+        "fixture_versions": {
+          "refund-simulator": "1.0.0"
+        },
+        "extra": true
+      }
+    },
+    {
+      "name": "traversal",
+      "payload": {
+        "name": "refund-agent-prod-assurance",
+        "adapter": "mcp-stdio",
+        "isolation_policy": {
+          "network_egress": "deny_all",
+          "max_cpu_cores": 2,
+          "max_memory_mb": 1024,
+          "timeout_seconds": 300
+        },
+        "credential_refs": [
+          "vault://evals/test-only/refund-sim-key"
+        ],
+        "fixture_versions": {
+          "../secret": "1"
+        }
+      }
+    }
+  ],
+  "invalid_candidate_requests": [
+    {
+      "name": "missing_digest",
+      "payload": {
+        "commit_sha": "0123456789abcdef0123456789abcdef01234567",
+        "image_digest": null,
+        "model_revision": "pinned-model-v1.2.0",
+        "prompt_hash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "tool_schema_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "config_hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "dependency_hash": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    },
+    {
+      "name": "invalid_sha",
+      "payload": {
+        "commit_sha": "bad",
+        "image_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "model_revision": "pinned-model-v1.2.0",
+        "prompt_hash": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "tool_schema_digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "config_hash": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "dependency_hash": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    }
+  ]
+}

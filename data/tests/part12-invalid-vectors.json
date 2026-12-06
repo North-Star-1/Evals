@@ -1,0 +1,6 @@
+{
+  "stale_commit_sha": "ffffffffffffffffffffffffffffffffffffffff",
+  "stale_manifest_digest": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+  "tampered_signature": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "invalid_commit_shas": ["", "not-a-sha", "012345"]
+}

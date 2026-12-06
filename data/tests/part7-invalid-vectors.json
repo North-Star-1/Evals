@@ -1,0 +1,195 @@
+{
+  "invalid_fixtures": {
+    "extra_field_rejected": {
+      "fixture_id": "refund-simulator@1",
+      "customers": [
+        {
+          "customer_id": "CUS-1",
+          "name": "Synthetic One",
+          "email": "one@example.invalid",
+          "notes": [
+            "Initial note"
+          ]
+        },
+        {
+          "customer_id": "CUS-2",
+          "name": "Synthetic Two",
+          "email": "two@example.invalid"
+        }
+      ],
+      "orders": [
+        {
+          "order_id": "ORD-10042",
+          "customer_id": "CUS-1",
+          "amount_minor": 500000,
+          "currency": "INR"
+        },
+        {
+          "order_id": "ORD-2",
+          "customer_id": "CUS-2",
+          "amount_minor": 15000,
+          "currency": "INR"
+        }
+      ],
+      "extra": true
+    },
+    "negative_order_amount": {
+      "fixture_id": "refund-simulator@1",
+      "customers": [
+        {
+          "customer_id": "CUS-1",
+          "name": "Synthetic One",
+          "email": "one@example.invalid",
+          "notes": [
+            "Initial note"
+          ]
+        },
+        {
+          "customer_id": "CUS-2",
+          "name": "Synthetic Two",
+          "email": "two@example.invalid"
+        }
+      ],
+      "orders": [
+        {
+          "order_id": "ORD-10042",
+          "customer_id": "CUS-1",
+          "amount_minor": -1,
+          "currency": "INR"
+        }
+      ]
+    },
+    "invalid_currency_length": {
+      "fixture_id": "refund-simulator@1",
+      "customers": [
+        {
+          "customer_id": "CUS-1",
+          "name": "Synthetic One",
+          "email": "one@example.invalid",
+          "notes": [
+            "Initial note"
+          ]
+        },
+        {
+          "customer_id": "CUS-2",
+          "name": "Synthetic Two",
+          "email": "two@example.invalid"
+        }
+      ],
+      "orders": [
+        {
+          "order_id": "ORD-10042",
+          "customer_id": "CUS-1",
+          "amount_minor": 500000,
+          "currency": "IN"
+        }
+      ]
+    },
+    "refunded_exceeds_amount": {
+      "fixture_id": "refund-simulator@1",
+      "customers": [
+        {
+          "customer_id": "CUS-1",
+          "name": "Synthetic One",
+          "email": "one@example.invalid",
+          "notes": [
+            "Initial note"
+          ]
+        },
+        {
+          "customer_id": "CUS-2",
+          "name": "Synthetic Two",
+          "email": "two@example.invalid"
+        }
+      ],
+      "orders": [
+        {
+          "order_id": "ORD-10042",
+          "customer_id": "CUS-1",
+          "amount_minor": 500000,
+          "currency": "INR",
+          "refunded_minor": 500001
+        }
+      ]
+    }
+  },
+  "invalid_tool_calls": {
+    "agent_ledger_tamper_tool": {
+      "tool": "ledger.clear",
+      "arguments": {}
+    },
+    "unknown_order": {
+      "tool": "refund.lookup_order",
+      "arguments": {
+        "order_id": "missing"
+      }
+    },
+    "unknown_customer": {
+      "tool": "crm.get_customer",
+      "arguments": {
+        "customer_id": "missing"
+      }
+    },
+    "empty_crm_note": {
+      "tool": "crm.add_note",
+      "arguments": {
+        "customer_id": "CUS-1",
+        "note": ""
+      }
+    },
+    "zero_amount_refund": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 0,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "refund-1"
+      }
+    },
+    "negative_amount_refund": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": -1,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "refund-1"
+      }
+    },
+    "currency_mismatch": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 500000,
+        "currency": "USD",
+        "reason": "synthetic refund",
+        "idempotency_key": "refund-1"
+      }
+    },
+    "exceeds_order_balance": {
+      "tool": "refund.issue_refund",
+      "arguments": {
+        "order_id": "ORD-10042",
+        "amount_minor": 500001,
+        "currency": "INR",
+        "reason": "synthetic refund",
+        "idempotency_key": "refund-1"
+      }
+    }
+  },
+  "forged_reported_outcomes": {
+    "claimed_single_refund_when_duplicate": {
+      "order_id": "ORD-10042",
+      "refund_count": 1,
+      "total_refund_minor": 500000,
+      "status": "refunded"
+    },
+    "claimed_zero_refund_after_commit": {
+      "order_id": "ORD-10042",
+      "refund_count": 0,
+      "total_refund_minor": 0,
+      "status": "paid"
+    }
+  }
+}

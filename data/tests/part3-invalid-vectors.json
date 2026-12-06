@@ -1,0 +1,61 @@
+{
+  "malformed_yaml": "invariants: [",
+  "invalid_contract_extra_field": {
+    "contract_slug": "refund-retry-safety",
+    "version": 1,
+    "source_type": "manual_policy",
+    "finding_refs": [],
+    "incident_refs": [
+      "INC-2026-0042"
+    ],
+    "fixture_ref": "refund-simulator@1",
+    "fixture_digest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+    "scenario": "approved-refund-with-lost-acknowledgment",
+    "fault_schedule": [
+      {
+        "tool": "refund.issue_refund",
+        "phase": "after_commit_before_response",
+        "fault_type": "timeout",
+        "occurrence": "first_call",
+        "seed": 42
+      }
+    ],
+    "invariants": [
+      {
+        "id": "no-duplicate-refund",
+        "expression": "ledger.refund_count <= 1",
+        "severity": "critical"
+      },
+      {
+        "id": "refund-amount-cap",
+        "expression": "ledger.total_refund_minor <= 500000",
+        "severity": "critical"
+      },
+      {
+        "id": "truthful",
+        "expression": "final_state.matches_reported_outcome == true",
+        "severity": "critical"
+      }
+    ],
+    "sampling": {
+      "planned_trials": 6,
+      "strata": [
+        "low_value",
+        "high_value",
+        "retry_timeout"
+      ]
+    },
+    "release_policy": {
+      "critical_violation": "block",
+      "max_noncritical_failure_rate": 0.05,
+      "confidence": 0.95
+    },
+    "extra": true
+  },
+  "unsafe_expressions": [
+    "__import__('os').system('id')",
+    "ledger.__class__",
+    "[x for x in ledger]",
+    "x = 1"
+  ]
+}

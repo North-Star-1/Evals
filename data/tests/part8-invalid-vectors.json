@@ -1,0 +1,54 @@
+{
+  "invalid_schedules": {
+    "unknown_phase": {
+      "phase": "bad",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "first_call",
+      "seed": 42001
+    },
+    "unknown_fault_type": {
+      "phase": "before_call",
+      "fault_type": "bad",
+      "tool": "refund.issue_refund",
+      "occurrence": "first_call",
+      "seed": 42001
+    },
+    "invalid_occurrence_syntax": {
+      "phase": "before_call",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "sometimes",
+      "seed": 42001
+    },
+    "invalid_nth_call_zero": {
+      "phase": "before_call",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "nth_call:0",
+      "seed": 42001
+    },
+    "invalid_seeded_rate_above_one": {
+      "phase": "before_call",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "seeded_rate:1.1",
+      "seed": 42001
+    },
+    "invalid_seeded_rate_negative": {
+      "phase": "before_call",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "seeded_rate:-0.1",
+      "seed": 42001
+    },
+    "extra_field_rejected": {
+      "phase": "before_call",
+      "fault_type": "timeout",
+      "tool": "refund.issue_refund",
+      "occurrence": "first_call",
+      "seed": 42001,
+      "extra": true
+    }
+  }
+}

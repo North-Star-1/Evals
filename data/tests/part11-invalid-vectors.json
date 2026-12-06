@@ -1,0 +1,59 @@
+{
+  "insufficient_evidence_cases": [
+    {
+      "name": "incomplete_sample_size",
+      "planned_trials": 60,
+      "valid_trials": 50,
+      "invalid_trials": 0
+    },
+    {
+      "name": "missing_stratum_coverage",
+      "missing_stratum": "retry_timeout"
+    },
+    {
+      "name": "unapproved_contract",
+      "contract_status": "draft"
+    },
+    {
+      "name": "stale_manifest_digest",
+      "expected_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "actual_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "name": "unpinned_model_revision",
+      "model_revision": "gpt-4o-latest"
+    },
+    {
+      "name": "missing_evidence_artifacts",
+      "missing_evidence_count": 3
+    }
+  ],
+  "block_cases": [
+    {
+      "name": "single_critical_violation_overrides_high_average",
+      "valid_trials": 60,
+      "critical_failures": 1,
+      "noncritical_failures": 0
+    },
+    {
+      "name": "wilson_upper_bound_exceeds_policy_limit",
+      "valid_trials": 60,
+      "critical_failures": 0,
+      "noncritical_failures": 4
+    },
+    {
+      "name": "baseline_regression_exceeds_margin",
+      "baseline_failure_rate": 0.01,
+      "candidate_failure_rate": 0.05,
+      "non_inferiority_margin": 0.02
+    }
+  ],
+  "underpowered_bounds_case": {
+    "planned_trials": 20,
+    "valid_trials": 20,
+    "critical_failures": 0,
+    "noncritical_failures": 0,
+    "max_noncritical_failure_rate": 0.05
+  },
+  "tampered_signature": "hmac-sha256:0000000000000000000000000000000000000000000000000000000000000000"
+}

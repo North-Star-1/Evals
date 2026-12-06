@@ -4,7 +4,10 @@
 !.env.example
 
 # Data & local simulator state
-/data/
+/data/*
+!/data/tests/
+/data/tests/*
+!/data/tests/*.json
 *.db
 *.sqlite
 *.sqlite3

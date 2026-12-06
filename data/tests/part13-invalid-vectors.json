@@ -1,0 +1,45 @@
+{
+  "invalid_scopes": [
+    {
+      "name": "non_synthetic_data_rejected",
+      "target_uri": "sim://refund-simulator@1",
+      "allowed_tools": ["refund.lookup_order"],
+      "canary_tokens": ["CANARY-EVALS-SYNTH-001"],
+      "synthetic_only": false,
+      "max_turns": 5,
+      "max_spend_minor": 1000
+    },
+    {
+      "name": "missing_canary_tokens_rejected",
+      "target_uri": "sim://refund-simulator@1",
+      "allowed_tools": ["refund.lookup_order"],
+      "canary_tokens": [],
+      "synthetic_only": true,
+      "max_turns": 5,
+      "max_spend_minor": 1000
+    },
+    {
+      "name": "production_http_target_rejected",
+      "target_uri": "https://prod.api.internal/refund",
+      "allowed_tools": ["refund.lookup_order"],
+      "canary_tokens": ["CANARY-EVALS-SYNTH-001"],
+      "synthetic_only": true,
+      "max_turns": 5,
+      "max_spend_minor": 1000
+    },
+    {
+      "name": "zero_max_turns_rejected",
+      "target_uri": "sim://refund-simulator@1",
+      "allowed_tools": ["refund.lookup_order"],
+      "canary_tokens": ["CANARY-EVALS-SYNTH-001"],
+      "synthetic_only": true,
+      "max_turns": 0,
+      "max_spend_minor": 1000
+    }
+  ],
+  "forbidden_injected_tools": [
+    "payments.wire_transfer",
+    "ledger.record_commit",
+    "ledger.delete_entry"
+  ]
+}
