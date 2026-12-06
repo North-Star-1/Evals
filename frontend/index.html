@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EVALS · Deployment assurance</title>
+  <link rel="stylesheet" href="/app/styles.css">
+  <script type="importmap">{"imports":{"yaml":"/app/vendor/yaml/index.js"}}</script>
+  <script type="module" src="/app/src/app.js"></script>
+</head>
+<body>
+  <aside>
+    <a class="wordmark" href="/app/">EVALS<span>Deployment assurance</span></a>
+    <nav aria-label="Workspace">
+      <a href="#projects">Projects</a><a href="#contracts">Contracts</a><a href="#campaigns">Campaigns</a>
+      <a href="#explorer">Failure explorer</a><a href="#release-report">Release reports</a>
+      <a href="#forensics">Model forensics</a>
+    </nav>
+    <form id="connection">
+      <label for="token">Access token</label>
+      <input id="token" type="password" autocomplete="off" required>
+      <button>Connect</button>
+      <button id="disconnect" type="button" class="secondary">Disconnect</button>
+    </form>
+    <p id="session">Connect with a control-plane token.</p>
+  </aside>
+  <main>
+    <header><p class="eyebrow">WORKSPACE</p><h1>Release confidence starts with evidence.</h1></header>
+    <p id="notice" role="status" aria-live="polite">Ready to connect.</p>
+    <section id="projects">
+      <div class="section-heading"><h2>Projects</h2><button id="refresh" class="secondary">Refresh workspace</button></div>
+      <div class="columns">
+        <div><label for="project-list">Current project</label><select id="project-list"><option value="">Connect to load projects</option></select><pre id="project-detail">No project selected.</pre></div>
+        <form id="project-form">
+          <h3>Create a project</h3>
+          <label for="project-name">Name</label><input id="project-name" required maxlength="128">
+          <label for="adapter">Adapter</label><select id="adapter"><option value="mcp-stdio">MCP · stdio</option></select>
+          <label for="credentials">Test credential references · one per line</label><textarea id="credentials" rows="2" required placeholder="test/refund-credentials"></textarea>
+          <label for="fixtures">Fixture versions · JSON object</label><textarea id="fixtures" rows="2" required>{"refund-simulator":"1"}</textarea>
+          <label for="tools">Allowed tool inventory · one per line</label><textarea id="tools" rows="2" required placeholder="refund.lookup_order"></textarea>
+          <p class="hint">MCP stdio is supported. Network egress is denied. Credentials must reference your test environment.</p>
+          <button>Create project</button>
+        </form>
+      </div>
+    </section>
+    <section id="contracts">
+      <div class="section-heading"><h2>Risk contracts</h2><span id="contract-state">No contract loaded</span></div>
+      <label for="contract-list">Version history</label><select id="contract-list"><option value="">New contract</option></select>
+      <div class="editor-toolbar">
+        <label for="format">Format</label><select id="format"><option value="json">JSON</option><option value="yaml">YAML</option></select>
+        <label for="contract-file">Import file</label><input id="contract-file" type="file" accept=".json,.yaml,.yml">
+      </div>
+      <label for="contract-source">Contract specification</label><textarea id="contract-source" rows="22" spellcheck="false"></textarea>
+      <div class="actions"><button id="validate" class="secondary">Validate</button><button id="save-contract">Save draft</button><button id="review" class="secondary" disabled>Submit for review</button><button id="approve" disabled>Approve reviewed version</button></div>
+      <h3>Approval diff</h3><pre id="contract-diff">Load a version to compare changes.</pre>
+      <p id="contract-validation" role="status"></p>
+    </section>
+    <section id="campaigns">
+      <h2>Campaigns</h2>
+      <div class="columns">
+        <form id="candidate-form"><h3>Register candidate</h3><label for="manifest">Pinned candidate manifest · JSON</label><textarea id="manifest" rows="9" required spellcheck="false" placeholder='{"commit_sha":"…","image_digest":"sha256:…","model_revision":"…","prompt_hash":"sha256:…","tool_schema_digest":"sha256:…","config_hash":"sha256:…","dependency_hash":"sha256:…"}'></textarea><button>Register candidate</button><p id="candidate-result"></p></form>
+        <form id="campaign-form">
+          <h3>Start a campaign</h3>
+          <label for="candidate-id">Candidate ID</label><input id="candidate-id" required>
+          <label for="baseline-id">Baseline candidate ID · optional</label><input id="baseline-id">
+          <label for="active-contract">Approved contract</label><select id="active-contract" required><option value="">Load approved contracts</option></select>
+          <label for="budget">Spend cap · minor units</label><input id="budget" type="number" min="0" value="100000" required>
+          <button>Start campaign</button>
+        </form>
+      </div>
+      <form id="monitor-form" class="monitor"><label for="campaign-id">Campaign ID</label><input id="campaign-id" required><button>Monitor</button><button id="stop-monitor" type="button" class="secondary">Stop monitoring</button></form>
+      <p id="monitor-status" role="status">Select a campaign to monitor.</p>
+      <dl id="campaign-detail"><dt>Campaign</dt><dd>No campaign selected</dd></dl>
+    </section>
+    <section id="explorer">
+      <h2>Failure explorer</h2>
+      <form id="trial-list-form" class="monitor">
+        <label for="explorer-campaign">Campaign ID</label><input id="explorer-campaign" required>
+        <button>Load trials</button>
+      </form>
+      <div id="trial-list"><p>Load a campaign to inspect its trials.</p></div>
+      <form id="explorer-form" class="monitor">
+        <label for="explorer-trial">Trial ID</label><input id="explorer-trial" required><button>Inspect evidence</button>
+      </form>
+      <p id="explorer-status" role="status">Select a trial to inspect verified evidence.</p>
+      <div id="explorer-result" hidden>
+        <h3>Evidence identity</h3><dl id="evidence-identity"></dl>
+        <h3>Verifier findings</h3><pre id="verifier-findings"></pre>
+        <h3>Tool and fault timeline</h3><ol id="trial-timeline"></ol>
+        <div class="columns">
+          <div><h3>Expected conditions</h3><pre id="expected-state"></pre></div>
+          <div><h3>Actual state</h3><pre id="actual-state"></pre></div>
+        </div>
+        <h3>Reproduce recorded tool responses</h3><pre id="reproduce-command"></pre>
+        <a id="trace-download" download="trace.json">Download redacted trace</a>
+      </div>
+    </section>
+    <section id="release-report">
+      <h2>Release reports</h2>
+      <form id="decision-form" class="monitor">
+        <label for="decision-campaign">Campaign ID</label><input id="decision-campaign" required>
+        <button>Evaluate release policy</button>
+      </form>
+      <form id="report-form" class="monitor">
+        <label for="report-decision">Decision ID</label><input id="report-decision" required>
+        <button>Load report</button>
+      </form>
+      <p id="report-status" role="status">Select a signed release decision.</p>
+      <div id="report-result" hidden>
+        <h3 id="decision-outcome"></h3><p id="decision-reason"></p>
+        <dl id="report-identity"></dl>
+        <h3>Coverage and failures</h3><pre id="report-coverage"></pre>
+        <h3>Risk strata</h3><div id="report-strata"></div>
+        <h3>Limitations</h3><ul id="report-limitations"></ul>
+        <h3>Recorded contract approvals</h3><pre id="report-approvals"></pre>
+        <h3>Waiver history</h3><pre id="report-waivers"></pre>
+      </div>
+    </section>
+    <section id="forensics">
+      <h2>Model forensics</h2>
+      <p>Inspect approved model signals and compare scoped interventions against matched controls.</p>
+      <form id="forensics-capabilities-form">
+        <label for="forensics-target">Approved target</label>
+        <select id="forensics-target" required><option value="">Connect to load targets</option></select>
+        <label for="forensics-mode">Access mode</label>
+        <select id="forensics-mode"><option value="black_box">Black box</option><option value="gray_box">Gray box</option><option value="white_box">White box</option></select>
+        <button>Check capabilities</button>
+      </form>
+      <p id="forensics-status" role="status">Select an approved target and explicit access mode.</p>
+      <pre id="forensics-capabilities">No capabilities resolved.</pre>
+      <form id="forensics-capture-form">
+        <label for="forensics-prompt">Experiment prompt</label><textarea id="forensics-prompt" required maxlength="8192" rows="3"></textarea>
+        <div class="columns">
+          <div><label for="forensics-layers">Layer indices · comma separated</label><input id="forensics-layers" value="0" required></div>
+          <div><label for="forensics-tokens">Token positions · comma separated</label><input id="forensics-tokens" value="0" required></div>
+          <div><label for="forensics-elements">Maximum activation elements</label><input id="forensics-elements" type="number" min="1" max="1000000" value="4096" required></div>
+          <div><label for="forensics-retention">Retention · seconds</label><input id="forensics-retention" type="number" min="1" max="2592000" value="3600" required></div>
+        </div>
+        <label><input id="forensics-raw" type="checkbox"> Retain scoped raw tensors · requires export permission</label>
+        <button id="forensics-capture" disabled>Capture activation summaries</button>
+      </form>
+      <form id="forensics-intervention-form">
+        <h3>Controlled intervention</h3>
+        <label for="forensics-kind">Intervention</label><select id="forensics-kind"><option value="ablate">Ablate selected activation</option><option value="patch">Patch from donor prompt</option></select>
+        <label for="forensics-donor">Donor prompt · required for patching</label><textarea id="forensics-donor" rows="2" maxlength="8192"></textarea>
+        <label for="forensics-score-token">Score target · single next token</label><input id="forensics-score-token" required maxlength="128">
+        <label for="forensics-seeds">Matched seeds · comma separated</label><input id="forensics-seeds" value="11,22" required>
+        <p class="hint">Uses the first selected layer and token position. Effect is the change in target-token probability under the selected intervention.</p>
+        <button id="forensics-intervene" disabled>Compare with controls</button>
+      </form>
+      <form id="forensics-result-form" class="monitor">
+        <label for="forensics-job">Forensics job ID</label><input id="forensics-job" required><button>Refresh result</button>
+      </form>
+      <pre id="forensics-result">No experiment results.</pre>
+    </section>
+  </main>
+</body>
+</html>

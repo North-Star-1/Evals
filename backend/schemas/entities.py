@@ -72,6 +72,7 @@ class Project(StrictModel):
     isolation_policy: IsolationPolicy
     credential_refs: list[SafeRef] = Field(max_length=100)
     fixture_versions: dict[SafeRef, str]
+    tool_inventory: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=200)
     created_at: datetime
 
 

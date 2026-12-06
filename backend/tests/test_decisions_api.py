@@ -20,6 +20,9 @@ from backend.api.app import create_app
 from backend.core.auth import Role, TokenService
 from backend.core.rate_limit import RateLimitConfig
 from backend.schemas.entities import ReleaseDecision
+from backend.schemas.entities import RiskContract
+from backend.core.evidence import ArtifactStore
+from backend.tests.test_pilot_acceptance import verified_trial
 
 VALID_PATH = Path(__file__).resolve().parents[2] / "data" / "tests" / "part11-valid-vectors.json"
 VALID_VECTORS = json.loads(VALID_PATH.read_text(encoding="utf-8"))
@@ -28,8 +31,10 @@ VALID_VECTORS = json.loads(VALID_PATH.read_text(encoding="utf-8"))
 def _build_test_client() -> tuple[TestClient, TokenService]:
     """Build isolated FastAPI TestClient and TokenService for decision API tests."""
     token_service = TokenService(signing_secret="test-only-signing-secret-do-not-use-in-prod")
+    artifacts = ArtifactStore()
     app = create_app(
         token_service=token_service,
+        artifact_store=artifacts,
         rate_limit_config=RateLimitConfig(
             ip_limit=500,
             ip_window_seconds=900,
@@ -37,6 +42,7 @@ def _build_test_client() -> tuple[TestClient, TokenService]:
             user_window_seconds=3600,
         ),
     )
+    app.state.test_artifacts = artifacts
     return TestClient(app), token_service
 
 
@@ -130,9 +136,15 @@ def _setup_completed_campaign(
         trial_id = lease_data["trial_id"]
         last_worker_token = lease_data["worker_token"]
         outcome = "fail" if (fail_first_trial and idx == 0) else "pass"
+        active = RiskContract.model_validate(contract_resp.json()).model_copy(update={"status": "active"})
+        evidence, _, _ = verified_trial(
+            active, safe_retry=outcome == "pass", trial_id=UUID(trial_id),
+            artifact_store=client.app.state.test_artifacts,
+        )
+        evidence_payload = evidence.model_dump(mode="json", exclude={"id", "tenant_id", "trial_id", "created_at"})
         res_resp = client.post(
             f"/trials/{trial_id}/result",
-            json={"result": outcome, "fault_applied": True, "spend_minor": 10},
+            json={"result": outcome, "fault_applied": True, "spend_minor": 10, "evidence": evidence_payload},
             headers=_auth_headers(last_worker_token, f"res-p11-{idx}-{uuid4().hex[:6]}"),
         )
         assert res_resp.status_code == 200

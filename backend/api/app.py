@@ -7,6 +7,10 @@ Module: backend.api.app
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from contextlib import asynccontextmanager, suppress
+import asyncio
+from pathlib import Path
+import base64
 import os
 import hashlib
 import json
@@ -16,6 +20,7 @@ from uuid import UUID, uuid4
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 
 from backend.core.auth import (
@@ -23,6 +28,7 @@ from backend.core.auth import (
     AuthenticationError,
     AuthorizationError,
     Permission,
+    Role,
     TokenService,
     assert_permission,
 )
@@ -42,14 +48,21 @@ from backend.core.evidence import (
     ArtifactStore,
     DeterministicVerifier,
     EvidenceTamperError,
+    EvidenceError,
     MissingEvidenceError,
+    redact_payload,
 )
 from backend.core.idempotency import (
     IdempotencyConflictError,
     validate_idempotency_key,
 )
 from backend.core.rate_limit import DualLayerRateLimiter, RateLimitConfig
+from backend.core.findings import FindingsRegistry
+from backend.core.forensics import CapturePlan, InternalIntervention
+from backend.core.forensics_service import ForensicsService, ForensicsTarget
 from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
+from backend.core.reporting import build_release_report
+from backend.core.replay import RecordedToolReplay, ReplayMiss
 from backend.core.scheduler import (
     CampaignCancelledError,
     CampaignNotApprovedError,
@@ -61,12 +74,14 @@ from backend.core.scheduler import (
     SpendCapExceededError,
     TrialResultSubmission,
 )
+from backend.core.simulator import TenantIsolationError as SimulatorTenantIsolationError
 from backend.core.storage import ControlPlaneStore
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
 from backend.schemas.entities import (
     CandidateManifest,
     CommitSha,
     Evidence,
+    Finding,
     IsolationPolicy,
     Project,
     ReleaseDecision,
@@ -82,6 +97,26 @@ SECURITY_HEADERS: dict[str, str] = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
 }
+
+
+class TrialReplayRequest(StrictModel):
+    mode: Literal["recorded_tool_replay", "stateful_rerun"]
+    requests: list[dict[str, Any]] | None = Field(default=None, min_length=1, max_length=1000)
+
+
+class ForensicsCapabilityRequest(StrictModel):
+    target_id: str
+    mode: Literal["black_box", "gray_box", "white_box"]
+
+
+class ForensicsJobRequest(ForensicsCapabilityRequest):
+    kind: Literal["capture", "intervention"]
+    plan: CapturePlan
+    prompt: Annotated[str, Field(min_length=1, max_length=8192)]
+    patch_prompt: Annotated[str, Field(max_length=8192)] | None = None
+    target_token: Annotated[str, Field(max_length=128)] = ""
+    intervention: InternalIntervention | None = None
+    seeds: list[Annotated[int, Field(strict=True, ge=0, le=2**32-1)]] = Field(default_factory=list, max_length=100)
 
 DOCS_CSP = (
     "default-src 'self'; "
@@ -100,6 +135,7 @@ class CreateProjectRequest(StrictModel):
     isolation_policy: IsolationPolicy
     credential_refs: list[SafeRef] = Field(max_length=100)
     fixture_versions: dict[SafeRef, str]
+    tool_inventory: list[Annotated[str, Field(min_length=1, max_length=128)]] = Field(default_factory=list, max_length=200)
 
 
 class CreateCandidateRequest(StrictModel):
@@ -200,20 +236,38 @@ def create_app(
     rate_limit_config: RateLimitConfig | None = None,
     db_path: str | Path | None = None,
     artifact_store: ArtifactStore | None = None,
+    forensics_service: ForensicsService | None = None,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
-    app = FastAPI(title="EVALS Control Plane", version="0.1.0")
+    forensics = forensics_service or ForensicsService()
+    @asynccontextmanager
+    async def lifespan(_app):
+        async def retain_artifacts():
+            while True:
+                artifacts.purge_expired()
+                await asyncio.sleep(60)
+        retention_task = asyncio.create_task(retain_artifacts())
+        try:
+            yield
+        finally:
+            retention_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await retention_task
+            forensics.close()
+    app = FastAPI(title="EVALS Control Plane", version="0.1.0", lifespan=lifespan)
 
     tokens = token_service or TokenService()
     rate_limiter = DualLayerRateLimiter(rate_limit_config)
     resolved_db = db_path if db_path is not None else os.environ.get("EVALS_DB_PATH", ":memory:")
     store = ControlPlaneStore(resolved_db)
+    findings = FindingsRegistry(resolved_db)
     scheduler = CampaignScheduler(token_service=tokens)
     artifacts = artifact_store or ArtifactStore()
     verifier = DeterministicVerifier(artifact_store=artifacts)
     gate_evaluator = ReleaseGateEvaluator()
     ci_adapter = GitHubCiAdapter(gate_evaluator=gate_evaluator)
     decisions_store: dict[UUID, ReleaseDecision] = {}
+    decision_reports: dict[UUID, dict[str, Any]] = {}
 
     @app.middleware("http")
     async def security_and_rate_limit_middleware(request: Request, call_next: Any) -> JSONResponse:
@@ -227,10 +281,12 @@ def create_app(
             except AuthenticationError:
                 actor_id = None
 
-        decision = rate_limiter.check(ip_address=client_ip, actor_id=actor_id)
-        rl_headers = decision.to_headers()
+        decision = None if request.url.path.startswith("/app/") else rate_limiter.check(
+            ip_address=client_ip, actor_id=actor_id
+        )
+        rl_headers = decision.to_headers() if decision else {}
 
-        if not decision.allowed:
+        if decision is not None and not decision.allowed:
             resp = _error_response(
                 status_code=429,
                 error="rate_limit_exceeded",
@@ -245,6 +301,13 @@ def create_app(
         headers_to_apply = {**SECURITY_HEADERS, **rl_headers}
         if request.url.path in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
             headers_to_apply["Content-Security-Policy"] = DOCS_CSP
+        if request.url.path.startswith("/app"):
+            import_map = '{"imports":{"yaml":"/app/vendor/yaml/index.js"}}'
+            digest = base64.b64encode(hashlib.sha256(import_map.encode()).digest()).decode()
+            headers_to_apply["Content-Security-Policy"] = (
+                f"default-src 'self'; script-src 'self' 'sha256-{digest}'; "
+                "style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+            )
         for k, v in headers_to_apply.items():
             response.headers[k] = v
         return response
@@ -355,6 +418,87 @@ def create_app(
     async def health_check() -> JSONResponse:
         return JSONResponse(status_code=200, content={"status": "ok", "storage": "sqlite"})
 
+    @app.get("/session")
+    async def session(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        return JSONResponse(content={"role": auth.role.value, "tenant_id": str(auth.tenant_id)})
+
+    @app.get("/forensics/targets")
+    async def forensics_targets(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=[{
+            "target_id": key, "model_id": target.model_id, "model_revision": target.revision,
+        } for key, target in forensics.targets.items() if target.tenant_id == auth.tenant_id and target.approved])
+
+    @app.post("/forensics/capabilities")
+    async def forensics_capabilities(request: Request, payload: ForensicsCapabilityRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            capability = forensics.capabilities(auth.tenant_id, payload.target_id, payload.mode)
+        except KeyError:
+            return _error_response(404, "not_found", "Forensics target not configured")
+        except PermissionError as exc:
+            return _error_response(403, "forensics_scope_denied", str(exc))
+        return JSONResponse(content=capability.model_dump(mode="json"))
+
+    @app.post("/forensics/jobs", status_code=202)
+    async def create_forensics_job(request: Request, payload: ForensicsJobRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        assert_tenant_scope(auth.to_tenant_context(), payload.plan.tenant_id)
+        if payload.kind == "intervention" and (payload.intervention is None or not payload.seeds or not payload.target_token):
+            return _error_response(400, "validation_error", "Intervention, seeds and score target are required")
+        raw = {"operation": "forensics_job", **payload.model_dump(mode="json")}
+        cached = store.check_or_reserve(auth.tenant_id, key, raw)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+        try:
+            job_id = forensics.submit(
+                tenant_id=auth.tenant_id, target_id=payload.target_id, mode=payload.mode,
+                kind=payload.kind, plan=payload.plan, prompt=payload.prompt,
+                patch_prompt=payload.patch_prompt, target_token=payload.target_token,
+                seeds=payload.seeds, intervention=payload.intervention.model_dump() if payload.intervention else None,
+            )
+        except KeyError:
+            return _error_response(404, "not_found", "Forensics target not configured")
+        except PermissionError as exc:
+            return _error_response(403, "forensics_scope_denied", str(exc))
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        body = {"job_id": job_id, "worker_pool": "forensics_gpu"}
+        store.save_response(auth.tenant_id, key, raw, 202, body)
+        return JSONResponse(status_code=202, content=body)
+
+    @app.get("/forensics/jobs/{job_id}")
+    async def get_forensics_job(job_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            return JSONResponse(content=forensics.get(auth.tenant_id, str(job_id)))
+        except KeyError:
+            return _error_response(404, "not_found", "Forensics job not found or expired")
+
+    @app.get("/projects")
+    async def list_projects(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        return JSONResponse(content=[item.model_dump(mode="json") for item in store.list_projects(auth.tenant_id)])
+
+    @app.get("/contracts")
+    async def list_contracts(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        return JSONResponse(content=[item.model_dump(mode="json") for item in store.list_contracts(auth.tenant_id)])
+
+    @app.get("/campaigns/{campaign_id}/monitor")
+    async def monitor_campaign(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=scheduler.campaign_monitor(tenant_id=auth.tenant_id, campaign_id=campaign_id))
+
     @app.post("/projects", status_code=201)
     async def create_project(request: Request) -> JSONResponse:
         auth = _authenticate(request)
@@ -381,11 +525,93 @@ def create_app(
             isolation_policy=payload.isolation_policy,
             credential_refs=payload.credential_refs,
             fixture_versions=payload.fixture_versions,
+            tool_inventory=payload.tool_inventory,
             created_at=datetime.now(timezone.utc),
         )
         store.save_project(project)
         body = project.model_dump(mode="json")
         store.save_response(auth.tenant_id, idempotency_key, raw_payload, 201, body)
+        return JSONResponse(status_code=201, content=body)
+
+    @app.post("/findings", status_code=201)
+    async def create_finding(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        if auth.role not in {Role.ADMIN, Role.REVIEWER}:
+            assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        try:
+            payload = Finding.model_validate(await request.json())
+        except (ValueError, UnicodeError) as exc:
+            if isinstance(exc, ValidationError):
+                raise
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+        assert_tenant_scope(auth.to_tenant_context(), payload.tenant_id)
+        if payload.validation_status != "draft" or payload.reviewer_id is not None:
+            assert_permission(auth, Permission.CONTRACT_APPROVE)
+            if payload.reviewer_id != auth.actor_id:
+                return _error_response(400, "validation_error", "Reviewer must match authenticated actor")
+        project = store.get_project(payload.project_id)
+        if project is None:
+            return _error_response(404, "not_found", "Project not found")
+        assert_tenant_scope(auth.to_tenant_context(), project.tenant_id)
+        raw = {"operation": "finding", **payload.model_dump(mode="json")}
+        cached = store.check_or_reserve(auth.tenant_id, key, raw)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+        try:
+            saved = findings.append(tenant_id=auth.tenant_id, finding=payload)
+        except ValueError as exc:
+            if isinstance(exc, TenantIsolationError):
+                raise
+            return _error_response(409, "finding_revision_conflict", str(exc))
+        body = saved.model_dump(mode="json")
+        store.save_response(auth.tenant_id, key, raw, 201, body)
+        return JSONResponse(status_code=201, content=body)
+
+    @app.get("/findings/{finding_id}")
+    async def get_finding_history(finding_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        history = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
+        if not history:
+            return _error_response(404, "not_found", "Finding not found")
+        return JSONResponse(content={"revisions": [item.model_dump(mode="json") for item in history]})
+
+    @app.post("/findings/{finding_id}/contracts", status_code=201)
+    async def draft_finding_contract(finding_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        history = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
+        if not history:
+            return _error_response(404, "not_found", "Finding not found")
+        finding = history[-1]
+        if finding.validation_status != "validated" or finding.reviewer_id is None:
+            return _error_response(409, "finding_unvalidated", "Finding requires reviewer validation")
+        try:
+            raw_json = await request.json()
+        except (ValueError, UnicodeError):
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+        payload = CreateContractRequest.model_validate(raw_json)
+        if payload.project_id != finding.project_id:
+            return _error_response(400, "validation_error", "Finding project mismatch")
+        raw = {
+            "operation": "finding_contract",
+            "finding_id": str(finding_id),
+            **payload.model_dump(mode="json"),
+        }
+        cached = store.check_or_reserve(auth.tenant_id, key, raw)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+        spec = parse_contract_spec(payload.spec, fmt=payload.format)
+        draft = compile_contract(
+            spec={**spec, "source_type": "finding", "finding_refs": [str(finding.id)]},
+            tenant_id=auth.tenant_id,
+            project_id=finding.project_id,
+        )
+        store.save_contract(draft)
+        body = draft.model_dump(mode="json")
+        store.save_response(auth.tenant_id, key, raw, 201, body)
         return JSONResponse(status_code=201, content=body)
 
     @app.post("/candidates", status_code=201)
@@ -695,6 +921,81 @@ def create_app(
         verified = verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=evidence)
         return JSONResponse(status_code=200, content=verified.model_dump(mode="json"))
 
+    @app.get("/campaigns/{campaign_id}/trials")
+    async def campaign_trials(campaign_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        trials = scheduler.list_trials(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        return JSONResponse(content=[trial.model_dump(mode="json") for trial in trials])
+
+    @app.get("/trials/{trial_id}/explorer")
+    async def trial_explorer(trial_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        if evidence is None:
+            return _error_response(404, "not_found", "Trial evidence is unavailable")
+        if evidence.trial_id != trial_id:
+            raise EvidenceTamperError("Evidence trial identity mismatch")
+        verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=evidence)
+        trace = artifacts.get_artifact(auth.tenant_id, evidence.trace_ref, expected_digest=evidence.artifact_digest)
+        if not isinstance(trace, dict) or (trace.get("trial_id"), trace.get("tenant_id")) != (
+            str(trial_id), str(auth.tenant_id),
+        ):
+            raise EvidenceTamperError("Trace tenant or trial identity mismatch")
+        trace = redact_payload(trace)
+        return JSONResponse(content={
+            "evidence": evidence.model_dump(mode="json"),
+            "trace": trace, "stateComparison": trace.get("state_comparison"),
+        })
+
+    @app.post("/trials/{trial_id}/replay")
+    async def replay_trial(trial_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        _require_idempotency_key(request)
+        try:
+            raw_json = await request.json()
+        except (ValueError, UnicodeError):
+            return _error_response(400, "validation_error", "Malformed JSON request body")
+        payload = TrialReplayRequest.model_validate(raw_json)
+        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        if evidence is None:
+            return _error_response(409, "replay_miss", "Trial has no recorded evidence")
+        if payload.mode == "stateful_rerun":
+            return _error_response(409, "rerun_unavailable", "No isolated candidate runtime configured")
+
+        artifact = artifacts.get_artifact(
+            auth.tenant_id, evidence.trace_ref, expected_digest=evidence.artifact_digest
+        )
+        if not isinstance(artifact, dict) or (
+            artifact.get("tenant_id"), artifact.get("trial_id")
+        ) != (str(auth.tenant_id), str(trial_id)):
+            raise EvidenceTamperError("Replay artifact does not identify this tenant and trial")
+
+        recordings = artifact.get("recorded_tool_exchanges")
+        if not isinstance(recordings, list) or not recordings:
+            return _error_response(409, "replay_miss", "Trial has no recorded tool exchanges")
+        try:
+            replay = RecordedToolReplay(recordings)
+            requests = payload.requests
+            if requests is None:
+                requests = [record["request"] for record in recordings]
+            responses = [replay.respond(tool_request) for tool_request in requests]
+        except ReplayMiss as exc:
+            return _error_response(409, "replay_miss", str(exc))
+        except ValueError:
+            return _error_response(422, "evidence_integrity_error", "Invalid replay data")
+        return JSONResponse(
+            status_code=200,
+            content={
+                "trial_id": str(trial_id),
+                "status": "replayed",
+                "diverged": False,
+                "responses": responses,
+            },
+        )
+
     @app.post("/campaigns/{campaign_id}/decision", status_code=201)
     async def evaluate_campaign_decision(campaign_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
@@ -719,12 +1020,24 @@ def create_app(
         expected_manifest_digest = "sha256:" + hashlib.sha256(manifest_canonical).hexdigest()
 
         by_stratum: dict[str, dict[str, int]] = {}
+        missing_evidence_count = 0
         for t in trials:
             bucket = by_stratum.setdefault(
                 t.stratum,
                 {"valid": 0, "invalid": 0, "critical": 0, "noncritical": 0},
             )
             if t.job_status == "completed" and t.result in {"pass", "fail"}:
+                retained = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=t.id)
+                if retained is None:
+                    missing_evidence_count += 1
+                else:
+                    try:
+                        verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=retained)
+                    except (EvidenceError, SimulatorTenantIsolationError):
+                        missing_evidence_count += 1
+                    else:
+                        if retained.trial_id != t.id or (t.result == "pass" and not retained.verification_passed):
+                            missing_evidence_count += 1
                 bucket["valid"] += 1
                 if t.result == "fail":
                     bucket["critical"] += 1
@@ -751,8 +1064,24 @@ def create_app(
             model_revision=candidate.get("model_revision"),
             require_pinned_model=True,
             stratum_summaries=summaries,
+            missing_evidence_count=missing_evidence_count,
         )
         decisions_store[decision.id] = decision
+        decision_reports[decision.id] = build_release_report(
+            decision=decision, summaries=summaries, contract=contract,
+        )
+        approval_history = sorted(
+            (item for item in store.list_contracts(auth.tenant_id)
+             if item.project_id == contract.project_id and item.contract_slug == contract.contract_slug
+             and item.version <= contract.version and item.approval is not None),
+            key=lambda item: item.version,
+        )
+        if approval_history:
+            decision_reports[decision.id]["approvals"] = [{
+                **item.approval.model_dump(mode="json"),
+                "contract_id": str(item.id), "contract_version": item.version,
+                "contract_digest": item.contract_digest,
+            } for item in approval_history]
         body = decision.model_dump(mode="json")
         store.save_response(auth.tenant_id, idempotency_key, raw_payload, 201, body)
         return JSONResponse(status_code=201, content=body)
@@ -768,6 +1097,23 @@ def create_app(
         if not gate_evaluator.verify_signature(decision):
             return _error_response(422, "decision_integrity_error", "Decision signature invalid")
         return JSONResponse(status_code=200, content=decision.model_dump(mode="json"))
+
+    @app.get("/decisions/{decision_id}/report")
+    async def get_release_report(decision_id: UUID, request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        decision = decisions_store.get(decision_id)
+        if decision is None:
+            return _error_response(404, "not_found", "Release decision not found")
+        assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
+        if not gate_evaluator.verify_signature(decision):
+            return _error_response(422, "decision_integrity_error", "Decision signature invalid")
+        report = decision_reports.get(decision_id)
+        if report is None:
+            return _error_response(404, "not_found", "Release report snapshot is unavailable")
+        return JSONResponse(content={
+            **report, "expired": decision.expires_at <= datetime.now(timezone.utc),
+        })
 
     @app.post("/decisions/{decision_id}/github-check", status_code=200)
     async def create_github_check(decision_id: UUID, request: Request) -> JSONResponse:
@@ -808,9 +1154,30 @@ def create_app(
         store.save_response(auth.tenant_id, idempotency_key, raw_payload, 200, body)
         return JSONResponse(status_code=200, content=body)
 
+    frontend = Path(__file__).resolve().parents[2] / "frontend"
+    yaml_browser = frontend.parent / "node_modules" / "yaml" / "browser"
+    if frontend.is_dir():
+        if yaml_browser.is_dir():
+            app.mount("/app/vendor/yaml", StaticFiles(directory=yaml_browser), name="yaml")
+        app.mount("/app", StaticFiles(directory=frontend, html=True), name="frontend")
     return app
 
 
 def get_app() -> FastAPI:
     """ASGI factory for Uvicorn (`uvicorn backend.api.app:get_app --factory`)."""
-    return create_app(db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"))
+    service = ForensicsService()
+    revision = os.environ.get("EVALS_FORENSICS_MODEL_REVISION")
+    tenant = os.environ.get("EVALS_FORENSICS_TENANT_ID")
+    if revision and tenant:
+        from backend.core.forensics import validate_revision
+        from backend.core.forensics_adapter import Gpt2ForensicsAdapter
+        validate_revision(revision)
+        service.targets["gpt2"] = ForensicsTarget(
+            tenant_id=UUID(tenant), model_id=Gpt2ForensicsAdapter.model_id, revision=revision,
+            rights=tuple(os.environ.get("EVALS_FORENSICS_RIGHTS", "observe,instrument").split(",")),
+            available_signals=("text", "activations"),
+            adapter_factory=lambda **kwargs: Gpt2ForensicsAdapter(
+                revision=revision, device=os.environ.get("EVALS_FORENSICS_DEVICE", "cpu"), **kwargs,
+            ),
+        )
+    return create_app(db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"), forensics_service=service)

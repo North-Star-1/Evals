@@ -47,6 +47,7 @@ export const ProjectSchema = z
     isolation_policy: IsolationPolicySchema,
     credential_refs: z.array(SafeRefSchema).max(100),
     fixture_versions: z.record(SafeRefSchema, z.string()),
+    tool_inventory: z.array(z.string().min(1).max(128)).max(200).default([]),
     created_at: IsoDateTimeSchema,
   })
   .strict();

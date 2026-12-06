@@ -106,6 +106,22 @@ class ControlPlaneStore:
             return None
         return Project.model_validate_json(row["data_json"])
 
+    def list_projects(self, tenant_id: UUID) -> list[Project]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT data_json FROM projects WHERE tenant_id=? ORDER BY rowid DESC",
+                (str(tenant_id),),
+            ).fetchall()
+        return [Project.model_validate_json(row[0]) for row in rows]
+
+    def list_contracts(self, tenant_id: UUID) -> list[RiskContract]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT data_json FROM contracts WHERE tenant_id=? ORDER BY rowid DESC",
+                (str(tenant_id),),
+            ).fetchall()
+        return [RiskContract.model_validate_json(row[0]) for row in rows]
+
     def save_candidate(
         self,
         *,

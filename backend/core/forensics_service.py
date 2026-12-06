@@ -1,0 +1,141 @@
+"""Dedicated bounded execution pool for operator-approved forensics targets."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import Event, Lock, Thread
+import time
+from typing import Any, Callable
+from uuid import UUID, uuid4
+
+from backend.core.forensics import (
+    CapturePlan, capture_activations, resolve_capabilities, run_internal_intervention,
+)
+from backend.core.tenancy import TenantIsolationError
+
+
+@dataclass(frozen=True)
+class ForensicsTarget:
+    tenant_id: UUID
+    model_id: str
+    revision: str
+    rights: tuple[str, ...]
+    available_signals: tuple[str, ...]
+    adapter_factory: Callable[..., Any]
+    approved: bool = True
+
+
+class ForensicsService:
+    """One model execution at a time, separate from campaign worker execution.
+
+    This is an in-process resource pool. Process/GPU isolation is deployment-owned.
+    """
+
+    def __init__(self, targets: dict[str, ForensicsTarget] | None = None):
+        self.targets = dict(targets or {})
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="forensics_gpu")
+        self._lock = Lock()
+        self._jobs = {}
+        self._stop = Event()
+        self._sweeper = None
+
+    def target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
+        target = self.targets.get(target_id)
+        if target is None:
+            raise KeyError("Forensics target not configured")
+        if target.tenant_id != tenant_id:
+            raise TenantIsolationError("Cross-tenant forensics target denied")
+        if not target.approved:
+            raise PermissionError("Target is not approved")
+        return target
+
+    def capabilities(self, tenant_id: UUID, target_id: str, mode: str):
+        target = self.target(tenant_id, target_id)
+        return resolve_capabilities(mode=mode, rights=list(target.rights), available_signals=list(target.available_signals))
+
+    def _purge_expired(self):
+        for key, job in list(self._jobs.items()):
+            if job["expires_at"] is not None and job["expires_at"] <= time.time():
+                del self._jobs[key]
+
+    def submit(self, *, tenant_id: UUID, target_id: str, mode: str, kind: str,
+               plan: CapturePlan, prompt: str, intervention: dict | None = None,
+               seeds: list[int] | None = None, target_token: str = "", patch_prompt: str | None = None) -> str:
+        target = self.target(tenant_id, target_id)
+        if kind not in {"capture", "intervention"}:
+            raise ValueError("Unknown forensics job type")
+        capability = self.capabilities(tenant_id, target_id, mode)
+        if plan.tenant_id != tenant_id:
+            raise TenantIsolationError("Cross-tenant capture scope denied")
+        if (plan.model_id, plan.model_revision) != (target.model_id, target.revision):
+            raise ValueError("Capture scope differs from configured target")
+        if "activations" not in capability.allowed_signals:
+            raise PermissionError("Activations are unavailable in this access mode")
+        if kind == "intervention" and not capability.can_intervene:
+            raise PermissionError("Intervention permission required")
+        if plan.retain_raw_tensors and not capability.can_export_tensors:
+            raise PermissionError("Tensor export permission required")
+        plan = plan.model_copy(update={"approved": target.approved})
+        job_id = str(uuid4())
+        with self._lock:
+            if self._sweeper is None:
+                def expire():
+                    while not self._stop.wait(1):
+                        with self._lock:
+                            self._purge_expired()
+                self._sweeper = Thread(target=expire, daemon=True, name="forensics-retention")
+                self._sweeper.start()
+            self._purge_expired()
+            if len(self._jobs) >= 32 or sum(job["status"] in {"queued", "running"} for job in self._jobs.values()) >= 8:
+                raise ValueError("Forensics pool is full")
+            self._jobs[job_id] = {
+                "tenant_id": tenant_id, "status": "queued", "expires_at": None,
+                "capabilities": capability.model_dump(mode="json"), "capture": None,
+                "intervention": None, "error": None,
+            }
+
+        def execute():
+            with self._lock:
+                self._jobs[job_id]["status"] = "running"
+            adapter = None
+            try:
+                adapter = target.adapter_factory(prompt=prompt, patch_prompt=patch_prompt)
+                if (adapter.model_id, adapter.revision) != (target.model_id, target.revision):
+                    raise ValueError("Worker adapter identity mismatch")
+                if kind == "capture":
+                    result = capture_activations(plan=plan, tenant_id=tenant_id, capabilities=capability, adapter=adapter)
+                else:
+                    # Enforce the approved activation scope for internal interventions.
+                    if intervention["layer"] not in plan.layers or intervention["token_index"] not in plan.token_indices:
+                        raise ValueError("Intervention lies outside the approved capture scope")
+                    result = run_internal_intervention(
+                        capabilities=capability, approved=target.approved, model_revision=target.revision,
+                        seeds=seeds or [], intervention=intervention, execute=adapter.executor(target_token=target_token),
+                    )
+                update = {kind: result.model_dump(mode="json"), "status": "completed"}
+            except Exception:
+                # Model loaders may include local paths or credential details in errors.
+                update = {"status": "failed", "error": "Forensics execution failed. Check worker configuration and approved scope."}
+            finally:
+                if adapter is not None:
+                    try:
+                        adapter.clear_hooks()
+                    except Exception:
+                        update = {"status": "failed", "error": "Forensics hook cleanup failed"}
+            with self._lock:
+                self._jobs[job_id].update(update, expires_at=time.time() + plan.retention_seconds)
+        self._pool.submit(execute)
+        return job_id
+
+    def get(self, tenant_id: UUID, job_id: str) -> dict:
+        with self._lock:
+            self._purge_expired()
+            job = self._jobs.get(job_id)
+            if job is None:
+                raise KeyError("Forensics job not found or expired")
+            if job["tenant_id"] != tenant_id:
+                raise TenantIsolationError("Cross-tenant forensics job denied")
+            from copy import deepcopy
+            return deepcopy({key: value for key, value in job.items() if key != "tenant_id"})
+
+    def close(self):
+        self._stop.set()
+        self._pool.shutdown(wait=True, cancel_futures=True)

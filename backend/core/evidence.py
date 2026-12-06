@@ -13,7 +13,7 @@ Module: backend.core.evidence
 from __future__ import annotations
 
 import ast
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import threading
@@ -133,8 +133,20 @@ class ArtifactStore:
             created_at=datetime.now(timezone.utc),
         )
         with self._lock:
-            self._objects[ref] = (tenant_id, raw_bytes, meta)
+            self._objects[ref] = (tenant_id, raw_bytes, meta.model_copy(deep=True))
         return meta
+
+    def purge_expired(self, *, now: datetime | None = None) -> int:
+        """Remove retained payloads and metadata at or beyond their expiry."""
+        cutoff = now if now is not None else datetime.now(timezone.utc)
+        if cutoff.tzinfo is None:
+            raise ValueError("Retention cutoff must include a timezone")
+        with self._lock:
+            expired = [ref for ref, (_, _, meta) in self._objects.items()
+                       if meta.created_at + timedelta(days=meta.retention_days) <= cutoff]
+            for ref in expired:
+                del self._objects[ref]
+        return len(expired)
 
     def get_artifact(
         self,
@@ -162,6 +174,11 @@ class ArtifactStore:
 
         with self._lock:
             entry = self._objects.get(ref)
+            if entry is not None:
+                meta = entry[2]
+                if meta.created_at + timedelta(days=meta.retention_days) <= datetime.now(timezone.utc):
+                    del self._objects[ref]
+                    entry = None
 
         if entry is None:
             raise ArtifactNotFoundError(f"Artifact not found: {ref!r}")
@@ -391,6 +408,7 @@ class DeterministicVerifier:
         reported_outcome: dict[str, Any],
         allowed_tools: Sequence[str],
         tool_arguments: Sequence[dict[str, Any]] | None = None,
+        recorded_tool_exchanges: Sequence[dict[str, Any]] = (),
     ) -> tuple[Evidence, VerificationReport]:
         """Verify trial evidence independently of the agent and persist redacted artifacts."""
         if initial_snapshot.tenant_id != tenant_id or final_snapshot.tenant_id != tenant_id:
@@ -516,6 +534,11 @@ class DeterministicVerifier:
             "ledger_digest": ledger_digest,
             "tool_trace": [entry.model_dump(mode="json") for entry in tool_trace],
             "tool_arguments": list(tool_arguments or ()),
+            "recorded_tool_exchanges": list(recorded_tool_exchanges),
+            "state_comparison": {
+                "expected": {"invariants": [rule.model_dump(mode="json") for rule in contract.invariants]},
+                "actual": final_snapshot.model_dump(mode="json"),
+            },
             "fault_events": [f.model_dump(mode="json") for f in fault_events],
             "reported_outcome": reported_outcome,
             "verification": {
