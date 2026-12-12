@@ -7,7 +7,7 @@ Module: backend.api.app
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 import asyncio
 from pathlib import Path
 import base64
@@ -17,9 +17,10 @@ import json
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, Request
+import httpx
+from fastapi import FastAPI, Path as ApiPath, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import Field, ValidationError
 
@@ -46,10 +47,12 @@ from backend.core.contracts import (
 from backend.core.evidence import (
     ArtifactNotFoundError,
     ArtifactStore,
+    ArtifactUnavailableError,
     DeterministicVerifier,
     EvidenceTamperError,
     EvidenceError,
     MissingEvidenceError,
+    SqliteArtifactStore,
     redact_payload,
 )
 from backend.core.idempotency import (
@@ -57,9 +60,25 @@ from backend.core.idempotency import (
     validate_idempotency_key,
 )
 from backend.core.rate_limit import DualLayerRateLimiter, RateLimitConfig
-from backend.core.findings import FindingsRegistry
-from backend.core.forensics import CapturePlan, InternalIntervention
+from backend.core.findings import FindingReviewRequest, FindingsRegistry
+from backend.core.finding_evidence import FindingEvidenceError, resolve_claim
+from backend.core.investigation_traces import inspect_run_trace
+from backend.core.forensics import CapturePlan, InternalIntervention, validate_revision
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
+from backend.core.investigations import (
+    ComparisonPlan,
+    InvestigationRequest,
+    InvestigationRunRequest,
+    target_snapshot,
+)
+from backend.core.gray_box import SIGNAL, GrayBoxAdapter, GrayBoxConfiguration, SignalCheckRequest
+from backend.core.benchmarks import BenchmarkPromotion, BenchmarkRunRequest, BenchmarkSpec
+from backend.core.investigation_worker import (
+    InvestigationWorker, artifact_content, investigation_artifacts, redact_investigation,
+    retention_days, run_trace,
+)
+from backend.core.investigation_telemetry import export_investigation_traces
+from backend.core.intervention_experiments import InterventionPlan
 from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
 from backend.core.reporting import build_release_report
 from backend.core.replay import RecordedToolReplay, ReplayMiss
@@ -82,6 +101,7 @@ from backend.schemas.entities import (
     CommitSha,
     Evidence,
     Finding,
+    FindingSource,
     IsolationPolicy,
     Project,
     ReleaseDecision,
@@ -165,6 +185,14 @@ class CreateContractRequest(StrictModel):
     spec: str | dict[str, Any]
 
 
+class CreateFindingContractRequest(CreateContractRequest):
+    finding_revision: Annotated[int, Field(strict=True, ge=1)] | None = None
+
+
+class FindingRerunRequest(StrictModel):
+    run_id: UUID
+
+
 class CreateCampaignRequest(StrictModel):
     """Validated request body for POST /campaigns."""
 
@@ -237,6 +265,9 @@ def create_app(
     db_path: str | Path | None = None,
     artifact_store: ArtifactStore | None = None,
     forensics_service: ForensicsService | None = None,
+    inline_investigation_worker: bool = True,
+    investigation_trace_endpoint: str | None = None,
+    require_external_interventions: bool = False,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     forensics = forensics_service or ForensicsService()
@@ -244,16 +275,38 @@ def create_app(
     async def lifespan(_app):
         async def retain_artifacts():
             while True:
-                artifacts.purge_expired()
+                now = datetime.now(timezone.utc)
+                artifacts.purge_expired(now=now)
+                if run_artifacts is not artifacts:
+                    run_artifacts.purge_expired(now=now)
+                store.purge_expired_investigation_traces(now=now)
+                store.purge_expired_plan_inputs(now=now)
                 await asyncio.sleep(60)
-        retention_task = asyncio.create_task(retain_artifacts())
+
+        async def export_traces():
+            def export():
+                with httpx.Client(timeout=3, follow_redirects=False) as client:
+                    export_investigation_traces(client, investigation_trace_endpoint, store)
+            while True:
+                await asyncio.to_thread(export)
+                await asyncio.sleep(5)
+
+        background = [asyncio.create_task(retain_artifacts())]
+        if investigation_trace_endpoint:
+            background.append(asyncio.create_task(export_traces()))
+        if inline_investigation_worker:
+            investigation_worker.start()
         try:
             yield
         finally:
-            retention_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await retention_task
+            for task in background:
+                task.cancel()
+            await asyncio.gather(*background, return_exceptions=True)
+            stopped = not inline_investigation_worker or investigation_worker.close()
             forensics.close()
+            if stopped:
+                findings.close()
+                store.close()
     app = FastAPI(title="EVALS Control Plane", version="0.1.0", lifespan=lifespan)
 
     tokens = token_service or TokenService()
@@ -262,12 +315,15 @@ def create_app(
     store = ControlPlaneStore(resolved_db)
     findings = FindingsRegistry(resolved_db)
     scheduler = CampaignScheduler(token_service=tokens)
-    artifacts = artifact_store or ArtifactStore()
+    run_artifacts = investigation_artifacts(resolved_db, artifact_store)
+    artifacts = artifact_store or run_artifacts
+    evidence_retention = retention_days()
+    investigation_worker = InvestigationWorker(
+        store, run_artifacts, forensics, expires_in_days=evidence_retention,
+    )
     verifier = DeterministicVerifier(artifact_store=artifacts)
     gate_evaluator = ReleaseGateEvaluator()
     ci_adapter = GitHubCiAdapter(gate_evaluator=gate_evaluator)
-    decisions_store: dict[UUID, ReleaseDecision] = {}
-    decision_reports: dict[UUID, dict[str, Any]] = {}
 
     @app.middleware("http")
     async def security_and_rate_limit_middleware(request: Request, call_next: Any) -> JSONResponse:
@@ -299,6 +355,8 @@ def create_app(
 
         response = await call_next(request)
         headers_to_apply = {**SECURITY_HEADERS, **rl_headers}
+        if request.url.path.split("/")[1] in {"investigations", "findings"}:
+            headers_to_apply["Cache-Control"] = "no-store"
         if request.url.path in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
             headers_to_apply["Content-Security-Policy"] = DOCS_CSP
         if request.url.path.startswith("/app"):
@@ -370,10 +428,10 @@ def create_app(
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(
-        _request: Request, exc: RequestValidationError
+        request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         return _error_response(
-            400,
+            422 if request.url.path == "/benchmarks" else 400,
             "validation_error",
             "Request validation failed",
             {"errors": _sanitize_validation_errors(list(exc.errors()))},
@@ -424,12 +482,410 @@ def create_app(
         return JSONResponse(content={"role": auth.role.value, "tenant_id": str(auth.tenant_id)})
 
     @app.get("/forensics/targets")
-    async def forensics_targets(request: Request) -> JSONResponse:
+    async def forensics_targets(
+        request: Request, operation: Literal["behavioral", "capture", "intervention"] | None = None
+    ) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        return JSONResponse(content=[{
-            "target_id": key, "model_id": target.model_id, "model_revision": target.revision,
-        } for key, target in forensics.targets.items() if target.tenant_id == auth.tenant_id and target.approved])
+        items = []
+        for key, target in forensics.targets.items():
+            if target.tenant_id != auth.tenant_id or not target.approved:
+                continue
+            operations = [
+                name for name in ("behavioral", "capture", "intervention")
+                if getattr(target, f"supports_{name}")
+            ]
+            if not operations:
+                continue
+            if operation is not None and operation not in operations:
+                continue
+            mode = "white_box" if operation in {"capture", "intervention"} or (
+                operation is None and "behavioral" not in operations
+            ) else "black_box"
+            if mode == "black_box" and target.gray_box_configuration:
+                mode = "gray_box"
+            capability = forensics.capabilities(auth.tenant_id, key, mode)
+            items.append({
+                "target_id": key, "model_id": target.model_id, "model_revision": target.revision or None,
+                "access_mode": mode, "approved_operations": operations,
+                "available_signals": capability.allowed_signals,
+                "unavailable_signals": capability.unavailable_signals,
+            })
+        return JSONResponse(content=items)
+
+    @app.get("/investigations")
+    async def investigation_history(
+        request: Request, project_id: UUID | None = None, model_revision: str | None = None,
+        operation: Literal["behavioral", "capture", "intervention"] | None = None, outcome: str | None = None,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        store.reconcile_expired_investigation_leases(now=datetime.now(timezone.utc))
+        return JSONResponse(content=redact_investigation(store.list_investigations(
+            str(auth.tenant_id), project_id=str(project_id) if project_id else None,
+            model_revision=model_revision, operation=operation, outcome=outcome,
+        )))
+
+    @app.post("/investigations", status_code=201)
+    async def create_investigation(request: Request, payload: InvestigationRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        data = payload.model_dump(mode="json", exclude_none=True)
+        if payload.project_id is not None:
+            project = store.get_project(payload.project_id)
+            if project is None or project.tenant_id != auth.tenant_id:
+                return _error_response(404, "not_found", "Project not found")
+
+        def new_record():
+            target = forensics.target(auth.tenant_id, payload.target_id)
+            if not (target.supports_behavioral or target.supports_intervention):
+                raise PermissionError("The target does not allow investigation comparisons")
+            return {
+                **redact_investigation(data), "id": str(uuid4()), "creator_id": str(auth.actor_id),
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "target": target_snapshot(payload.target_id, target),
+            }
+
+        try:
+            body = store.create_investigation(str(auth.tenant_id), key, data, new_record)
+        except KeyError:
+            return _error_response(404, "not_found", "Approved target not found")
+        except PermissionError as exc:
+            return _error_response(403, "forensics_scope_denied", str(exc))
+        return JSONResponse(status_code=201, content=redact_investigation(body))
+
+    @app.get("/investigations/{investigation_id}")
+    async def investigation_detail(request: Request, investigation_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_investigation(str(auth.tenant_id), str(investigation_id))
+        if record is None:
+            return _error_response(404, "not_found", "Investigation not found")
+        return JSONResponse(content=redact_investigation(record))
+
+    def freeze_comparison_plan(auth: AuthContext, record: dict, plan: dict) -> dict:
+        target = forensics.target(auth.tenant_id, record["target_id"])
+        metadata = target.plan_metadata(plan.get("operation", "behavioral"))
+        return {
+            **plan, "question": redact_investigation(record["question"]),
+            **{field: value if value is not None or field == "generation_settings" else plan.get(field)
+               for field, value in metadata.items()},
+        }
+
+    @app.post("/investigations/{investigation_id}/plans", status_code=201)
+    async def save_investigation_plan(
+        request: Request, investigation_id: UUID, payload: ComparisonPlan | InterventionPlan
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        if isinstance(payload, ComparisonPlan):
+            try:
+                payload.validate_repeatability()
+            except ValueError as exc:
+                return _error_response(400, "validation_error", str(exc))
+        try:
+            body = store.save_investigation_plan(
+                str(auth.tenant_id), str(investigation_id), key,
+                payload.model_dump(mode="json", exclude={"question", "generation_settings"}),
+                lambda record, plan: freeze_comparison_plan(auth, record, plan), retention_days=evidence_retention,
+            )
+        except KeyError:
+            return _error_response(404, "not_found", "Investigation not found")
+        return JSONResponse(status_code=201, content=redact_investigation(body))
+
+    @app.post("/investigations/{investigation_id}/runs", status_code=202)
+    async def submit_investigation_run(
+        request: Request, investigation_id: UUID, payload: InvestigationRunRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        return queue_investigation_run(auth, investigation_id, payload, _require_idempotency_key(request))
+
+    def queue_investigation_run(
+        auth: AuthContext, investigation_id: UUID, payload: InvestigationRunRequest | None, key: str,
+        *, benchmark: BenchmarkSpec | None = None,
+    ) -> JSONResponse:
+        tenant, investigation = str(auth.tenant_id), str(investigation_id)
+        data = (
+            {"benchmark_id": benchmark.id, "benchmark_version": benchmark.version}
+            if benchmark else payload.model_dump(mode="json")
+        )
+
+        def new_run(record, plan, plan_version, source_run):
+            operation = plan.get("operation", "behavioral")
+            snapshot = record["target"]
+            if operation == "intervention":
+                if require_external_interventions and inline_investigation_worker:
+                    raise ValueError("Start the API with EVALS_INVESTIGATION_WORKER=external for internal experiments")
+                target = forensics.intervention_target(
+                    auth.tenant_id, record["target_id"], retain_raw_tensors=plan["retain_raw_tensors"],
+                )
+                validate_revision(target.revision)
+                if target.revision != snapshot["requested_revision"]:
+                    raise ValueError("The approved checkpoint revision differs from the saved investigation")
+                snapshot = {**snapshot, "access_mode": "white_box"}
+            else:
+                mode = plan.get("access_mode", "black_box")
+                target = forensics.comparison_target(
+                    auth.tenant_id, record["target_id"], mode, plan.get("requested_signals", []),
+                )
+                snapshot = {**snapshot, "access_mode": mode}
+            if target.model_id != record["target"]["model_id"]:
+                raise ValueError("Configured target identity changed")
+            benchmark_snapshot = source_run.get("benchmark") if source_run else None
+            if benchmark:
+                if target.model_id not in benchmark.supported_models:
+                    raise ValueError("The approved model is outside this benchmark's supported scope")
+                benchmark_snapshot = benchmark.run_snapshot()
+            if benchmark_snapshot and target.adapter_version != benchmark_snapshot["adapter_version"]:
+                raise ValueError("The pinned benchmark adapter version is unavailable")
+            run_id = str(uuid4())
+            if inline_investigation_worker and any(
+                plan["resource_limit"].get(name) is not None for name in ("max_cpu_seconds", "max_memory_mb")
+            ):
+                raise ValueError("CPU and memory budgets require EVALS_INVESTIGATION_WORKER=external")
+            now = datetime.now(timezone.utc)
+            status_url = f"/investigations/{investigation}/runs/{run_id}"
+            return {
+                "source_run_id": data.get("source_run_id"), "plan_version": plan_version,
+                "run_id": run_id, "investigation_id": investigation,
+                "created_at": now.isoformat(), "status_url": status_url,
+                "target": snapshot, "observations": [], "operation": operation,
+                "submitted_by": str(auth.actor_id),
+                **({"_collector_configuration": target.gray_box_configuration} if target.gray_box_configuration else {}),
+                **({"benchmark": benchmark_snapshot} if benchmark_snapshot else {}),
+                **run_trace(status_url, plan_version, evidence_retention, now),
+            }
+
+        try:
+            body, created = store.accept_investigation_run(
+                tenant, investigation, key, data, new_run,
+                benchmark_plan=(
+                    lambda record: freeze_comparison_plan(auth, record, benchmark.comparison_plan())
+                ) if benchmark else None,
+                retention_days=evidence_retention,
+            )
+        except KeyError as exc:
+            return _error_response(404, "not_found", str(exc.args[0]))
+        except PermissionError as exc:
+            return _error_response(403, "forensics_scope_denied", str(exc))
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "investigation_conflict", str(exc))
+        if created and inline_investigation_worker:
+            investigation_worker.wake()
+        return JSONResponse(status_code=202, content=redact_investigation(body))
+
+    @app.post("/benchmarks", status_code=201)
+    def register_benchmark(request: Request, payload: BenchmarkSpec) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        try:
+            spec = store.register_benchmark(str(auth.tenant_id), key, payload.model_dump(mode="json"))
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(status_code=201, content=redact_investigation(spec))
+
+    @app.get("/benchmarks/{benchmark_id}/versions/{version}")
+    def get_benchmark(
+        request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        spec = store.get_benchmark(str(auth.tenant_id), benchmark_id, version)
+        if spec is None:
+            return _error_response(404, "not_found", "Benchmark version not found")
+        return JSONResponse(content=redact_investigation(spec))
+
+    @app.post("/benchmarks/{benchmark_id}/versions/{version}/runs", status_code=202)
+    def run_benchmark(
+        request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: BenchmarkRunRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        spec = store.get_benchmark(str(auth.tenant_id), benchmark_id, version)
+        if spec is None:
+            return _error_response(404, "not_found", "Benchmark version not found")
+        benchmark = BenchmarkSpec.model_validate({
+            field: spec[field] for field in BenchmarkSpec.model_fields
+        })
+        return queue_investigation_run(auth, payload.investigation_id, None, key, benchmark=benchmark)
+
+    @app.post("/benchmarks/{benchmark_id}/versions/{version}/promote")
+    def promote_benchmark(
+        request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: BenchmarkPromotion,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_APPROVE)
+        key = _require_idempotency_key(request)
+        data = payload.model_dump(mode="json")
+
+        def verify(reference, reproduction):
+            results = []
+            for run in (reference, reproduction):
+                spec = run.get("benchmark", {})
+                result = run.get("benchmark_result", {})
+                if (
+                    (spec.get("id"), spec.get("version")) != (benchmark_id, version)
+                    or run["status"] != "succeeded" or not result.get("eligible_pairs")
+                    or result["excluded_pairs"]
+                ):
+                    raise ValueError("Both runs must be complete evaluations of this benchmark version")
+                manifests = {item["id"]: item for item in run.get("artifacts", [])}
+                now = datetime.now(timezone.utc)
+                for evidence in result["evidence_refs"]:
+                    manifest = manifests.get(evidence["artifact_id"])
+                    if manifest is None or manifest["digest"] != evidence["artifact_digest"]:
+                        raise ValueError("Benchmark evidence digest cannot be verified")
+                    artifact_content(run_artifacts, auth.tenant_id, manifest, now)
+                results.append(result)
+            if not reference.get("submitted_by") or reference["submitted_by"] == reproduction.get("submitted_by"):
+                raise ValueError("The reproduction must be submitted by an independent actor")
+            if (
+                reference["target"] != reproduction["target"]
+                or reference.get("_collector_configuration") != reproduction.get("_collector_configuration")
+            ):
+                raise ValueError("Reproduction must use the same approved target scope")
+            revisions = [
+                {arm["observed_revision"] for arm in run["observations"]}
+                for run in (reference, reproduction)
+            ]
+            if len(revisions[0]) != 1 or None in revisions[0] or revisions[0] != revisions[1]:
+                raise ValueError("Reproduction requires matching, known observed model revisions")
+            original, repeated = results
+            tolerance = reference["benchmark"]["absolute_tolerance"]
+            if original["status"] != repeated["status"] or any(
+                abs(original[field] - repeated[field]) > tolerance
+                for field in ("baseline_accuracy", "changed_accuracy", "score_delta")
+            ):
+                raise ValueError("Reproduction falls outside the pinned tolerance")
+            return {**data, "reviewed_by": str(auth.actor_id), "reviewed_at": now.isoformat()}
+
+        try:
+            spec = store.promote_benchmark(str(auth.tenant_id), benchmark_id, version, key, data, verify)
+        except IdempotencyConflictError:
+            raise
+        except KeyError as exc:
+            return _error_response(404, "not_found", str(exc.args[0]))
+        except (ValueError, ArtifactNotFoundError, EvidenceTamperError, ArtifactUnavailableError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(content=redact_investigation(spec))
+
+    def load_inspection(request: Request, investigation_id: UUID, run_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        store.reconcile_expired_investigation_leases(now=datetime.now(timezone.utc))
+        run = store.get_investigation_run(str(auth.tenant_id), str(investigation_id), str(run_id))
+        return auth, run
+
+    def require_raw_artifact_access(auth: AuthContext, run: dict):
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        snapshot = run["target"]
+        target = forensics.intervention_target(auth.tenant_id, snapshot["target_id"], retain_raw_tensors=True)
+        if (target.model_id, target.revision) != (snapshot["model_id"], snapshot["requested_revision"]):
+            raise PermissionError("The configured target differs from the captured checkpoint")
+
+    def retained_artifact(tenant_id: UUID, reference: dict, now: datetime):
+        if reference["retention_until"] <= now.isoformat():
+            return "expired", None
+        try:
+            return "available", artifact_content(run_artifacts, tenant_id, reference, now)
+        except ArtifactNotFoundError:
+            return "missing", None
+        except EvidenceTamperError:
+            return "digest_mismatch", None
+        except ArtifactUnavailableError:
+            return "unavailable", None
+
+    @app.get("/investigations/{investigation_id}/runs/{run_id}")
+    def investigation_run(request: Request, investigation_id: UUID, run_id: UUID) -> JSONResponse:
+        auth, run = load_inspection(request, investigation_id, run_id)
+        if run is None:
+            return _error_response(404, "not_found", "Investigation run not found")
+        now = datetime.now(timezone.utc)
+        trace = run.pop("_trace", None)
+        run.pop("_collector_configuration", None)
+        if run["plan"].pop("_private_inputs_digest", None):
+            run["plan_redaction_reason"] = "Sensitive inputs are restricted to worker execution."
+        run["trace_availability"] = (
+            "missing" if trace is None else "expired" if trace["retention_until"] <= now.isoformat()
+            else "available"
+        )
+        artifacts_by_id = {}
+        visible_artifacts = []
+        for reference in run.get("artifacts", []):
+            if reference["redaction_class"] == "raw_tensors":
+                try:
+                    require_raw_artifact_access(auth, run)
+                except (KeyError, AuthorizationError, PermissionError):
+                    continue
+            availability, content = retained_artifact(auth.tenant_id, reference, now)
+            reference["availability"] = availability
+            reference.pop("_ref")
+            artifacts_by_id[reference["id"]] = (availability, content)
+            visible_artifacts.append(reference)
+        if "artifacts" in run:
+            run["artifacts"] = visible_artifacts
+        for observation in run["observations"]:
+            observation.setdefault("output", None)
+            if artifact_id := observation.get("artifact_id"):
+                availability, content = artifacts_by_id.get(artifact_id, ("missing", None))
+                if content:
+                    retained = json.loads(content)
+                    observation["output"] = retained["output"]
+                    if "signals" in retained:
+                        observation["signals"] = retained["signals"]
+                if availability != "available" and not observation.get("missing_reason"):
+                    observation["missing_reason"] = f"Evidence {availability.replace('_', ' ')}."
+            elif observation["output"] is None and not observation.get("missing_reason"):
+                if observation.get("collection_status") == "collected":
+                    observation["missing_reason"] = "No retained output is available for this observation."
+        return JSONResponse(content=redact_investigation(run))
+
+    @app.get("/investigations/{investigation_id}/runs/{run_id}/trace")
+    async def investigation_trace(request: Request, investigation_id: UUID, run_id: UUID) -> JSONResponse:
+        _, run = load_inspection(request, investigation_id, run_id)
+        trace = run.get("_trace") if run else None
+        if trace is None:
+            return _error_response(404, "missing", "Investigation trace is unavailable")
+        if trace["retention_until"] <= datetime.now(timezone.utc).isoformat():
+            return _error_response(410, "expired", "Investigation trace retention expired")
+        return JSONResponse(content={
+            **trace, "trace_id": run["trace_id"], "run_id": run["run_id"],
+            "investigation_id": run["investigation_id"], **inspect_run_trace(run),
+        })
+
+    @app.get("/investigations/{investigation_id}/runs/{run_id}/artifacts/{artifact_id}")
+    @app.get("/investigations/{investigation_id}/runs/{run_id}/artifacts/{artifact_id}/export")
+    def investigation_artifact(
+        request: Request, investigation_id: UUID, run_id: UUID, artifact_id: str,
+    ) -> Response:
+        auth, run = load_inspection(request, investigation_id, run_id)
+        reference = next((item for item in run.get("artifacts", []) if item["id"] == artifact_id), None) if run else None
+        if reference is None:
+            return _error_response(404, "missing", "Investigation evidence was not found")
+        if reference["redaction_class"] == "raw_tensors":
+            try:
+                require_raw_artifact_access(auth, run)
+            except (KeyError, AuthorizationError, PermissionError):
+                return _error_response(403, "forensics_scope_denied", "Raw tensor export permission is required")
+        availability, content = retained_artifact(auth.tenant_id, reference, datetime.now(timezone.utc))
+        if availability != "available":
+            status = {"missing": 404, "expired": 410, "digest_mismatch": 422, "unavailable": 503}[availability]
+            return _error_response(status, availability, "Investigation evidence is unavailable")
+        headers = {}
+        if request.url.path.endswith("/export"):
+            headers["Content-Disposition"] = f'attachment; filename="{artifact_id}.json"'
+        return Response(content, media_type=reference["content_type"], headers=headers)
 
     @app.post("/forensics/capabilities")
     async def forensics_capabilities(request: Request, payload: ForensicsCapabilityRequest) -> JSONResponse:
@@ -442,6 +898,29 @@ def create_app(
         except PermissionError as exc:
             return _error_response(403, "forensics_scope_denied", str(exc))
         return JSONResponse(content=capability.model_dump(mode="json"))
+
+    @app.post("/forensics/targets/{target_id}/signal-checks", status_code=201)
+    def verify_provider_signal(request: Request, target_id: str, payload: SignalCheckRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_APPROVE)
+        key = _require_idempotency_key(request)
+        try:
+            target = forensics.signal_check_target(auth.tenant_id, target_id)
+        except KeyError:
+            return _error_response(404, "not_found", "Approved target not found")
+        data = payload.model_dump(mode="json")
+        configuration = target.gray_box_configuration
+        if cached := store.check_or_reserve(auth.tenant_id, key, ["signal-check", target_id, configuration, data]):
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+        adapter = target.adapter_factory(prompt=payload.prompt)
+        signal = adapter.generate(seed=payload.seed)["signals"][SIGNAL]
+        result = redact_investigation({
+            **signal, "signal": SIGNAL, "target_id": target_id, "adapter_version": target.adapter_version,
+            "checked_at": datetime.now(timezone.utc).isoformat(), "checked_by": str(auth.actor_id),
+            "seed": payload.seed, "reference_digest": "sha256:" + hashlib.sha256(payload.prompt.encode()).hexdigest(),
+        })
+        saved = store.save_forensics_signal_check(str(auth.tenant_id), target_id, configuration, key, data, result)
+        return JSONResponse(status_code=201, content=saved)
 
     @app.post("/forensics/jobs", status_code=202)
     async def create_forensics_job(request: Request, payload: ForensicsJobRequest) -> JSONResponse:
@@ -533,6 +1012,53 @@ def create_app(
         store.save_response(auth.tenant_id, idempotency_key, raw_payload, 201, body)
         return JSONResponse(status_code=201, content=body)
 
+    def finding_revision(auth: AuthContext, finding_id: UUID, revision: int) -> Finding | None:
+        return next((item for item in findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
+                     if item.revision == revision), None)
+
+    def finding_view(finding: Finding) -> dict:
+        result = finding.model_dump(mode="json")
+        result["evidence_url"] = f"/findings/{finding.id}/revisions/{finding.revision}/evidence"
+        result["reviews"] = []
+        if finding.investigation_id is not None:
+            reviews = findings.reviews(
+                tenant_id=finding.tenant_id, finding_id=finding.id, revision=finding.revision,
+            )
+            result.update(
+                reviews=[review.model_dump(mode="json") for review in reviews],
+            )
+            if reviews:
+                latest = reviews[-1]
+                result["reviewer_id"] = str(latest.reviewer_id)
+                if latest.disposition == "agree" and finding.interpretation == "supported":
+                    result["validation_status"] = "validated"
+        return redact_investigation(result)
+
+    def finding_evidence(finding: Finding, *, validating: bool = False) -> list[dict]:
+        now = datetime.now(timezone.utc)
+        runs = {}
+        resolved = []
+        for claim in finding.claims:
+            if claim.run_id not in runs:
+                runs[claim.run_id] = store.get_investigation_run(
+                    str(finding.tenant_id), str(finding.investigation_id), str(claim.run_id),
+                )
+            resolved.append(resolve_claim(
+                finding, claim, runs[claim.run_id],
+                lambda ref: retained_artifact(finding.tenant_id, ref, now),
+                validating=validating,
+            ))
+        return resolved
+
+    @app.get("/investigations/{investigation_id}/findings")
+    def investigation_findings(request: Request, investigation_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        if store.get_investigation(str(auth.tenant_id), str(investigation_id)) is None:
+            return _error_response(404, "not_found", "Investigation not found")
+        records = findings.for_investigation(tenant_id=auth.tenant_id, investigation_id=investigation_id)
+        return JSONResponse(content=[finding_view(item) for item in records])
+
     @app.post("/findings", status_code=201)
     async def create_finding(request: Request) -> JSONResponse:
         auth = _authenticate(request)
@@ -546,15 +1072,52 @@ def create_app(
                 raise
             return _error_response(400, "validation_error", "Malformed JSON request body")
         assert_tenant_scope(auth.to_tenant_context(), payload.tenant_id)
+        if payload.investigation_id is not None:
+            if (payload.validation_status != "draft" or payload.reviewer_id is not None
+                    or payload.author_id not in {None, auth.actor_id}):
+                return _error_response(403, "finding_scope_denied", "Linked revisions require independent review")
+            if not payload.claims or payload.interpretation is None or not payload.confidence_rationale:
+                return _error_response(422, "finding_claims_required", "Provide claims, interpretation and confidence rationale")
+            if len({claim.id for claim in payload.claims}) != len(payload.claims):
+                return _error_response(422, "finding_claim_conflict", "Claim IDs must be unique in each revision")
+            investigation = store.get_investigation(str(auth.tenant_id), str(payload.investigation_id))
+            if investigation is None:
+                return _error_response(404, "not_found", "Investigation not found")
+            recorded_project = investigation.get("project_id")
+            if recorded_project and payload.project_id not in {None, UUID(recorded_project)}:
+                return _error_response(422, "finding_project_mismatch", "Finding and investigation project differ")
+            project_id = UUID(recorded_project) if recorded_project else payload.project_id
+            if project_id is not None:
+                project = store.get_project(project_id)
+                if project is None or project.tenant_id != auth.tenant_id:
+                    return _error_response(404, "not_found", "Project not found")
+            payload = payload.model_copy(update={"author_id": auth.actor_id, "project_id": project_id})
+            if cached := findings.replay_finding(payload, key):
+                return JSONResponse(status_code=201, content=finding_view(cached))
+            try:
+                finding_evidence(payload, validating=True)
+                saved = findings.append(tenant_id=auth.tenant_id, finding=payload, key=key)
+            except FindingEvidenceError as exc:
+                return _error_response(422, "invalid_finding_evidence", str(exc))
+            except (TenantIsolationError, IdempotencyConflictError):
+                raise
+            except ValueError as exc:
+                return _error_response(409, "finding_revision_conflict", str(exc))
+            return JSONResponse(status_code=201, content=finding_view(saved))
+
+        if payload.claims or payload.author_id or payload.interpretation or payload.confidence_rationale or payload.limitations:
+            return _error_response(422, "finding_investigation_required", "Evidence-linked findings require an investigation")
         if payload.validation_status != "draft" or payload.reviewer_id is not None:
             assert_permission(auth, Permission.CONTRACT_APPROVE)
             if payload.reviewer_id != auth.actor_id:
                 return _error_response(400, "validation_error", "Reviewer must match authenticated actor")
-        project = store.get_project(payload.project_id)
+        project = store.get_project(payload.project_id) if payload.project_id else None
         if project is None:
             return _error_response(404, "not_found", "Project not found")
         assert_tenant_scope(auth.to_tenant_context(), project.tenant_id)
-        raw = {"operation": "finding", **payload.model_dump(mode="json")}
+        raw = {"operation": "finding", **payload.model_dump(mode="json", exclude={
+            "investigation_id", "author_id", "interpretation", "claims", "confidence_rationale", "limitations",
+        })}
         cached = store.check_or_reserve(auth.tenant_id, key, raw)
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
@@ -575,7 +1138,68 @@ def create_app(
         history = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
         if not history:
             return _error_response(404, "not_found", "Finding not found")
-        return JSONResponse(content={"revisions": [item.model_dump(mode="json") for item in history]})
+        return JSONResponse(content={"revisions": [finding_view(item) for item in history]})
+
+    @app.get("/findings/{finding_id}/revisions/{revision}/evidence")
+    def get_finding_evidence(request: Request, finding_id: UUID, revision: int) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        finding = finding_revision(auth, finding_id, revision)
+        if finding is None:
+            return _error_response(404, "not_found", "Finding evidence is unavailable")
+        try:
+            claims = finding_evidence(finding)
+        except FindingEvidenceError as exc:
+            return _error_response(409, "invalid_finding_evidence", str(exc))
+        return JSONResponse(content=redact_investigation({
+            "finding_id": str(finding.id), "revision": finding.revision, "claims": claims,
+            "legacy_evidence": [{
+                "ref": ref, "availability": "unavailable", "output": None,
+                "missing_reason": (
+                    "This historical reference has no durable artifact manifest. "
+                    "The original process-memory evidence cannot be reopened."
+                ),
+            } for ref in finding.evidence_refs],
+        }))
+
+    @app.post("/findings/{finding_id}/revisions/{revision}/reviews", status_code=201)
+    def review_finding(
+        request: Request, finding_id: UUID, revision: int, payload: FindingReviewRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_APPROVE)
+        key = _require_idempotency_key(request)
+        finding = finding_revision(auth, finding_id, revision)
+        if finding is None or finding.investigation_id is None:
+            return _error_response(404, "not_found", "Finding revision not found")
+        if auth.actor_id == finding.author_id:
+            return _error_response(403, "finding_self_review", "An independent actor must review this finding")
+        if cached := findings.replay_review(finding, auth.actor_id, payload, key):
+            return JSONResponse(status_code=201, content=redact_investigation(cached.model_dump(mode="json")))
+        if payload.disposition == "agree":
+            try:
+                finding_evidence(finding, validating=True)
+            except FindingEvidenceError as exc:
+                return _error_response(409, "invalid_finding_evidence", str(exc))
+        saved = findings.review(finding=finding, reviewer_id=auth.actor_id, payload=payload, key=key)
+        return JSONResponse(status_code=201, content=redact_investigation(saved.model_dump(mode="json")))
+
+    @app.post("/findings/{finding_id}/revisions/{revision}/reruns", status_code=202)
+    def rerun_finding(
+        request: Request, finding_id: UUID, revision: int, payload: FindingRerunRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        if auth.role != Role.REVIEWER:
+            assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        finding = finding_revision(auth, finding_id, revision)
+        claim = next((item for item in finding.claims if item.run_id == payload.run_id), None) if finding else None
+        if finding is None or finding.investigation_id is None or claim is None:
+            return _error_response(404, "not_found", "Finding source run not found")
+        return queue_investigation_run(
+            auth, finding.investigation_id,
+            InvestigationRunRequest(plan_version=claim.plan_version, source_run_id=claim.run_id), key,
+        )
 
     @app.post("/findings/{finding_id}/contracts", status_code=201)
     async def draft_finding_contract(finding_id: UUID, request: Request) -> JSONResponse:
@@ -585,33 +1209,54 @@ def create_app(
         history = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
         if not history:
             return _error_response(404, "not_found", "Finding not found")
-        finding = history[-1]
-        if finding.validation_status != "validated" or finding.reviewer_id is None:
-            return _error_response(409, "finding_unvalidated", "Finding requires reviewer validation")
         try:
             raw_json = await request.json()
         except (ValueError, UnicodeError):
             return _error_response(400, "validation_error", "Malformed JSON request body")
-        payload = CreateContractRequest.model_validate(raw_json)
-        if payload.project_id != finding.project_id:
-            return _error_response(400, "validation_error", "Finding project mismatch")
+        payload = CreateFindingContractRequest.model_validate(raw_json)
         raw = {
             "operation": "finding_contract",
             "finding_id": str(finding_id),
-            **payload.model_dump(mode="json"),
+            **payload.model_dump(mode="json", exclude_none=True),
         }
         cached = store.check_or_reserve(auth.tenant_id, key, raw)
         if cached is not None:
             return JSONResponse(status_code=cached.status_code, content=cached.body)
+        finding = next((item for item in history if item.revision == payload.finding_revision), None) if (
+            payload.finding_revision is not None
+        ) else history[-1]
+        if finding is None:
+            return _error_response(404, "not_found", "Finding revision not found")
+        if finding.project_id is not None and payload.project_id != finding.project_id:
+            return _error_response(400, "validation_error", "Finding project mismatch")
+        source = None
+        if finding.investigation_id is not None:
+            if payload.finding_revision is None:
+                return _error_response(422, "finding_revision_required", "Select the exact finding revision")
+            reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
+            if not reviews or reviews[-1].disposition != "agree" or finding.interpretation != "supported":
+                return _error_response(409, "finding_unvalidated", "The selected revision requires independent agreement")
+            project = store.get_project(payload.project_id)
+            if project is None or project.tenant_id != auth.tenant_id:
+                return _error_response(404, "not_found", "Project not found")
+            try:
+                finding_evidence(finding, validating=True)
+            except FindingEvidenceError as exc:
+                return _error_response(409, "invalid_finding_evidence", str(exc))
+            source = FindingSource(
+                finding_id=finding.id, revision=finding.revision, review_id=reviews[-1].id,
+                artifact_digests=sorted({item.artifact_digest for claim in finding.claims for item in claim.observations}),
+            )
+        elif finding.validation_status != "validated" or finding.reviewer_id is None:
+            return _error_response(409, "finding_unvalidated", "Finding requires reviewer validation")
         spec = parse_contract_spec(payload.spec, fmt=payload.format)
         draft = compile_contract(
             spec={**spec, "source_type": "finding", "finding_refs": [str(finding.id)]},
             tenant_id=auth.tenant_id,
-            project_id=finding.project_id,
+            project_id=payload.project_id,
+            finding_source=source,
         )
-        store.save_contract(draft)
-        body = draft.model_dump(mode="json")
-        store.save_response(auth.tenant_id, key, raw, 201, body)
+        body = store.save_finding_contract(auth.tenant_id, key, raw, draft)
         return JSONResponse(status_code=201, content=body)
 
     @app.post("/candidates", status_code=201)
@@ -823,7 +1468,14 @@ def create_app(
     async def get_campaign(campaign_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        try:
+            campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        except CampaignNotFoundError:
+            snapshot = store.decided_campaign(campaign_id)
+            if snapshot is None:
+                raise
+            campaign, _ = snapshot
+            assert_tenant_scope(auth.to_tenant_context(), campaign.tenant_id)
         return JSONResponse(status_code=200, content=campaign.model_dump(mode="json"))
 
     @app.post("/campaigns/{campaign_id}/cancel", status_code=200)
@@ -904,18 +1556,26 @@ def create_app(
             submission=submission,
         )
         if evidence_obj is not None:
-            scheduler.store_trial_evidence(
+            retained = scheduler.store_trial_evidence(
                 tenant_id=auth.tenant_id,
                 trial_id=trial_id,
                 evidence=evidence_obj,
             )
+            store.retain_trial_evidence(retained)
         return JSONResponse(status_code=200, content=updated_trial.model_dump(mode="json"))
+
+    def retained_trial_evidence(auth: AuthContext, trial_id: UUID) -> Evidence | None:
+        evidence = store.retained_trial_evidence(trial_id)
+        if evidence is not None:
+            assert_tenant_scope(auth.to_tenant_context(), evidence.tenant_id)
+            return evidence
+        return scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
 
     @app.get("/trials/{trial_id}/evidence", status_code=200)
     async def get_trial_evidence(trial_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        evidence = retained_trial_evidence(auth, trial_id)
         if evidence is None:
             return _error_response(404, "not_found", f"Evidence for trial {trial_id} not found")
         verified = verifier.verify_stored_evidence(tenant_id=auth.tenant_id, evidence=evidence)
@@ -925,14 +1585,21 @@ def create_app(
     async def campaign_trials(campaign_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        trials = scheduler.list_trials(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        try:
+            trials = scheduler.list_trials(tenant_id=auth.tenant_id, campaign_id=campaign_id)
+        except CampaignNotFoundError:
+            snapshot = store.decided_campaign(campaign_id)
+            if snapshot is None:
+                raise
+            campaign, trials = snapshot
+            assert_tenant_scope(auth.to_tenant_context(), campaign.tenant_id)
         return JSONResponse(content=[trial.model_dump(mode="json") for trial in trials])
 
     @app.get("/trials/{trial_id}/explorer")
     async def trial_explorer(trial_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        evidence = retained_trial_evidence(auth, trial_id)
         if evidence is None:
             return _error_response(404, "not_found", "Trial evidence is unavailable")
         if evidence.trial_id != trial_id:
@@ -959,7 +1626,7 @@ def create_app(
         except (ValueError, UnicodeError):
             return _error_response(400, "validation_error", "Malformed JSON request body")
         payload = TrialReplayRequest.model_validate(raw_json)
-        evidence = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=trial_id)
+        evidence = retained_trial_evidence(auth, trial_id)
         if evidence is None:
             return _error_response(409, "replay_miss", "Trial has no recorded evidence")
         if payload.mode == "stateful_rerun":
@@ -1020,6 +1687,7 @@ def create_app(
         expected_manifest_digest = "sha256:" + hashlib.sha256(manifest_canonical).hexdigest()
 
         by_stratum: dict[str, dict[str, int]] = {}
+        trial_records = []
         missing_evidence_count = 0
         for t in trials:
             bucket = by_stratum.setdefault(
@@ -1027,7 +1695,7 @@ def create_app(
                 {"valid": 0, "invalid": 0, "critical": 0, "noncritical": 0},
             )
             if t.job_status == "completed" and t.result in {"pass", "fail"}:
-                retained = scheduler.get_trial_evidence(tenant_id=auth.tenant_id, trial_id=t.id)
+                retained = retained_trial_evidence(auth, t.id)
                 if retained is None:
                     missing_evidence_count += 1
                 else:
@@ -1038,6 +1706,12 @@ def create_app(
                     else:
                         if retained.trial_id != t.id or (t.result == "pass" and not retained.verification_passed):
                             missing_evidence_count += 1
+                        else:
+                            trial_records.append({
+                                "trial_id": str(t.id), "result": t.result,
+                                "artifact_digest": retained.artifact_digest,
+                                "evidence_url": f"/trials/{t.id}/explorer",
+                            })
                 bucket["valid"] += 1
                 if t.result == "fail":
                     bucket["critical"] += 1
@@ -1066,10 +1740,10 @@ def create_app(
             stratum_summaries=summaries,
             missing_evidence_count=missing_evidence_count,
         )
-        decisions_store[decision.id] = decision
-        decision_reports[decision.id] = build_release_report(
+        report = build_release_report(
             decision=decision, summaries=summaries, contract=contract,
         )
+        report["trials"] = trial_records
         approval_history = sorted(
             (item for item in store.list_contracts(auth.tenant_id)
              if item.project_id == contract.project_id and item.contract_slug == contract.contract_slug
@@ -1077,22 +1751,22 @@ def create_app(
             key=lambda item: item.version,
         )
         if approval_history:
-            decision_reports[decision.id]["approvals"] = [{
+            report["approvals"] = [{
                 **item.approval.model_dump(mode="json"),
                 "contract_id": str(item.id), "contract_version": item.version,
                 "contract_digest": item.contract_digest,
             } for item in approval_history]
-        body = decision.model_dump(mode="json")
-        store.save_response(auth.tenant_id, idempotency_key, raw_payload, 201, body)
+        body = store.save_release_report(auth.tenant_id, idempotency_key, raw_payload, decision, report, campaign, trials)
         return JSONResponse(status_code=201, content=body)
 
     @app.get("/decisions/{decision_id}", status_code=200)
     async def get_decision(decision_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        decision = decisions_store.get(decision_id)
-        if decision is None:
+        report = store.release_report(decision_id)
+        if report is None:
             return _error_response(404, "not_found", f"Decision {decision_id} not found")
+        decision = ReleaseDecision.model_validate(report["decision"])
         assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
         if not gate_evaluator.verify_signature(decision):
             return _error_response(422, "decision_integrity_error", "Decision signature invalid")
@@ -1102,15 +1776,13 @@ def create_app(
     async def get_release_report(decision_id: UUID, request: Request) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
-        decision = decisions_store.get(decision_id)
-        if decision is None:
+        report = store.release_report(decision_id)
+        if report is None:
             return _error_response(404, "not_found", "Release decision not found")
+        decision = ReleaseDecision.model_validate(report["decision"])
         assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
         if not gate_evaluator.verify_signature(decision):
             return _error_response(422, "decision_integrity_error", "Decision signature invalid")
-        report = decision_reports.get(decision_id)
-        if report is None:
-            return _error_response(404, "not_found", "Release report snapshot is unavailable")
         return JSONResponse(content={
             **report, "expired": decision.expires_at <= datetime.now(timezone.utc),
         })
@@ -1132,12 +1804,16 @@ def create_app(
         if replay is not None:
             return JSONResponse(status_code=replay.status_code, content=replay.body)
 
-        decision = decisions_store.get(decision_id)
-        if decision is None:
+        report = store.release_report(decision_id)
+        if report is None:
             return _error_response(404, "not_found", f"Decision {decision_id} not found")
+        decision = ReleaseDecision.model_validate(report["decision"])
         assert_tenant_scope(auth.to_tenant_context(), decision.tenant_id)
 
-        campaign = scheduler.get_campaign(tenant_id=auth.tenant_id, campaign_id=decision.campaign_id)
+        snapshot = store.decided_campaign(decision.campaign_id)
+        campaign = snapshot[0] if snapshot else scheduler.get_campaign(
+            tenant_id=auth.tenant_id, campaign_id=decision.campaign_id,
+        )
         candidate = store.get_candidate(campaign.candidate_manifest_id)
         if candidate is None:
             return _error_response(404, "not_found", "Candidate manifest not found")
@@ -1163,8 +1839,7 @@ def create_app(
     return app
 
 
-def get_app() -> FastAPI:
-    """ASGI factory for Uvicorn (`uvicorn backend.api.app:get_app --factory`)."""
+def configured_forensics() -> ForensicsService:
     service = ForensicsService()
     revision = os.environ.get("EVALS_FORENSICS_MODEL_REVISION")
     tenant = os.environ.get("EVALS_FORENSICS_TENANT_ID")
@@ -1176,8 +1851,35 @@ def get_app() -> FastAPI:
             tenant_id=UUID(tenant), model_id=Gpt2ForensicsAdapter.model_id, revision=revision,
             rights=tuple(os.environ.get("EVALS_FORENSICS_RIGHTS", "observe,instrument").split(",")),
             available_signals=("text", "activations"),
+            behavioral_enabled=True,
+            intervention_enabled=True,
+            adapter_type=Gpt2ForensicsAdapter,
+            tokenizer_version=revision,
+            model_config_version=revision,
             adapter_factory=lambda **kwargs: Gpt2ForensicsAdapter(
                 revision=revision, device=os.environ.get("EVALS_FORENSICS_DEVICE", "cpu"), **kwargs,
             ),
         )
-    return create_app(db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"), forensics_service=service)
+    gray = [os.environ.get("EVALS_GRAY_BOX_" + key) for key in ("BASE_URL", "MODEL", "API_KEY", "TENANT_ID")]
+    if any(gray):
+        if not all(gray):
+            raise ValueError("Gray-box provider requires BASE_URL, MODEL, API_KEY, and TENANT_ID")
+        base_url, model, api_key, gray_tenant = gray
+        config = GrayBoxConfiguration(base_url, model, api_key, os.environ.get("EVALS_GRAY_BOX_REVISION", ""))
+        service.targets["gray-box"] = ForensicsTarget(
+            tenant_id=UUID(gray_tenant), model_id=model, revision=config.revision,
+            rights=("observe",), available_signals=("text", SIGNAL), adapter_type=GrayBoxAdapter,
+            adapter_factory=config.adapter, gray_box_configuration=config.identity,
+        )
+    return service
+
+
+def get_app() -> FastAPI:
+    """ASGI factory for Uvicorn (`uvicorn backend.api.app:get_app --factory`)."""
+    return create_app(
+        db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"),
+        forensics_service=configured_forensics(),
+        inline_investigation_worker=os.environ.get("EVALS_INVESTIGATION_WORKER", "inline") != "external",
+        investigation_trace_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
+        require_external_interventions=True,
+    )

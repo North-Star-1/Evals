@@ -58,6 +58,7 @@ def verified_trial(contract, *, safe_retry, trial_id=None, artifact_store=None):
         arguments["idempotency_key"] = "same-operation"
     scheduler = SeededFaultScheduler(tenant_id=contract.tenant_id, trial_id=trial, schedule=contract.fault_schedule)
     handler = scheduler.wrap_handler(simulator.as_upstream_handler())
+    exchanges = []
     for attempt in range(2):
         call = CanonicalToolCall(
             call_id=f"call-{attempt}", correlation_id="refund-operation", tenant_id=contract.tenant_id,
@@ -68,12 +69,17 @@ def verified_trial(contract, *, safe_retry, trial_id=None, artifact_store=None):
             with pytest.raises(InjectedTimeoutError):
                 handler(call)
         else:
-            handler(call)
+            response = handler(call)
+            exchanges.append({
+                "request": {"tool_name": call.tool_name, "arguments": arguments},
+                "response": response,
+            })
     ledger = simulator.ledger.summary(contract.tenant_id)
     evidence, report = DeterministicVerifier(artifact_store=artifact_store or ArtifactStore()).verify_and_store_evidence(
         tenant_id=contract.tenant_id, trial_id=trial, trial_status="completed", contract=contract,
         initial_snapshot=initial, final_snapshot=simulator.snapshot(), ledger=simulator.ledger,
         tool_trace=[], fault_events=scheduler.events(contract.tenant_id),
+        recorded_tool_exchanges=exchanges,
         reported_outcome={"order_id": "synthetic-order", "status": simulator.snapshot().orders["synthetic-order"].status,
                           "refund_count": ledger["refund_count"], "total_refund_minor": ledger["total_refund_minor"]},
         allowed_tools=["refund.issue_refund"],

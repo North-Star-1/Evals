@@ -1,0 +1,461 @@
+"""Lease-based execution and retained evidence for investigation runs."""
+
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+from multiprocessing import get_context
+import os
+import logging
+from threading import Event, Thread
+from time import sleep
+from uuid import UUID, uuid4
+
+import psutil
+
+from backend.core.benchmarks import score_paired_run
+
+from backend.core.evidence import (
+    ArtifactNotFoundError, ArtifactStore, EvidenceError, EvidenceTamperError,
+    S3ArtifactStore, SqliteArtifactStore, _canonical_json_bytes,
+)
+from backend.core.forensics_service import ForensicsService
+from backend.core.investigation_redaction import redact_investigation
+from backend.core.investigations import ComparisonPlan, compare
+from backend.core.intervention_experiments import (
+    InterventionPlan, reproduce_intervention, run_intervention_experiment,
+)
+from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
+from backend.core.control_database import is_postgres
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def retention_days() -> int:
+    days = int(os.environ.get("RAW_TRACE_RETENTION_DAYS", "30"))
+    if not 1 <= days <= 3650:
+        raise ValueError("RAW_TRACE_RETENTION_DAYS must be between 1 and 3650")
+    return days
+
+
+def investigation_artifacts(db_path, supplied=None) -> ArtifactStore:
+    if supplied is not None:
+        return supplied
+    if os.environ.get("EVALS_INVESTIGATION_ARTIFACT_STORE") == "s3":
+        import boto3
+
+        return S3ArtifactStore(
+            boto3.client(
+                "s3", endpoint_url=os.environ.get("S3_ENDPOINT_URL"),
+                aws_access_key_id=os.environ.get("S3_ACCESS_KEY_ID"),
+                aws_secret_access_key=os.environ.get("S3_SECRET_ACCESS_KEY"),
+            ),
+            bucket=os.environ.get("S3_BUCKET", "evals-artifacts"),
+        )
+    if is_postgres(db_path):
+        raise ValueError("PostgreSQL workers require a shared S3 artifact store")
+    return ArtifactStore() if str(db_path) == ":memory:" else SqliteArtifactStore(db_path)
+
+
+def new_span(trace_id, operation, started_at, *, parent=None, ended_at=None, **fields):
+    return {
+        "span_id": uuid4().hex[:16], "trace_id": trace_id, "operation": operation,
+        "parent_span_id": parent, "started_at": started_at.isoformat(),
+        "ended_at": ended_at.isoformat() if ended_at else None,
+        "duration_ms": (ended_at - started_at).total_seconds() * 1000 if ended_at else None,
+        **fields,
+    }
+
+
+def run_trace(status_url: str, plan_version: int, expires_in_days: int, now: datetime) -> dict:
+    trace_id = uuid4().hex
+    root = new_span(trace_id, "submission", now, ended_at=now, service_name="evals-api",
+                    plan_version=plan_version, status="accepted")
+    return {
+        "trace_id": trace_id, "trace_url": status_url + "/trace",
+        "_trace": {
+            "spans": [root], "root_span_id": root["span_id"], "links": [],
+            "retention_until": (now + timedelta(days=expires_in_days)).isoformat(),
+        },
+    }
+
+
+def artifact_content(store: ArtifactStore, tenant_id: UUID, reference: dict, now: datetime) -> bytes:
+    if reference["retention_until"] <= now.isoformat():
+        raise ArtifactNotFoundError("Artifact retention expired")
+    payload = store.get_artifact(tenant_id, reference["_ref"], expected_digest=reference["digest"])
+    raw = _canonical_json_bytes(payload)
+    if "sha256:" + sha256(raw).hexdigest() != reference["digest"]:
+        raise EvidenceTamperError("Artifact digest mismatch")
+    return raw
+
+
+class InvestigationWorker:
+    def __init__(
+        self, store: ControlPlaneStore, artifacts: ArtifactStore, forensics: ForensicsService,
+        *, expires_in_days: int,
+    ) -> None:
+        self.store, self.artifacts, self.forensics = store, artifacts, forensics
+        self.forensics.signal_check_lookup = store.forensics_signal_check
+        self.expires_in_days = expires_in_days
+        self._stop, self._wake = Event(), Event()
+        self._thread = Thread(target=self.run, name="investigation-worker", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def close(self) -> bool:
+        self._stop.set()
+        self.wake()
+        if self._thread.ident is not None:
+            self._thread.join(timeout=1)
+        return not self._thread.is_alive()
+
+    def run(self) -> None:
+        while not self._stop.is_set():
+            try:
+                worked = self.run_once()
+            except Exception:
+                logging.getLogger(__name__).exception("Investigation worker iteration failed")
+                worked = False
+            if not worked:
+                self._wake.wait(timeout=0.5)
+                self._wake.clear()
+
+    def run_once(self) -> bool:
+        claim = self.claim()
+        if claim is None:
+            return False
+        self.execute(*claim)
+        return True
+
+    def claim(self):
+        now = utcnow()
+        self.store.reconcile_expired_investigation_leases(now=now)
+        targets = tuple(
+            (str(target.tenant_id), key) for key, target in self.forensics.targets.items()
+            if target.approved and (target.supports_behavioral or target.supports_intervention)
+        )
+        return self.store.claim_investigation_run(targets, now=now)
+
+    def execute(self, scope, run) -> None:
+        tenant = UUID(scope[0])
+        attempt_id = run["attempts"][0]["attempt_id"]
+        started = datetime.fromisoformat(run["started_at"])
+        legacy_trace = not run.get("_trace")
+        if legacy_trace:
+            run.update(run_trace(
+                run["status_url"], run["plan_version"], self.expires_in_days,
+                datetime.fromisoformat(run["created_at"]),
+            ))
+        trace_id = run["trace_id"]
+        worker = new_span(
+            trace_id, "worker", started, parent=run["_trace"]["root_span_id"],
+            attempt_id=attempt_id, service_name="evals-worker", status="running",
+        )
+
+        def start(data):
+            if legacy_trace:
+                data.update(trace_id=trace_id, trace_url=run["trace_url"], _trace=run["_trace"])
+            data["_trace"]["spans"].append(worker)
+
+        if not self.store.advance_investigation_attempt(scope, attempt_id, start):
+            return
+
+        recorded = []
+        benchmark = run.get("benchmark")
+
+        def record(observation):
+            if utcnow() >= datetime.fromisoformat(run["attempts"][0]["lease_expires_at"]):
+                raise LeaseExpired
+            evidence = redact_investigation(observation)
+            self._record(scope, run, worker, evidence)
+            recorded.append(evidence)
+
+        internal = run.get("operation") == "intervention"
+        try:
+            frozen_plan = self.store.execution_plan(*scope[:2], run["plan_version"], run["plan"])
+            if internal:
+                plan = InterventionPlan.model_validate(frozen_plan)
+                result = run_intervention_experiment(self.forensics, tenant, run["target"], plan, record)
+                if source_id := run.get("source_run_id"):
+                    source = self.store.get_investigation_run(scope[0], scope[1], source_id)
+                    if source is not None:
+                        reproducibility = reproduce_intervention(
+                            source, {**run, **result, "observations": recorded}, plan.absolute_tolerance,
+                        )
+                        source_data = [item for item in source.get("artifacts", [])
+                                       if item["redaction_class"] == "intervention_score"]
+                        try:
+                            for reference in source_data:
+                                artifact_content(self.artifacts, tenant, reference, utcnow())
+                        except EvidenceError:
+                            reproducibility["limitations"].append("Source evidence is no longer verifiable.")
+                            reproducibility["within_tolerance"] = False
+                        result["reproduction"] = reproducibility
+            else:
+                target = self.forensics.behavioral_target(tenant, run["target"]["target_id"])
+                if run.get("_collector_configuration") != target.gray_box_configuration:
+                    raise ValueError("The approved collector configuration changed")
+                if benchmark and target.adapter_version != benchmark["adapter_version"]:
+                    raise ValueError("The pinned benchmark adapter is unavailable")
+                settings = frozen_plan.get("generation_settings")
+                if settings is not None and target.plan_metadata("behavioral")["generation_settings"] != settings:
+                    raise ValueError("The frozen generation settings are unavailable")
+                result = compare(
+                    self.forensics, tenant, run["target"], ComparisonPlan.model_validate(frozen_plan), record,
+                )
+                if benchmark:
+                    result["benchmark_result"] = score_paired_run(benchmark, recorded, result["pairs"])
+        except LeaseExpired:
+            return
+        except Exception as exc:
+            result = {
+                "status": "failed", "outcome": "inconclusive",
+                "error": str(exc) if isinstance(exc, PlanInputUnavailableError) else
+                "The approved target or evidence storage was unavailable during execution.",
+            }
+            if internal:
+                result.update(scored_pairs=0, mean_effect=None)
+            if benchmark:
+                result["benchmark_result"] = score_paired_run(benchmark, [], [])
+        status = result.pop("status")
+
+        def finish(data):
+            now = utcnow()
+            span = next(item for item in data["_trace"]["spans"] if item["span_id"] == worker["span_id"])
+            span.update(
+                status=status, ended_at=now.isoformat(),
+                duration_ms=(now - started).total_seconds() * 1000,
+            )
+            unavailable = result.get("unavailable_signals", {})
+            for signal in ("usage", "cost"):
+                if any(arm.get(signal) is not None for arm in data["observations"]):
+                    unavailable.pop(signal, None)
+            data.update(result)
+
+        self.store.advance_investigation_attempt(scope, attempt_id, finish, status=status)
+
+    def _record(self, scope, run, worker, observation) -> None:
+        attempt_id = worker["attempt_id"]
+        end = utcnow()
+        duration = observation["duration_ms"] or 0
+        capture_timing = observation.get("capture")
+        inference_started = end - timedelta(milliseconds=duration)
+        if capture_timing:
+            inference_started = min(inference_started, datetime.fromisoformat(capture_timing["started_at"]))
+        inference = new_span(
+            run["trace_id"], "inference", inference_started,
+            parent=worker["span_id"], ended_at=end, attempt_id=attempt_id, service_name="evals-worker",
+            condition=observation["condition"], input_id=observation["input_id"],
+            repetition=observation["repetition"], observed_revision=observation["observed_revision"],
+            status=observation["collection_status"], missing_reason=observation["missing_reason"],
+            usage=observation["usage"], cost=observation["cost"],
+        )
+        output = observation.pop("output")
+        raw_tensors = observation.pop("raw_tensors", None)
+        summaries = observation.get("activation_summaries")
+        signals = observation.get("signals")
+        references = []
+        if output is not None or signals:
+            payload = {"output": output}
+            if signals:
+                payload["signals"] = signals
+            if run.get("benchmark"):
+                case = next(item for item in run["plan"]["inputs"] if item["id"] == observation["input_id"])
+                observation["metric_input"] = payload["metric_input"] = {
+                    "case_id": case["id"], "expected_output": redact_investigation(case["expected_output"]),
+                    "observed_text": output["text"] if output else None,
+                }
+            if summaries:
+                payload["activation_summaries"] = summaries
+            reference = self._publish(
+                scope, run, attempt_id, payload,
+                "intervention_score" if run.get("operation") == "intervention" else "model_text",
+            )
+            references.append(reference)
+            observation["artifact_id"] = reference["id"]
+            if run.get("benchmark"):
+                observation["artifact_digest"] = reference["digest"]
+        if raw_tensors is not None:
+            references.append(self._publish(scope, run, attempt_id, {"tensors": raw_tensors}, "raw_tensors"))
+        observation.update(attempt_id=attempt_id, span_id=inference["span_id"])
+
+        def save(data):
+            data["observations"].append({
+                key: value for key, value in observation.items()
+                if key not in {"signals", "metric_input"}
+            })
+            data["_trace"]["spans"].append(inference)
+            if observation["condition"] == "intervention" or summaries or capture_timing:
+                operation_started = datetime.fromisoformat(
+                    capture_timing["started_at"] if capture_timing else inference["started_at"],
+                )
+                operation_ended = datetime.fromisoformat(capture_timing["ended_at"]) if capture_timing else end
+                data["_trace"]["spans"].append(new_span(
+                    run["trace_id"], "intervention" if observation["condition"] == "intervention" else "capture",
+                    operation_started, parent=inference["span_id"], ended_at=operation_ended,
+                    attempt_id=attempt_id, service_name="evals-worker", input_id=observation["input_id"],
+                    condition=observation["condition"], layer=observation["layer"],
+                    token_index=observation["token_alignment"]["recipient_token_index"],
+                    status=capture_timing["status"] if capture_timing else observation["collection_status"],
+                    missing_reason=capture_timing["missing_reason"] if capture_timing else observation["missing_reason"],
+                ))
+            for reference in references:
+                data.setdefault("artifacts", []).append(reference)
+                data["_trace"]["spans"].append(new_span(
+                    run["trace_id"], "artifact_publication", end, parent=inference["span_id"],
+                    ended_at=utcnow(), attempt_id=attempt_id, service_name="evals-worker",
+                    artifact_id=reference["id"], digest=reference["digest"], status="succeeded",
+                ))
+
+        if not self.store.advance_investigation_attempt(scope, attempt_id, save):
+            raise LeaseExpired
+
+    def _publish(self, scope, run, attempt_id, payload, redaction_class) -> dict:
+        artifact_id = uuid4().hex
+        artifact = self.artifacts.put_artifact(
+            UUID(scope[0]), f"investigations/{scope[1]}/{scope[2]}/{attempt_id}/{artifact_id}.json",
+            payload, retention_days=self.expires_in_days,
+            retention_until=datetime.fromisoformat(run["_trace"]["retention_until"]),
+        )
+        url = f"{run['status_url']}/artifacts/{artifact_id}"
+        return {
+            "id": artifact_id, "url": url, "export_url": url + "/export", "_ref": artifact.ref,
+            "digest": artifact.digest, "content_type": "application/json", "redaction_class": redaction_class,
+            "retention_until": run["_trace"]["retention_until"], "availability": "available",
+        }
+
+
+class LeaseExpired(Exception):
+    """Stop recording when a worker no longer owns the accepted attempt."""
+
+
+def supervise_inference(child, deadline, limits):
+    """Enforce wall time, process-tree CPU and RSS outside adapter execution."""
+    processes = {}
+    cpu = {}
+    peak_memory = 0
+    reason = None
+    try:
+        root = psutil.Process(child.pid)
+    except psutil.NoSuchProcess:
+        root = None
+    while child.is_alive():
+        remaining = (deadline - utcnow()).total_seconds()
+        if remaining <= 0:
+            reason = "runtime_budget_exhausted"
+            break
+        try:
+            if root is not None:
+                for process in [root, *root.children(recursive=True)]:
+                    processes[process.pid] = process
+            resident = 0
+            for pid, process in processes.items():
+                try:
+                    times = process.cpu_times()
+                    cpu[pid] = times.user + times.system
+                    resident += process.memory_info().rss
+                except psutil.NoSuchProcess:
+                    continue
+            peak_memory = max(peak_memory, resident)
+            if limits.get("max_cpu_seconds") is not None and sum(cpu.values()) >= limits["max_cpu_seconds"]:
+                reason = "cpu_budget_exhausted"
+                break
+            if limits.get("max_memory_mb") is not None and resident >= limits["max_memory_mb"] * 1024 * 1024:
+                reason = "memory_budget_exhausted"
+                break
+        except psutil.AccessDenied:
+            reason = "resource_monitor_unavailable"
+            break
+        except psutil.NoSuchProcess:
+            root = None
+        child.join(timeout=min(0.1, remaining))
+    for process in reversed(list(processes.values())):
+        if process.pid == child.pid:
+            continue
+        try:
+            if process.is_running():
+                process.kill()
+        except psutil.NoSuchProcess:
+            pass
+    if child.is_alive():
+        child.kill()
+    child.join()
+    return reason, {
+        "cpu_seconds": sum(cpu.values()) if cpu else None,
+        "peak_memory_bytes": peak_memory if cpu else None,
+        "measurement": "sampled_process_tree" if cpu else "unavailable",
+        "sampling_interval_seconds": 0.1,
+    }
+
+
+def main() -> None:
+    db_path = os.environ.get("EVALS_DB_PATH", "data/evals.db")
+    if db_path == ":memory:":
+        raise ValueError("The separate worker requires a file-backed EVALS_DB_PATH")
+    worker = configured_worker(db_path)
+    processes = get_context("spawn")
+    try:
+        while True:
+            claim = worker.claim()
+            if claim is None:
+                sleep(0.5)
+                continue
+            scope, run = claim
+            attempt = run["attempts"][-1]
+            deadline = datetime.fromisoformat(attempt["lease_expires_at"])
+            child = None
+            reason, usage = "worker_process_failed", {}
+            try:
+                child = processes.Process(target=execute_claim, args=(db_path, scope, attempt["attempt_id"]))
+                child.start()
+                reason, usage = supervise_inference(child, deadline, run["plan"]["resource_limit"])
+                if reason is None and child.exitcode != 0:
+                    reason = "worker_process_failed"
+            except Exception:
+                logging.getLogger(__name__).exception("Investigation inference process failed")
+            finally:
+                if child is not None and child.pid is not None and child.is_alive():
+                    child.kill()
+                    child.join()
+                worker.store.interrupt_investigation_attempt(scope, attempt["attempt_id"], now=utcnow())
+                worker.store.record_investigation_process(scope, attempt["attempt_id"], usage, reason=reason)
+                if child is not None:
+                    child.close()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        worker.forensics.close()
+        worker.store.close()
+
+
+def configured_worker(db_path) -> InvestigationWorker:
+    from backend.api.app import configured_forensics
+
+    store = ControlPlaneStore(db_path)
+    try:
+        return InvestigationWorker(
+            store, investigation_artifacts(db_path), configured_forensics(), expires_in_days=retention_days(),
+        )
+    except Exception:
+        store.close()
+        raise
+
+
+def execute_claim(db_path, scope, attempt_id) -> None:
+    worker = configured_worker(db_path)
+    try:
+        run = worker.store.get_investigation_run(*scope)
+        if run and run["status"] == "running" and run["attempts"][-1]["attempt_id"] == attempt_id:
+            worker.execute(scope, run)
+    finally:
+        worker.forensics.close()
+        worker.store.close()
+
+
+if __name__ == "__main__":
+    main()

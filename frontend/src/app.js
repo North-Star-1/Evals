@@ -2,6 +2,7 @@ import { validateProjectSetup, parseContractDocument, validateContractSpec, diff
   canApproveContract, campaignView, createApiClient } from "./core.js";
 import { failureExplorerView, reproduceCommand, releaseReportView } from "./reports.js";
 import { forensicsWorkspaceView } from "./forensics.js";
+import { mountInvestigations } from "./investigations.js";
 
 const $ = (id) => document.getElementById(id);
 let api, role, projects = [], contracts = [], loadedContract = null, originalSpec = null;
@@ -17,6 +18,30 @@ function notice(message, error = false) {
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
 }
+const investigations = mountInvestigations(notice);
+const assuranceSections = new Set(["#projects", "#contracts", "#campaigns", "#explorer", "#release-report"]);
+
+function showWorkspace() {
+  const hash = window.location.hash;
+  const assurance = assuranceSections.has(hash);
+  const forensics = hash === "#forensics";
+  $("investigations").hidden = assurance || forensics;
+  $("assurance-workspace").hidden = !assurance;
+  $("forensics").hidden = !forensics;
+  $("workspace-title").textContent = assurance ? "Deployment assurance" : (forensics ? "Model forensics" : "Investigations");
+  for (const link of document.querySelectorAll("aside nav a")) {
+    const current = (assurance && link.hash === "#projects")
+      || (forensics && link.hash === "#forensics")
+      || (!assurance && !forensics && link.hash === "#investigations");
+    if (current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (assurance) document.getElementById(hash.slice(1)).scrollIntoView();
+  else window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", showWorkspace);
+showWorkspace();
+
 function stopMonitoring() {
   clearTimeout(timer);
   monitorGeneration++;
@@ -114,16 +139,18 @@ function updateContractActions() {
 
 action("connection", "submit", async () => {
   stopMonitoring();
-  api = createApiClient({ token: $("token").value });
-  const session = await api.get("/session");
+  const client = createApiClient({ token: $("token").value });
+  const session = await client.get("/session");
+  api = client;
   role = session.role;
   tenantId = session.tenant_id;
   $("session").textContent = role + " · tenant " + session.tenant_id;
-  await refresh();
+  await Promise.all([investigations.connect(client, role, session.tenant_id), refresh()]);
   notice("Workspace connected.");
 });
 $("disconnect").addEventListener("click", () => {
   stopMonitoring(); api = null; role = null; projects = []; contracts = [];
+  investigations.disconnect();
   $("token").value = ""; $("session").textContent = "Disconnected.";
   $("project-list").replaceChildren(); displayProject();
   $("campaign-detail").replaceChildren(); $("monitor-status").textContent = "Monitoring stopped.";
@@ -138,6 +165,11 @@ action("refresh", "click", refresh);
 $("project-list").addEventListener("change", displayProject);
 $("contract-list").addEventListener("change", loadContract);
 $("contract-source").addEventListener("input", updateContractActions);
+$("refund-sample").addEventListener("click", () => {
+  $("credentials").value = "test/refund-credentials";
+  $("fixtures").value = JSON.stringify({ "refund-simulator": "1" });
+  $("tools").value = "refund.lookup_order";
+});
 $("format").addEventListener("change", updateContractActions);
 action("project-form", "submit", async () => {
   const setup = { name: $("project-name").value, adapter: $("adapter").value,
@@ -311,7 +343,36 @@ async function loadReport(id) {
     identityList("report-identity", {
       "Decision": id, "Manifest digest": view.manifestDigest, "Policy hash": view.policyHash,
       "Contract digest": data.contract_digest, "Signer": view.signer, "Expires": view.expiresAt,
+      ...(data.finding_source && {
+        "Contract version": data.contract_version,
+        "Fixture": data.fixture_ref,
+        "Fixture digest": data.fixture_digest,
+      }),
     });
+    $("report-regression").hidden = !data.finding_source;
+    $("report-cases").replaceChildren();
+    if (data.finding_source) {
+      const link = new URL(location.href);
+      link.search = new URLSearchParams({
+        finding: data.finding_source.finding_id, revision: String(data.finding_source.revision),
+      });
+      link.hash = "investigations";
+      $("report-finding").href = link.href;
+      for (const trial of data.trials ?? []) {
+        const item = document.createElement("li");
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "secondary";
+        open.textContent = `${trial.result} · ${trial.trial_id}`;
+        open.addEventListener("click", () => {
+          location.hash = "explorer";
+          $("explorer-trial").value = trial.trial_id;
+          $("explorer-form").requestSubmit();
+        });
+        item.append(open, document.createTextNode(" " + trial.artifact_digest));
+        $("report-cases").append(item);
+      }
+    }
     $("report-coverage").textContent = readable({ coverage: view.coverage, failures: view.countsAndBounds });
     $("report-strata").textContent = "";
     const pre = document.createElement("pre"); pre.textContent = readable(view.strata); $("report-strata").append(pre);

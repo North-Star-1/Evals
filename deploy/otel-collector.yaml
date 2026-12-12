@@ -1,0 +1,21 @@
+# Local pilot archive for OpenTelemetry Collector Contrib v0.166.0.
+# Set EVALS_COLLECTOR_LISTEN and EVALS_COLLECTOR_ARCHIVE before starting it.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:EVALS_COLLECTOR_LISTEN}
+exporters:
+  file:
+    path: ${env:EVALS_COLLECTOR_ARCHIVE}
+    append: true
+    create_directory: true
+    flush_interval: 100ms
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces:
+      receivers: [otlp]
+      exporters: [file]

@@ -92,12 +92,28 @@ class CandidateManifest(StrictModel):
     created_at: datetime
 
 
+class FindingMeasurement(StrictModel):
+    input_id: Annotated[str, Field(min_length=1, max_length=128)]
+    repetition: Annotated[int, Field(strict=True, ge=1, le=10)]
+    seed: Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
+    condition: Literal["baseline", "changed", "sham", "intervention"]
+    artifact_digest: Sha256Digest
+
+
+class FindingClaim(StrictModel):
+    id: SafeRef
+    statement: Annotated[str, Field(min_length=1, max_length=4096)]
+    run_id: UUID
+    plan_version: Annotated[int, Field(strict=True, ge=1)]
+    observations: list[FindingMeasurement] = Field(min_length=2, max_length=3)
+
+
 class Finding(StrictModel):
     """Append-only behavioral or interpretability finding."""
 
     id: UUID
     tenant_id: UUID
-    project_id: UUID
+    project_id: UUID | None = None
     revision: Annotated[int, Field(ge=1)]
     access_mode: Literal["black_box", "gray_box", "white_box"]
     target_version: Annotated[str, Field(min_length=1, max_length=128)]
@@ -106,6 +122,12 @@ class Finding(StrictModel):
     evidence_refs: list[SafeRef] = Field(max_length=100)
     validation_status: Literal["draft", "validated", "disproven", "superseded"]
     reviewer_id: UUID | None = None
+    investigation_id: UUID | None = None
+    author_id: UUID | None = None
+    interpretation: Literal["supported", "inconclusive", "unsupported"] | None = None
+    confidence_rationale: Annotated[str, Field(min_length=1, max_length=4096)] | None = None
+    limitations: list[Annotated[str, Field(min_length=1, max_length=2048)]] = Field(default_factory=list, max_length=20)
+    claims: list[FindingClaim] = Field(default_factory=list, max_length=30)
     scope: SafeRef
     created_at: datetime
 
@@ -151,6 +173,13 @@ class ContractApproval(StrictModel):
     approved_at: datetime
 
 
+class FindingSource(StrictModel):
+    finding_id: UUID
+    revision: Annotated[int, Field(ge=1)]
+    review_id: UUID
+    artifact_digests: list[Sha256Digest] = Field(min_length=1, max_length=90)
+
+
 class RiskContract(StrictModel):
     """Versioned executable risk specification."""
 
@@ -162,6 +191,7 @@ class RiskContract(StrictModel):
     status: Literal["draft", "review", "active", "retired"]
     source_type: Literal["finding", "incident", "manual_policy"]
     finding_refs: list[UUID] = Field(max_length=100)
+    finding_source: FindingSource | None = None
     incident_refs: list[str] = Field(max_length=100)
     fixture_ref: SafeRef
     fixture_digest: Sha256Digest

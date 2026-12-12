@@ -22,6 +22,11 @@ def build_release_report(
     return {
         "decision": decision.model_dump(mode="json"),
         "contract_digest": contract.contract_digest,
+        "contract_id": str(contract.id),
+        "contract_version": contract.version,
+        "fixture_ref": contract.fixture_ref,
+        "fixture_digest": contract.fixture_digest,
+        "finding_source": contract.finding_source.model_dump(mode="json") if contract.finding_source else None,
         "strata": strata,
         "limitations": [
             "Bounds describe the tested distribution.",

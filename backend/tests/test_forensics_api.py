@@ -1,5 +1,7 @@
 """Dedicated-pool execution and API scope tests using a synthetic adapter."""
 import asyncio
+from dataclasses import replace
+from threading import Event
 from uuid import uuid4
 
 import httpx
@@ -77,7 +79,10 @@ def test_forensics_api_enforces_identity_permission_and_idempotency(configured):
             assert (await client.get("/forensics/targets", headers={"Authorization": f"Bearer {foreign}"})).json() == []
             capability = await client.post("/forensics/capabilities", headers=headers,
                                            json={"target_id": "synthetic", "mode": "black_box"})
-            assert capability.json()["allowed_signals"] == ["text"]
+            assert capability.json()["allowed_signals"] == []
+            assert capability.json()["unavailable_signals"]["text"] == (
+                "The approved adapter cannot collect this signal."
+            )
             body = {"target_id": "synthetic", "mode": "white_box", "kind": "capture",
                     "plan": plan.model_dump(mode="json"), "prompt": "Synthetic prompt"}
             denied = await client.post("/forensics/jobs", json=body,
@@ -96,3 +101,26 @@ def test_forensics_api_enforces_identity_permission_and_idempotency(configured):
                                        headers={**headers, "Idempotency-Key": "black-capture"})
             assert denied.status_code == 403
     asyncio.run(check())
+
+
+def test_queued_capture_rechecks_approval_before_adapter_execution(configured):
+    tenant, service, plan = configured
+    started, release = Event(), Event()
+
+    def occupy_pool():
+        started.set()
+        release.wait(timeout=3)
+
+    blocker = service._pool.submit(occupy_pool)
+    assert started.wait(timeout=3)
+    try:
+        job_id = service.submit(
+            tenant_id=tenant, target_id="synthetic", mode="white_box", kind="capture",
+            plan=plan, prompt="Synthetic prompt",
+        )
+        service.targets["synthetic"] = replace(service.targets["synthetic"], approved=False)
+    finally:
+        release.set()
+    blocker.result(timeout=3)
+    service._pool.submit(lambda: None).result(timeout=3)
+    assert service.get(tenant, job_id)["status"] == "failed"
