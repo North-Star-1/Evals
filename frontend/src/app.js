@@ -3,6 +3,7 @@ import { validateProjectSetup, parseContractDocument, validateContractSpec, diff
 import { failureExplorerView, reproduceCommand, releaseReportView } from "./reports.js";
 import { forensicsWorkspaceView } from "./forensics.js";
 import { mountInvestigations } from "./investigations.js";
+import "./visuals.js";
 
 const $ = (id) => document.getElementById(id);
 let api, role, projects = [], contracts = [], loadedContract = null, originalSpec = null;
