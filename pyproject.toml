@@ -12,12 +12,15 @@ dependencies = [
   "pydantic>=2.9.0,<3.0.0",
   "httpx>=0.27.0,<1.0.0",
   "pyyaml>=6.0.0,<7.0.0",
+  "psutil>=5.9,<8",
 ]
 
 [project.optional-dependencies]
 server = ["fastapi>=0.115.0,<1.0.0", "uvicorn>=0.30.0,<1.0.0"]
 test = ["pytest>=8.3.0,<9.0.0", "fastapi>=0.115.0,<1.0.0", "uvicorn>=0.30.0,<1.0.0"]
 forensics = ["torch>=2.6,<3", "transformers>=4.48,<6"]
+artifact-s3 = ["boto3>=1.34,<2.0.0"]
+postgres = ["psycopg[binary]>=3.2,<4"]
 
 [project.scripts]
 evals = "backend.cli.main:main"

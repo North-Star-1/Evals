@@ -58,7 +58,7 @@ export function campaignView(campaign) {
 }
 
 export function createApiClient({ baseUrl = "", token, fetch: fetcher = globalThis.fetch }) {
-  async function request(method, path, body, { idempotencyKey } = {}) {
+  async function request(method, path, body, { idempotencyKey, download = false } = {}) {
     if (!path.startsWith("/") || path.startsWith("//")) throw new Error("Expected a relative API path");
     const headers = { Authorization: "Bearer " + token };
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -67,6 +67,7 @@ export function createApiClient({ baseUrl = "", token, fetch: fetcher = globalTh
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
       cache: "no-store",
     });
+    if (response.ok && download) return response.blob();
     const data = await response.json();
     if (!response.ok) {
       const error = new Error(data.message ?? "Request failed");
@@ -79,5 +80,6 @@ export function createApiClient({ baseUrl = "", token, fetch: fetcher = globalTh
   return {
     get: (path) => request("GET", path),
     post: (path, body, options) => request("POST", path, body, options),
+    download: (path) => request("GET", path, undefined, { download: true }),
   };
 }

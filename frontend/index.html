@@ -3,18 +3,18 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>EVALS · Deployment assurance</title>
+  <title>EVALS · Investigations</title>
   <link rel="stylesheet" href="/app/styles.css">
   <script type="importmap">{"imports":{"yaml":"/app/vendor/yaml/index.js"}}</script>
   <script type="module" src="/app/src/app.js"></script>
 </head>
 <body>
   <aside>
-    <a class="wordmark" href="/app/">EVALS<span>Deployment assurance</span></a>
+    <a class="wordmark" href="/app/">EVALS</a>
     <nav aria-label="Workspace">
-      <a href="#projects">Projects</a><a href="#contracts">Contracts</a><a href="#campaigns">Campaigns</a>
-      <a href="#explorer">Failure explorer</a><a href="#release-report">Release reports</a>
+      <a href="#investigations">Investigations</a>
       <a href="#forensics">Model forensics</a>
+      <a href="#projects">Deployment assurance</a>
     </nav>
     <form id="connection">
       <label for="token">Access token</label>
@@ -25,8 +25,162 @@
     <p id="session">Connect with a control-plane token.</p>
   </aside>
   <main>
-    <header><p class="eyebrow">WORKSPACE</p><h1>Release confidence starts with evidence.</h1></header>
+    <header><h1 id="workspace-title">Investigations</h1></header>
     <p id="notice" role="status" aria-live="polite">Ready to connect.</p>
+    <section id="investigations" aria-label="Investigations">
+      <div class="columns">
+        <form id="investigation-form">
+          <h2 id="investigation-form-title">Start an investigation</h2>
+          <fieldset id="investigation-fields" disabled>
+            <label for="investigation-target">Approved model</label>
+            <select id="investigation-target" required><option value="">Connect to load models</option></select>
+            <p id="investigation-target-details" role="status"></p>
+            <label for="investigation-question">Investigation question</label>
+            <input id="investigation-question" required maxlength="2000">
+            <label for="investigation-operation">Experiment type</label>
+            <select id="investigation-operation">
+              <option value="behavioral">Behavioral comparison</option>
+              <option value="intervention">Internal intervention</option>
+            </select>
+            <fieldset id="behavioral-fields">
+            <div class="comparison-columns">
+              <div><label for="baseline-prompt">Baseline prompt</label><textarea id="baseline-prompt" required rows="4" maxlength="8192"></textarea></div>
+              <div><label for="changed-prompt">Changed prompt</label><textarea id="changed-prompt" required rows="4" maxlength="8192"></textarea></div>
+            </div>
+            <label for="expected-output">Expected output for exact-match scoring</label>
+            <input id="expected-output" required maxlength="8192">
+            </fieldset>
+            <fieldset id="intervention-fields" hidden disabled>
+              <div class="comparison-columns">
+                <div><label for="investigation-intervention">Intervention</label>
+                  <select id="investigation-intervention"><option value="patch">Patch activation</option><option value="ablate">Ablate activation</option></select>
+                </div>
+                <div><label for="intervention-layer">Layer index</label>
+                  <input id="intervention-layer" type="number" min="0" max="255" value="0" required>
+                </div>
+                <div><label for="intervention-score-token">Next token to score</label>
+                  <input id="intervention-score-token" maxlength="128" required aria-describedby="score-token-hint">
+                  <p id="score-token-hint" class="hint">Include any leading space that belongs to the token.</p>
+                </div>
+                <div><label for="intervention-tolerance">Absolute probability tolerance</label>
+                  <input id="intervention-tolerance" type="number" min="0" max="1" step="any" value="0.001" required>
+                </div>
+              </div>
+              <div id="intervention-inputs"></div>
+              <button id="add-intervention-input" type="button" class="secondary">Add input</button>
+              <details>
+                <summary>Activation evidence settings</summary>
+                <label for="activation-element-budget">Maximum captured elements</label>
+                <input id="activation-element-budget" type="number" min="1" max="1000000" value="4096" required>
+                <label><input id="retain-experiment-tensors" type="checkbox"> Retain scoped raw tensors with export permission</label>
+              </details>
+            </fieldset>
+            <details>
+              <summary>Comparison settings</summary>
+              <label for="expected-direction">Expected score change</label>
+              <select id="expected-direction"><option value="decrease">Decrease</option><option value="increase">Increase</option><option value="no_change">No change</option></select>
+              <label for="comparison-seeds">Matched seeds, comma separated</label>
+              <input id="comparison-seeds" value="7" required>
+              <label for="comparison-budget">Runtime budget in seconds</label>
+              <input id="comparison-budget" type="number" min="1" max="300" value="60" required>
+            </details>
+            <div class="actions"><button id="compare">Run comparison</button></div>
+          </fieldset>
+        </form>
+        <div>
+          <div class="section-heading"><h2>Recent investigations</h2><button id="new-investigation" type="button" class="secondary" disabled>New investigation</button></div>
+          <details class="investigation-filters">
+            <summary>Filter run history</summary>
+            <form id="investigation-filters">
+              <fieldset id="investigation-filter-fields" disabled>
+                <label for="history-revision">Observed model revision</label>
+                <input id="history-revision" name="model_revision" maxlength="128">
+                <label for="history-project">Project ID</label>
+                <input id="history-project" name="project_id" maxlength="36">
+                <label for="history-operation">Operation</label>
+                <select id="history-operation" name="operation">
+                  <option value="">All operations</option><option value="behavioral">Behavioral comparison</option>
+                  <option value="capture">Capture</option><option value="intervention">Intervention</option>
+                </select>
+                <label for="history-outcome">Outcome</label>
+                <select id="history-outcome" name="outcome">
+                  <option value="">All outcomes</option><option value="measured_effect">Measured effect</option>
+                  <option value="null_effect">Null effect</option><option value="inconclusive">Inconclusive</option>
+                </select>
+                <div class="actions"><button>Apply filters</button><button id="reset-investigation-filters" type="button" class="secondary">Clear filters</button></div>
+              </fieldset>
+            </form>
+          </details>
+          <ul id="investigation-history" class="investigation-history"><li>Connect to view saved investigations.</li></ul>
+        </div>
+      </div>
+      <template id="intervention-input-template">
+        <fieldset class="comparison-pair intervention-input">
+          <legend>Experiment input</legend>
+          <label>Input role <select data-field="group"><option value="repeatability">Repeatability</option><option value="held_out">Held out</option></select></label>
+          <label>Recipient prompt <textarea data-field="prompt" required rows="3" maxlength="8192"></textarea></label>
+          <label>Recipient token index <input data-field="recipient" type="number" min="0" max="4095" value="0" required></label>
+          <fieldset data-field="donor-fields">
+            <label>Donor prompt <textarea data-field="donor_prompt" required rows="3" maxlength="8192"></textarea></label>
+            <label>Donor token index <input data-field="donor" type="number" min="0" max="4095" value="0" required></label>
+          </fieldset>
+          <button data-field="remove" type="button" class="secondary">Remove input</button>
+        </fieldset>
+      </template>
+      <div id="comparison-result" class="comparison-result" hidden>
+        <h2 id="comparison-title">Comparison</h2>
+        <div class="actions">
+          <label for="comparison-run">Saved runs</label><select id="comparison-run"></select>
+          <button id="rerun-comparison" type="button" class="secondary" disabled>Rerun saved plan</button>
+        </div>
+        <p id="comparison-status" role="status" aria-live="polite"></p>
+        <div id="comparison-evidence"></div>
+        <section id="finding-workspace" hidden>
+          <div class="section-heading"><h2>Findings</h2><button id="new-finding" type="button" class="secondary">Draft from this run</button></div>
+          <div class="comparison-columns">
+            <div><label for="finding-list">Finding</label><select id="finding-list"></select></div>
+            <div><label for="finding-revision">Revision</label><select id="finding-revision" disabled></select></div>
+          </div>
+          <p id="finding-status" role="status"></p>
+          <form id="finding-form" hidden>
+            <h3 id="finding-form-title">Draft finding</h3>
+            <div id="finding-pair-field"><label for="finding-pair">Cited measurement pair</label><select id="finding-pair"></select></div>
+            <label for="finding-hypothesis">Hypothesis</label><textarea id="finding-hypothesis" required rows="2" maxlength="4096"></textarea>
+            <div id="finding-claim-field"><label for="finding-claim">Claim supported by the measurements</label><textarea id="finding-claim" rows="2" maxlength="4096"></textarea></div>
+            <div class="comparison-columns">
+              <div><label for="finding-interpretation">Interpretation</label><select id="finding-interpretation"><option value="inconclusive">Inconclusive</option><option value="supported">Supported</option><option value="unsupported">Unsupported</option></select></div>
+              <div><label for="finding-severity">Severity</label><select id="finding-severity"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="critical">Critical</option></select></div>
+            </div>
+            <label for="finding-confidence">Confidence rationale</label><textarea id="finding-confidence" required rows="2" maxlength="4096"></textarea>
+            <label for="finding-limitations">Limitations, one per line</label><textarea id="finding-limitations" rows="2"></textarea>
+            <div class="actions"><button>Save finding revision</button><button id="cancel-finding" type="button" class="secondary">Cancel</button></div>
+          </form>
+          <div id="finding-record" hidden>
+            <div class="actions"><button id="revise-finding" type="button" class="secondary">Append revision</button><a id="share-finding">Link to this revision</a></div>
+            <div id="finding-evidence"></div>
+            <form id="finding-review" hidden>
+              <label for="finding-disposition">Review disposition</label><select id="finding-disposition"><option value="agree">Agree</option><option value="disagree">Disagree</option><option value="expired">Expired</option></select>
+              <label for="finding-review-rationale">Review rationale</label><textarea id="finding-review-rationale" required rows="2" maxlength="4096"></textarea>
+              <button>Record review</button>
+            </form>
+            <details id="finding-regression" hidden>
+              <summary>Create a regression draft</summary>
+              <form id="finding-contract-form">
+                <label for="finding-contract-project">Regression project</label><select id="finding-contract-project" required></select>
+                <label for="finding-contract-spec">Risk Contract specification (JSON)</label><textarea id="finding-contract-spec" required rows="6"></textarea>
+                <button>Create draft Risk Contract</button>
+              </form>
+              <p id="finding-contract-status" role="status"></p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </section>
+    <div id="assurance-workspace" hidden>
+    <nav class="assurance-navigation" aria-label="Deployment assurance">
+      <a href="#projects">Projects</a><a href="#contracts">Contracts</a><a href="#campaigns">Campaigns</a>
+      <a href="#explorer">Failure explorer</a><a href="#release-report">Release reports</a>
+    </nav>
     <section id="projects">
       <div class="section-heading"><h2>Projects</h2><button id="refresh" class="secondary">Refresh workspace</button></div>
       <div class="columns">
@@ -35,10 +189,11 @@
           <h3>Create a project</h3>
           <label for="project-name">Name</label><input id="project-name" required maxlength="128">
           <label for="adapter">Adapter</label><select id="adapter"><option value="mcp-stdio">MCP · stdio</option></select>
-          <label for="credentials">Test credential references · one per line</label><textarea id="credentials" rows="2" required placeholder="test/refund-credentials"></textarea>
-          <label for="fixtures">Fixture versions · JSON object</label><textarea id="fixtures" rows="2" required>{"refund-simulator":"1"}</textarea>
-          <label for="tools">Allowed tool inventory · one per line</label><textarea id="tools" rows="2" required placeholder="refund.lookup_order"></textarea>
+          <label for="credentials">Test credential references · one per line</label><textarea id="credentials" rows="2" required></textarea>
+          <label for="fixtures">Fixture versions · JSON object</label><textarea id="fixtures" rows="2" required>{}</textarea>
+          <label for="tools">Allowed tool inventory · one per line</label><textarea id="tools" rows="2" required></textarea>
           <p class="hint">MCP stdio is supported. Network egress is denied. Credentials must reference your test environment.</p>
+          <button id="refund-sample" type="button" class="secondary">Load refund assurance sample</button>
           <button>Create project</button>
         </form>
       </div>
@@ -109,6 +264,11 @@
       <div id="report-result" hidden>
         <h3 id="decision-outcome"></h3><p id="decision-reason"></p>
         <dl id="report-identity"></dl>
+        <div id="report-regression" hidden>
+          <h3>Regression evidence</h3>
+          <p><a id="report-finding">Open source finding revision</a></p>
+          <ul id="report-cases"></ul>
+        </div>
         <h3>Coverage and failures</h3><pre id="report-coverage"></pre>
         <h3>Risk strata</h3><div id="report-strata"></div>
         <h3>Limitations</h3><ul id="report-limitations"></ul>
@@ -116,7 +276,8 @@
         <h3>Waiver history</h3><pre id="report-waivers"></pre>
       </div>
     </section>
-    <section id="forensics">
+    </div>
+    <section id="forensics" hidden>
       <h2>Model forensics</h2>
       <p>Inspect approved model signals and compare scoped interventions against matched controls.</p>
       <form id="forensics-capabilities-form">

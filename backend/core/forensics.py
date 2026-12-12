@@ -19,6 +19,7 @@ class Capabilities(StrictModel):
     allowed_signals: tuple[str, ...]
     can_intervene: bool
     can_export_tensors: bool
+    unavailable_signals: dict[str, str] = Field(default_factory=dict)
 
 
 def resolve_capabilities(*, mode: str, rights: list[str], available_signals: list[str]) -> Capabilities:
@@ -47,6 +48,10 @@ def validate_revision(revision: str) -> None:
     import re
     if not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", revision):
         raise ValueError("A pinned model commit revision is required")
+
+
+class TokenAlignmentError(ValueError):
+    """The declared donor and recipient positions cannot be used."""
 
 
 class CapturePlan(StrictModel):

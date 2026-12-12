@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from backend.core.forensics import (
     CapturePlan, capture_activations, resolve_capabilities, run_internal_intervention,
 )
+from backend.core.gray_box import SIGNAL, GrayBoxAdapter
 from backend.core.tenancy import TenantIsolationError
 
 
@@ -21,6 +22,61 @@ class ForensicsTarget:
     available_signals: tuple[str, ...]
     adapter_factory: Callable[..., Any]
     approved: bool = True
+    behavioral_enabled: bool | None = None
+    intervention_enabled: bool | None = None
+    adapter_type: type | None = None
+    gray_box_configuration: str | None = None
+    tokenizer_version: str | None = None
+    model_config_version: str | None = None
+
+    @property
+    def adapter_version(self) -> str | None:
+        return getattr(self.adapter_type or self.adapter_factory, "adapter_version", None)
+
+    def plan_metadata(self, operation: str) -> dict:
+        adapter = self.adapter_type or self.adapter_factory
+        return {
+            "adapter_version": self.adapter_version,
+            "tokenizer_version": self.tokenizer_version,
+            "model_config_version": self.model_config_version,
+            "generation_settings": getattr(adapter, "generation_settings", None)
+            if operation == "behavioral" else None,
+        }
+
+    @property
+    def collectable_signals(self) -> tuple[str, ...]:
+        """Signals backed by an adapter method, not only an operator declaration."""
+        adapter = self.adapter_type or self.adapter_factory
+        supported = set()
+        if callable(getattr(adapter, "generate", None)):
+            supported.add("text")
+        if callable(getattr(adapter, "capture", None)) or callable(getattr(adapter, "executor", None)):
+            supported.add("activations")
+        return tuple(sorted(supported.intersection(self.available_signals)))
+
+    @property
+    def supports_behavioral(self) -> bool:
+        enabled = self.behavioral_enabled
+        if enabled is None:
+            enabled = callable(getattr(self.adapter_type or self.adapter_factory, "generate", None))
+        return enabled and "observe" in self.rights and "text" in self.collectable_signals
+
+    @property
+    def supports_intervention(self) -> bool:
+        enabled = self.intervention_enabled
+        if enabled is None:
+            enabled = callable(getattr(self.adapter_type or self.adapter_factory, "executor", None))
+        return enabled and "activations" in self.collectable_signals and {
+            "observe", "instrument", "intervene",
+        }.issubset(self.rights)
+
+    @property
+    def supports_capture(self) -> bool:
+        return (
+            callable(getattr(self.adapter_type or self.adapter_factory, "capture", None))
+            and "activations" in self.collectable_signals
+            and {"observe", "instrument"}.issubset(self.rights)
+        )
 
 
 class ForensicsService:
@@ -36,6 +92,7 @@ class ForensicsService:
         self._jobs = {}
         self._stop = Event()
         self._sweeper = None
+        self.signal_check_lookup = None
 
     def target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
         target = self.targets.get(target_id)
@@ -49,7 +106,66 @@ class ForensicsService:
 
     def capabilities(self, tenant_id: UUID, target_id: str, mode: str):
         target = self.target(tenant_id, target_id)
-        return resolve_capabilities(mode=mode, rights=list(target.rights), available_signals=list(target.available_signals))
+        signals = set(target.collectable_signals)
+        signal_reason = None
+        if target.gray_box_configuration and SIGNAL in target.available_signals:
+            if mode == "gray_box":
+                checked = self.signal_check_lookup(
+                    str(tenant_id), target_id, target.gray_box_configuration, SIGNAL,
+                ) if self.signal_check_lookup else None
+                if checked and checked["status"] == "available":
+                    signals.add(SIGNAL)
+                else:
+                    signal_reason = checked["reason"] if checked else "A provider reference check is required."
+            else:
+                signal_reason = "Provider metadata is available only in gray-box mode."
+        capability = resolve_capabilities(
+            mode=mode, rights=list(target.rights), available_signals=list(signals),
+        )
+        unavailable = {
+            signal: "The approved adapter cannot collect this signal."
+            for signal in target.available_signals if signal not in signals
+        }
+        unavailable.update({
+            signal: "This access mode or operator permission does not allow this signal."
+            for signal in signals if signal not in capability.allowed_signals
+        })
+        if signal_reason:
+            unavailable[SIGNAL] = signal_reason
+        return capability.model_copy(update={"unavailable_signals": unavailable})
+
+    def comparison_target(self, tenant_id: UUID, target_id: str, mode: str, signals: list[str]):
+        target = self.behavioral_target(tenant_id, target_id)
+        capability = self.capabilities(tenant_id, target_id, mode)
+        missing = set(signals).difference(capability.allowed_signals)
+        if missing:
+            raise PermissionError("Unavailable comparison signals: " + ", ".join(sorted(missing)))
+        return target
+
+    def signal_check_target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
+        target = self.behavioral_target(tenant_id, target_id)
+        if (
+            target.adapter_type is not GrayBoxAdapter or not target.gray_box_configuration
+            or SIGNAL not in target.available_signals
+        ):
+            raise PermissionError("This target has no approved gray-box collector")
+        return target
+
+    def behavioral_target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
+        target = self.target(tenant_id, target_id)
+        if not target.supports_behavioral:
+            raise PermissionError("The target does not allow behavioral text comparisons")
+        return target
+
+    def intervention_target(
+        self, tenant_id: UUID, target_id: str, *, retain_raw_tensors: bool = False,
+    ) -> ForensicsTarget:
+        target = self.target(tenant_id, target_id)
+        if not target.supports_intervention:
+            raise PermissionError("Approved white-box intervention rights are required")
+        if retain_raw_tensors and "export_tensors" not in target.rights:
+            raise PermissionError("Raw tensor export permission is required")
+        return target
 
     def _purge_expired(self):
         for key, job in list(self._jobs.items()):
@@ -62,6 +178,10 @@ class ForensicsService:
         target = self.target(tenant_id, target_id)
         if kind not in {"capture", "intervention"}:
             raise ValueError("Unknown forensics job type")
+        if not callable(getattr(
+            target.adapter_type or target.adapter_factory, "capture" if kind == "capture" else "executor", None,
+        )):
+            raise PermissionError("The approved adapter cannot execute this operation")
         capability = self.capabilities(tenant_id, target_id, mode)
         if plan.tenant_id != tenant_id:
             raise TenantIsolationError("Cross-tenant capture scope denied")
@@ -97,6 +217,11 @@ class ForensicsService:
                 self._jobs[job_id]["status"] = "running"
             adapter = None
             try:
+                current = self.target(tenant_id, target_id)
+                if current != target or "activations" not in self.capabilities(
+                    tenant_id, target_id, mode,
+                ).allowed_signals:
+                    raise PermissionError("Approved target scope changed before execution")
                 adapter = target.adapter_factory(prompt=prompt, patch_prompt=patch_prompt)
                 if (adapter.model_id, adapter.revision) != (target.model_id, target.revision):
                     raise ValueError("Worker adapter identity mismatch")

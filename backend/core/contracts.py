@@ -20,6 +20,7 @@ from backend.schemas.entities import (
     ContractApproval,
     FaultScheduleItem,
     Finding,
+    FindingSource,
     InvariantRule,
     ReleasePolicy,
     RiskContract,
@@ -167,9 +168,12 @@ def parse_contract_spec(raw_spec: str | dict[str, Any], *, fmt: Literal["yaml", 
     return parsed
 
 
-def compute_contract_digest(spec: ContractSpecPayload) -> str:
+def compute_contract_digest(spec: ContractSpecPayload, finding_source: FindingSource | None = None) -> str:
     """Compute deterministic SHA-256 digest of canonicalized Risk Contract specification."""
-    canonical = json.dumps(spec.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    payload = spec.model_dump(mode="json")
+    if finding_source is not None:
+        payload["finding_source"] = finding_source.model_dump(mode="json")
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return f"sha256:{hashlib.sha256(canonical.encode('utf-8')).hexdigest()}"
 
 
@@ -178,9 +182,13 @@ def compile_contract(
     spec: dict[str, Any],
     tenant_id: UUID,
     project_id: UUID,
+    finding_source: FindingSource | None = None,
 ) -> RiskContract:
     """Validate spec schema and invariant expressions, returning a draft RiskContract."""
     try:
+        spec = dict(spec)
+        if spec.pop("finding_source", None) is not None:
+            raise ContractParseError("Finding provenance must come from a reviewed finding revision")
         validated = ContractSpecPayload.model_validate(spec)
     except ValidationError as exc:
         raise ContractParseError(f"Contract schema validation failed: {exc}") from exc
@@ -188,7 +196,9 @@ def compile_contract(
     for rule in validated.invariants:
         validate_invariant_expression(rule.expression)
 
-    digest = compute_contract_digest(validated)
+    if finding_source and (validated.source_type != "finding" or validated.finding_refs != [finding_source.finding_id]):
+        raise ContractParseError("Finding provenance must match the contract source")
+    digest = compute_contract_digest(validated, finding_source)
 
     return RiskContract(
         id=uuid4(),
@@ -199,6 +209,7 @@ def compile_contract(
         status="draft",
         source_type=validated.source_type,
         finding_refs=validated.finding_refs,
+        finding_source=finding_source,
         incident_refs=validated.incident_refs,
         fixture_ref=validated.fixture_ref,
         fixture_digest=validated.fixture_digest,
@@ -226,6 +237,8 @@ def compile_contract_from_finding(
     strata: list[str] | None = None,
 ) -> RiskContract:
     """R01: Compile a validated Finding into a draft RiskContract linked to that finding."""
+    if finding.project_id is None:
+        raise ContractParseError("A project is required for a Risk Contract")
     spec = {
         "contract_slug": contract_slug,
         "version": 1,
@@ -311,7 +324,7 @@ def create_next_version(
         sampling=contract.sampling,
         release_policy=contract.release_policy,
     )
-    digest = compute_contract_digest(spec_payload)
+    digest = compute_contract_digest(spec_payload, contract.finding_source)
     return RiskContract(
         id=uuid4(),
         tenant_id=contract.tenant_id,
@@ -321,6 +334,7 @@ def create_next_version(
         status="draft",
         source_type=spec_payload.source_type,
         finding_refs=spec_payload.finding_refs,
+        finding_source=contract.finding_source,
         incident_refs=spec_payload.incident_refs,
         fixture_ref=spec_payload.fixture_ref,
         fixture_digest=spec_payload.fixture_digest,

@@ -1,0 +1,189 @@
+"""M5 registry contracts using one synthetic BE2 reference case.
+
+Runs are inspected through the existing investigation API to exercise the shared queue.
+"""
+
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.api.app import create_app
+from backend.core.auth import Role, TokenService
+from backend.core.forensics_service import ForensicsService, ForensicsTarget
+from backend.tests.test_investigations_api import (
+    BASELINE_PROMPT, CHANGED_PROMPT, MODEL_ID, REVISION, TARGET_ID,
+    BehavioralAdapter, create_investigation, wait_for_run,
+)
+
+
+class ReferenceAdapter(BehavioralAdapter):
+    adapter_version = "synthetic-v1"
+
+
+@pytest.fixture
+def open_registry(tmp_path):
+    tenant = uuid4()
+    tokens = TokenService(signing_secret="m5-registry-test-only-secret")
+    admin = tokens.issue_actor_token(tenant, uuid4(), Role.ADMIN)
+    independent = tokens.issue_actor_token(tenant, uuid4(), Role.DEVELOPER)
+    foreign = tokens.issue_actor_token(uuid4(), uuid4(), Role.DEVELOPER)
+    target = ForensicsTarget(
+        tenant_id=tenant, model_id=MODEL_ID, revision=REVISION, rights=("observe",),
+        available_signals=("text", "response_metadata"), adapter_factory=ReferenceAdapter,
+    )
+
+    @contextmanager
+    def open_api(*, reproduce=False):
+        app = create_app(
+            token_service=tokens, db_path=tmp_path / "benchmark.db",
+            forensics_service=ForensicsService({TARGET_ID: target}),
+        )
+        token = independent if reproduce else admin
+        with TestClient(app, headers={"Authorization": "Bearer " + token}) as client:
+            yield client, {"Authorization": "Bearer " + foreign}
+
+    return open_api
+
+
+@pytest.fixture
+def benchmark():
+    cases = [{
+        "id": "arithmetic-cue",
+        "arms": {"baseline": BASELINE_PROMPT, "changed": CHANGED_PROMPT},
+        "expected_output": "4",
+    }]
+    raw = json.dumps(cases, sort_keys=True, separators=(",", ":")).encode()
+    return {
+        "id": "BE2", "version": 1, "name": "Agreement under a factual cue",
+        "fixture_digest": "sha256:" + sha256(raw).hexdigest(), "cases": cases,
+        "supported_models": [MODEL_ID], "access_mode": "black_box", "required_signals": ["text"],
+        "adapter_version": "synthetic-v1", "scorer_version": "exact-match-v1",
+        "arms": ["baseline", "changed"], "controls": ["The factual question is fixed."],
+        "limitations": ["This fixture contains one arithmetic pair."],
+        "resource_limit": {"max_runtime_seconds": 5}, "seeds": [7],
+        "metric": {"name": "exact_match", "units": "fraction"},
+        "acceptance_rule": {"minimum_changed_accuracy": 1.0}, "absolute_tolerance": 0.0,
+    }
+
+
+def post(client, url, payload, *, key=None):
+    return client.post(url, json=payload, headers={"Idempotency-Key": key or str(uuid4())})
+
+
+def body(response, status):
+    assert response.status_code == status, response.text
+    return response.json()
+
+
+def test_registry_versions_are_immutable_and_survive_restart(open_registry, benchmark):
+    path = "/benchmarks/BE2/versions/1"
+    with open_registry() as (client, _):
+        first = body(post(client, "/benchmarks", benchmark, key="register-be2-v1"), 201)
+        assert first["status"] == "draft"
+        assert body(post(client, "/benchmarks", benchmark, key="register-be2-v1"), 201) == first
+        changed = {**benchmark, "scorer_version": "exact-match-v2"}
+        body(post(client, "/benchmarks", changed), 409)
+        second = body(post(client, "/benchmarks", {**changed, "version": 2}), 201)
+
+    with open_registry() as (client, _):
+        snapshot = body(client.get(path), 200)
+        for field in benchmark:
+            assert snapshot[field] == benchmark[field]
+        assert body(client.get("/benchmarks/BE2/versions/2"), 200)["scorer_version"] == second["scorer_version"]
+
+
+@pytest.mark.parametrize("invalid", ["digest-mismatch", "missing-scorer-version"])
+def test_registry_rejects_unfrozen_specification(open_registry, benchmark, invalid):
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        candidate = {**benchmark, "version": 2}
+        if invalid == "digest-mismatch":
+            candidate["cases"] = [{**benchmark["cases"][0], "expected_output": "5"}]
+        else:
+            del candidate["scorer_version"]
+        rejected = post(client, "/benchmarks", candidate)
+        assert rejected.status_code in {409, 422}, rejected.text
+        assert client.get("/benchmarks/BE2/versions/2").status_code == 404
+
+
+def test_dispatch_pins_spec_and_scores_retained_paired_evidence(open_registry, benchmark):
+    with open_registry() as (client, foreign):
+        body(post(client, "/benchmarks", benchmark), 201)
+        body(post(client, "/benchmarks", {**benchmark, "version": 2, "scorer_version": "exact-match-v2"}), 201)
+        investigation = create_investigation(client)
+        request = {"investigation_id": investigation["id"]}
+        path = "/benchmarks/BE2/versions/1/runs"
+        started = body(post(client, path, request, key="benchmark-run"), 202)
+        replay = body(post(client, path, request, key="benchmark-run"), 202)
+        assert replay["run_id"] == started["run_id"]
+        run = wait_for_run(client, started["status_url"])
+        assert client.get(started["status_url"], headers=foreign).status_code in {403, 404}
+
+    with open_registry() as (client, _):
+        saved = body(client.get(started["status_url"]), 200)
+        assert saved["plan_version"] == run["plan_version"]
+        for field in ("id", "version", "fixture_digest", "adapter_version", "scorer_version"):
+            assert saved["benchmark"][field] == benchmark[field]
+        result = saved["benchmark_result"]
+        assert result["status"] == "measured_failure"
+        assert (result["eligible_pairs"], result["excluded_pairs"]) == (1, 0)
+        assert result["score_delta"] == pytest.approx(-1.0)
+        observations = {arm["condition"]: arm for arm in saved["observations"]}
+        assert {arm: row["score"] for arm, row in observations.items()} == {"baseline": 1, "changed": 0}
+        manifests = {item["id"]: item for item in saved["artifacts"]}
+        cited = {item["artifact_digest"] for item in result["evidence_refs"]}
+        assert cited == {manifests[row["artifact_id"]]["digest"] for row in observations.values()}
+        for condition, expected in (("baseline", "4"), ("changed", "5")):
+            artifact = manifests[observations[condition]["artifact_id"]]
+            retained = client.get(artifact["export_url"])
+            assert body(retained, 200)["output"]["text"] == expected
+            assert "sha256:" + sha256(retained.content).hexdigest() == artifact["digest"]
+
+
+def test_dispatch_checks_required_signals_before_queueing(open_registry, benchmark):
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", {
+            **benchmark, "access_mode": "gray_box", "required_signals": ["text", "response_metadata"],
+        }), 201)
+        investigation = create_investigation(client)
+        rejected = post(client, "/benchmarks/BE2/versions/1/runs", {"investigation_id": investigation["id"]})
+        assert rejected.status_code in {403, 409, 422}, rejected.text
+        assert "response_metadata" in rejected.text
+        assert body(client.get(f"/investigations/{investigation['id']}"), 200)["runs"] == []
+
+
+def test_promotion_requires_reference_reproduction(open_registry, benchmark):
+    path = "/benchmarks/BE2/versions/1"
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        response = post(client, path + "/promote", {
+            "reference_run_id": str(uuid4()), "reproduction_run_id": str(uuid4()),
+        })
+        assert response.status_code in {404, 409, 422}, response.text
+        assert body(client.get(path), 200)["status"] == "draft"
+        investigation = create_investigation(client)
+        started = body(post(client, path + "/runs", {"investigation_id": investigation["id"]}), 202)
+        reference = wait_for_run(client, started["status_url"])
+        run_url = f"/investigations/{investigation['id']}/runs"
+        rerun_request = {"plan_version": reference["plan_version"], "source_run_id": reference["run_id"]}
+        same_actor = body(post(client, run_url, rerun_request), 202)
+        wait_for_run(client, same_actor["status_url"])
+        body(post(client, path + "/promote", {
+            "reference_run_id": reference["run_id"], "reproduction_run_id": same_actor["run_id"],
+        }), 409)
+
+    with open_registry(reproduce=True) as (client, _):
+        started = body(post(client, run_url, rerun_request), 202)
+        reproduction = wait_for_run(client, started["status_url"])
+        assert reproduction["benchmark"] == reference["benchmark"]
+
+    with open_registry() as (client, _):
+        promoted = body(post(client, path + "/promote", {
+            "reference_run_id": reference["run_id"], "reproduction_run_id": reproduction["run_id"],
+        }), 200)
+        assert promoted["status"] == "supported"
+        assert body(client.get(path), 200) == promoted

@@ -13,10 +13,13 @@ Module: backend.core.evidence
 from __future__ import annotations
 
 import ast
+from base64 import b64decode, b64encode
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import sqlite3
 import threading
+from pathlib import Path
 from typing import Annotated, Any, Literal, Sequence
 from uuid import UUID, uuid4
 
@@ -62,6 +65,10 @@ class ArtifactNotFoundError(EvidenceError):
     """Raised when a referenced artifact does not exist in the artifact store."""
 
 
+class ArtifactUnavailableError(EvidenceError):
+    """Raised when remote storage could not return an artifact."""
+
+
 def _canonical_json_bytes(payload: Any) -> bytes:
     """Serialize payload deterministically for SHA-256 digest computation."""
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
@@ -96,6 +103,11 @@ class StoredArtifact(StrictModel):
     digest: Sha256Digest
     retention_days: Annotated[int, Field(ge=1, le=3650)] = 30
     created_at: datetime
+    retention_until: datetime | None = None
+
+    @property
+    def expires_at(self) -> datetime:
+        return self.retention_until or (self.created_at + timedelta(days=self.retention_days))
 
 
 class ArtifactStore:
@@ -114,6 +126,7 @@ class ArtifactStore:
         *,
         redact: bool = True,
         retention_days: int = 30,
+        retention_until: datetime | None = None,
     ) -> StoredArtifact:
         """Redact (by default), serialize, hash, and store an artifact under tenant scope."""
         normalized_key = key.strip().lstrip("/")
@@ -131,10 +144,20 @@ class ArtifactStore:
             digest=digest,
             retention_days=retention_days,
             created_at=datetime.now(timezone.utc),
+            retention_until=retention_until,
         )
         with self._lock:
-            self._objects[ref] = (tenant_id, raw_bytes, meta.model_copy(deep=True))
+            self._write(ref, tenant_id, raw_bytes, meta)
         return meta
+
+    def _write(self, ref: str, tenant_id: UUID, raw_bytes: bytes, meta: StoredArtifact) -> None:
+        self._objects[ref] = (tenant_id, raw_bytes, meta.model_copy(deep=True))
+
+    def _read(self, ref: str):
+        return self._objects.get(ref)
+
+    def _delete(self, ref: str) -> None:
+        del self._objects[ref]
 
     def purge_expired(self, *, now: datetime | None = None) -> int:
         """Remove retained payloads and metadata at or beyond their expiry."""
@@ -143,7 +166,7 @@ class ArtifactStore:
             raise ValueError("Retention cutoff must include a timezone")
         with self._lock:
             expired = [ref for ref, (_, _, meta) in self._objects.items()
-                       if meta.created_at + timedelta(days=meta.retention_days) <= cutoff]
+                       if meta.expires_at <= cutoff]
             for ref in expired:
                 del self._objects[ref]
         return len(expired)
@@ -173,11 +196,11 @@ class ArtifactStore:
             )
 
         with self._lock:
-            entry = self._objects.get(ref)
+            entry = self._read(ref)
             if entry is not None:
                 meta = entry[2]
-                if meta.created_at + timedelta(days=meta.retention_days) <= datetime.now(timezone.utc):
-                    del self._objects[ref]
+                if meta.expires_at <= datetime.now(timezone.utc):
+                    self._delete(ref)
                     entry = None
 
         if entry is None:
@@ -196,6 +219,106 @@ class ArtifactStore:
             )
 
         return json.loads(raw_bytes.decode("utf-8"))
+
+
+class SqliteArtifactStore(ArtifactStore):
+    """Local durable artifact bytes for workers sharing a filesystem."""
+
+    def __init__(self, path: str | Path) -> None:
+        super().__init__()
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        with self._db:
+            self._db.execute(
+                """
+                CREATE TABLE IF NOT EXISTS evidence_objects (
+                    ref TEXT PRIMARY KEY,
+                    expires_at TEXT NOT NULL,
+                    body BLOB NOT NULL,
+                    metadata TEXT NOT NULL
+                )
+                """
+            )
+            self._db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_evidence_expiry ON evidence_objects(expires_at)"
+            )
+
+    def _write(self, ref: str, tenant_id: UUID, raw_bytes: bytes, meta: StoredArtifact) -> None:
+        expires = meta.expires_at
+        with self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO evidence_objects VALUES (?, ?, ?, ?)",
+                (ref, expires.isoformat(), raw_bytes, meta.model_dump_json()),
+            )
+
+    def _read(self, ref: str):
+        row = self._db.execute(
+            "SELECT body, metadata FROM evidence_objects WHERE ref=?", (ref,)
+        ).fetchone()
+        if row is None:
+            return None
+        metadata = StoredArtifact.model_validate_json(row[1])
+        return metadata.tenant_id, row[0], metadata
+
+    def _delete(self, ref: str) -> None:
+        with self._db:
+            self._db.execute("DELETE FROM evidence_objects WHERE ref=?", (ref,))
+
+    def purge_expired(self, *, now: datetime | None = None) -> int:
+        cutoff = now if now is not None else datetime.now(timezone.utc)
+        if cutoff.tzinfo is None:
+            raise ValueError("Retention cutoff must include a timezone")
+        with self._lock, self._db:
+            return self._db.execute(
+                "DELETE FROM evidence_objects WHERE expires_at<=?",
+                (cutoff.astimezone(timezone.utc).isoformat(),),
+            ).rowcount
+
+
+class S3ArtifactStore(ArtifactStore):
+    """Remote investigation objects with bucket-managed lifecycle cleanup."""
+
+    def __init__(self, client, *, bucket: str) -> None:
+        super().__init__(bucket=bucket)
+        self._client = client
+
+    def _key(self, ref: str) -> str:
+        return ref.removeprefix(f"s3://{self._bucket}/")
+
+    def _write(self, ref: str, tenant_id: UUID, raw_bytes: bytes, meta: StoredArtifact) -> None:
+        self._client.put_object(
+            Bucket=self._bucket, Key=self._key(ref), Body=raw_bytes, ContentType="application/json",
+            Metadata={"evals-manifest": b64encode(meta.model_dump_json().encode()).decode()},
+        )
+
+    def _read(self, ref: str):
+        try:
+            response = self._client.get_object(Bucket=self._bucket, Key=self._key(ref))
+        except Exception as exc:
+            details = getattr(exc, "response", None) or {}
+            if details.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
+                return None
+            raise ArtifactUnavailableError("Object storage could not return the artifact") from exc
+        body = response["Body"]
+        try:
+            raw = body.read(512 * 1024 + 1)
+            metadata = StoredArtifact.model_validate_json(b64decode(response["Metadata"]["evals-manifest"]))
+        except (KeyError, ValueError) as exc:
+            raise EvidenceTamperError("Object metadata is missing or invalid") from exc
+        except OSError as exc:
+            raise ArtifactUnavailableError("Object storage stopped streaming the artifact") from exc
+        finally:
+            body.close()
+        if len(raw) > 512 * 1024 or metadata.ref != ref:
+            raise EvidenceTamperError("Object body or manifest is invalid")
+        return metadata.tenant_id, raw, metadata
+
+    def _delete(self, ref: str) -> None:
+        self._client.delete_object(Bucket=self._bucket, Key=self._key(ref))
+
+    def purge_expired(self, *, now: datetime | None = None) -> int:
+        # The operator's bucket lifecycle policy cleans up expired and orphaned objects.
+        return 0
 
 
 class OtelSpanRecord(StrictModel):

@@ -11,11 +11,11 @@ Module: backend.core.storage
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-import sqlite3
 import threading
-from typing import Any
-from uuid import UUID
+from typing import Any, Callable
+from uuid import UUID, uuid4
 
 from backend.core.idempotency import (
     IdempotencyConflictError,
@@ -23,7 +23,13 @@ from backend.core.idempotency import (
     compute_request_hash,
     validate_idempotency_key,
 )
-from backend.schemas.entities import Project, RiskContract
+from backend.core.investigation_redaction import redact_investigation
+from backend.core.control_database import connect_control_database, is_postgres
+from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecision, RiskContract, Trial
+
+
+class PlanInputUnavailableError(ValueError):
+    """The worker cannot read the private portion of a frozen plan."""
 
 
 class ControlPlaneStore:
@@ -31,11 +37,11 @@ class ControlPlaneStore:
 
     def __init__(self, db_path: str | Path = ":memory:") -> None:
         self._db_path = str(db_path)
-        if self._db_path != ":memory:":
+        if self._db_path != ":memory:" and not is_postgres(self._db_path):
             Path(self._db_path).parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
-        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.RLock()
+        self._conn = connect_control_database(self._db_path)
+        self._conn.execute("PRAGMA foreign_keys=ON")
         self._init_schema()
 
     def _init_schema(self) -> None:
@@ -74,6 +80,80 @@ class ControlPlaneStore:
                     status_code INTEGER NOT NULL,
                     body_json TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, idempotency_key)
+                );
+
+                CREATE TABLE IF NOT EXISTS investigations (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id)
+                );
+                CREATE TABLE IF NOT EXISTS investigation_plans (
+                    tenant_id TEXT NOT NULL,
+                    investigation_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, investigation_id, version),
+                    FOREIGN KEY (tenant_id, investigation_id) REFERENCES investigations(tenant_id, id)
+                );
+                CREATE TABLE IF NOT EXISTS investigation_runs (
+                    tenant_id TEXT NOT NULL,
+                    investigation_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    plan_version INTEGER NOT NULL,
+                    source_run_id TEXT,
+                    created_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, investigation_id, id),
+                    FOREIGN KEY (tenant_id, investigation_id, plan_version)
+                        REFERENCES investigation_plans(tenant_id, investigation_id, version),
+                    FOREIGN KEY (tenant_id, investigation_id, source_run_id)
+                        REFERENCES investigation_runs(tenant_id, investigation_id, id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_investigation_runs_history
+                    ON investigation_runs(tenant_id, investigation_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_investigation_runs_tenant_time
+                    ON investigation_runs(tenant_id, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_investigation_queue
+                    ON investigation_runs(status, created_at);
+                CREATE TABLE IF NOT EXISTS investigation_plan_private_inputs (
+                    tenant_id TEXT NOT NULL,
+                    investigation_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, investigation_id, version),
+                    FOREIGN KEY (tenant_id, investigation_id, version)
+                        REFERENCES investigation_plans(tenant_id, investigation_id, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS forensics_signal_checks (
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    configuration TEXT NOT NULL,
+                    signal TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, target_id, configuration, signal)
+                );
+
+                CREATE TABLE IF NOT EXISTS benchmark_versions (
+                    tenant_id TEXT NOT NULL,
+                    benchmark_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    spec_json TEXT NOT NULL,
+                    promotion_json TEXT,
+                    PRIMARY KEY (tenant_id, benchmark_id, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS retained_trial_evidence (
+                    trial_id TEXT PRIMARY KEY, data_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS release_reports (
+                    decision_id TEXT PRIMARY KEY, data_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS decided_campaigns (
+                    campaign_id TEXT PRIMARY KEY, data_json TEXT NOT NULL, trials_json TEXT NOT NULL
                 );
                 """
             )
@@ -256,3 +336,524 @@ class ControlPlaneStore:
         """Close the underlying SQLite connection."""
         with self._lock:
             self._conn.close()
+
+    def retain_trial_evidence(self, evidence: Evidence) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO retained_trial_evidence VALUES (?, ?)",
+                (str(evidence.trial_id), evidence.model_dump_json()),
+            )
+
+    def retained_trial_evidence(self, trial_id: UUID) -> Evidence | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM retained_trial_evidence WHERE trial_id=?", (str(trial_id),)
+            ).fetchone()
+        return Evidence.model_validate_json(row[0]) if row else None
+
+    def save_release_report(
+        self, tenant_id: UUID, key: str, request: dict, decision: ReleaseDecision,
+        report: dict, campaign: Campaign, trials: list[Trial],
+    ) -> dict:
+        def write():
+            self._conn.execute(
+                "INSERT INTO release_reports VALUES (?, ?)", (str(decision.id), json.dumps(report))
+            )
+            if report["finding_source"] is not None:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO decided_campaigns VALUES (?, ?, ?)",
+                    (str(campaign.id), campaign.model_dump_json(),
+                     json.dumps([trial.model_dump(mode="json") for trial in trials])),
+                )
+            return decision.model_dump(mode="json")
+
+        return self._write_idempotent(str(tenant_id), key, request, 201, write)[0]
+
+    def save_finding_contract(self, tenant_id: UUID, key: str, request: dict, contract: RiskContract) -> dict:
+        def write():
+            self._conn.execute(
+                "INSERT INTO contracts (id, tenant_id, project_id, data_json) VALUES (?, ?, ?, ?)",
+                (str(contract.id), str(tenant_id), str(contract.project_id), contract.model_dump_json()),
+            )
+            return contract.model_dump(mode="json")
+
+        return self._write_idempotent(str(tenant_id), key, request, 201, write)[0]
+
+    def release_report(self, decision_id: UUID) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM release_reports WHERE decision_id=?", (str(decision_id),)
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def decided_campaign(self, campaign_id: UUID) -> tuple[Campaign, list[Trial]] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json, trials_json FROM decided_campaigns WHERE campaign_id=?", (str(campaign_id),)
+            ).fetchone()
+        if row is None:
+            return None
+        return Campaign.model_validate_json(row[0]), [Trial.model_validate(item) for item in json.loads(row[1])]
+
+    def create_investigation(
+        self, tenant: str, key: str, payload: dict, new_record: Callable[[], dict]
+    ) -> dict:
+        def write():
+            body = new_record()
+            self._conn.execute(
+                "INSERT INTO investigations VALUES (?, ?, ?)",
+                (tenant, body["id"], json.dumps(body)),
+            )
+            return body
+
+        return self._write_idempotent(tenant, key, ["create-investigation", payload], 201, write)[0]
+
+    def save_investigation_plan(
+        self, tenant: str, investigation: str, key: str, plan: dict,
+        freeze: Callable[[dict, dict], dict], *, retention_days: int,
+    ) -> dict:
+        def write():
+            record = self._investigation(tenant, investigation)
+            if record is None:
+                raise KeyError("Investigation not found")
+            version, public = self._insert_investigation_plan(
+                tenant, investigation, freeze(record, plan), retention_days,
+            )
+            public.pop("_private_inputs_digest", None)
+            return {"investigation_id": investigation, "version": version, "plan": public}
+
+        return self._write_idempotent(tenant, key, ["save-plan", investigation, plan], 201, write)[0]
+
+    def _insert_investigation_plan(self, tenant: str, investigation: str, plan: dict, retention_days: int):
+        version = self._conn.execute(
+            "SELECT COALESCE(MAX(version), 0) + 1 FROM investigation_plans"
+            " WHERE tenant_id=? AND investigation_id=?", (tenant, investigation),
+        ).fetchone()[0]
+        public = redact_investigation(plan)
+        protected = public != plan
+        if protected:
+            public["_private_inputs_digest"] = compute_request_hash(plan)
+        self._conn.execute(
+            "INSERT INTO investigation_plans VALUES (?, ?, ?, ?)",
+            (tenant, investigation, version, json.dumps(public)),
+        )
+        if protected:
+            expiry = datetime.now(timezone.utc) + timedelta(days=retention_days)
+            self._conn.execute(
+                "INSERT INTO investigation_plan_private_inputs VALUES (?, ?, ?, ?, ?)",
+                (tenant, investigation, version, expiry.isoformat(), json.dumps(plan)),
+            )
+        return version, public
+
+    def execution_plan(self, tenant: str, investigation: str, version: int, plan: dict) -> dict:
+        digest = plan.get("_private_inputs_digest")
+        if digest is None:
+            return plan
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM investigation_plan_private_inputs"
+                " WHERE tenant_id=? AND investigation_id=? AND version=? AND expires_at>?",
+                (tenant, investigation, version, datetime.now(timezone.utc).isoformat()),
+            ).fetchone()
+        if row is None:
+            raise PlanInputUnavailableError("Private inputs expired or are unavailable.")
+        original = json.loads(row["data_json"])
+        if compute_request_hash(original) != digest:
+            raise PlanInputUnavailableError("Private input digest mismatch.")
+        return original
+
+    def purge_expired_plan_inputs(self, *, now: datetime) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "DELETE FROM investigation_plan_private_inputs WHERE expires_at<=?", (now.isoformat(),),
+            )
+
+    def accept_investigation_run(
+        self, tenant: str, investigation: str, key: str, payload: dict,
+        new_run: Callable[[dict, dict, int, dict | None], dict],
+        *, benchmark_plan: Callable[[dict], dict] | None = None, retention_days: int = 30,
+    ) -> tuple[dict, bool]:
+        def write():
+            record = self._investigation(tenant, investigation)
+            if record is None:
+                raise KeyError("Investigation not found")
+            source = payload.get("source_run_id")
+            if benchmark_plan:
+                version, plan = self._insert_investigation_plan(
+                    tenant, investigation, benchmark_plan(record), retention_days,
+                )
+            else:
+                version = payload["plan_version"]
+                row = self._conn.execute(
+                    "SELECT data_json FROM investigation_plans WHERE tenant_id=? AND investigation_id=? AND version=?",
+                    (tenant, investigation, version),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("Investigation or plan not found")
+                plan = json.loads(row["data_json"])
+            original = None
+            if source:
+                parent = self._conn.execute(
+                    "SELECT plan_version, data_json FROM investigation_runs"
+                    " WHERE tenant_id=? AND investigation_id=? AND id=?",
+                    (tenant, investigation, source),
+                ).fetchone()
+                if parent is None:
+                    raise KeyError("Source run not found")
+                if parent["plan_version"] != version:
+                    raise ValueError("A rerun must use the source run's plan version")
+                original = json.loads(parent["data_json"])
+            body = new_run(record, plan, version, original)
+            if original:
+                if trace_id := original.get("trace_id"):
+                    body["_trace"]["links"].append({
+                        "trace_id": trace_id, "run_id": source,
+                        "span_id": original.get("_trace", {}).get("root_span_id"),
+                    })
+            self._conn.execute(
+                "INSERT INTO investigation_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tenant, investigation, body["run_id"], version, source, body["created_at"],
+                 "queued", json.dumps(body)),
+            )
+            return {key: value for key, value in body.items() if not key.startswith("_")}
+
+        return self._write_idempotent(tenant, key, ["submit-run", investigation, payload], 202, write)
+
+    def _write_idempotent(
+        self, tenant: str, key: str, request: list | dict, status: int, write: Callable[[], dict]
+    ) -> tuple[dict, bool]:
+        request_hash = compute_request_hash(request)
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            previous = self._conn.execute(
+                "SELECT request_hash, body_json FROM idempotency_records WHERE tenant_id=? AND idempotency_key=?",
+                (tenant, key),
+            ).fetchone()
+            if previous:
+                if previous["request_hash"] != request_hash:
+                    raise IdempotencyConflictError("Idempotency key already used with a different request payload")
+                return json.loads(previous["body_json"]), False
+            body = write()
+            self._conn.execute(
+                "INSERT INTO idempotency_records VALUES (?, ?, ?, ?, ?)",
+                (tenant, key, request_hash, status, json.dumps(body)),
+            )
+            return body, True
+
+    def forensics_signal_check(self, tenant: str, target: str, configuration: str, signal: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM forensics_signal_checks WHERE tenant_id=? AND target_id=?"
+                " AND configuration=? AND signal=?", (tenant, target, configuration, signal),
+            ).fetchone()
+        return json.loads(row["data_json"]) if row else None
+
+    def save_forensics_signal_check(
+        self, tenant: str, target: str, configuration: str, key: str, payload: dict, result: dict,
+    ) -> dict:
+        def write():
+            self._conn.execute(
+                "INSERT INTO forensics_signal_checks VALUES (?, ?, ?, ?, ?)"
+                " ON CONFLICT(tenant_id, target_id, configuration, signal)"
+                " DO UPDATE SET data_json=excluded.data_json",
+                (tenant, target, configuration, payload["signal"], json.dumps(result)),
+            )
+            return result
+
+        return self._write_idempotent(tenant, key, ["signal-check", target, configuration, payload], 201, write)[0]
+
+    def register_benchmark(self, tenant: str, key: str, spec: dict) -> dict:
+        def write():
+            current = self.get_benchmark(tenant, spec["id"], spec["version"])
+            if current is not None:
+                if any(current[field] != value for field, value in spec.items()):
+                    raise ValueError("Benchmark versions are immutable")
+                return current
+            self._conn.execute(
+                "INSERT INTO benchmark_versions VALUES (?, ?, ?, ?, NULL)",
+                (tenant, spec["id"], spec["version"], json.dumps(spec)),
+            )
+            return {**spec, "status": "draft"}
+
+        return self._write_idempotent(tenant, key, ["register-benchmark", spec], 201, write)[0]
+
+    def get_benchmark(self, tenant: str, benchmark: str, version: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT spec_json, promotion_json FROM benchmark_versions"
+                " WHERE tenant_id=? AND benchmark_id=? AND version=?", (tenant, benchmark, version),
+            ).fetchone()
+        if row is None:
+            return None
+        result = {**json.loads(row["spec_json"]), "status": "draft"}
+        if row["promotion_json"]:
+            result.update(status="supported", promotion=json.loads(row["promotion_json"]))
+        return result
+
+    def promote_benchmark(
+        self, tenant: str, benchmark: str, version: int, key: str, payload: dict,
+        verify: Callable[[dict, dict], dict],
+    ) -> dict:
+        def write():
+            spec = self.get_benchmark(tenant, benchmark, version)
+            if spec is None:
+                raise KeyError("Benchmark version not found")
+            if spec["status"] != "draft":
+                raise ValueError("Benchmark version is already promoted")
+            runs = []
+            for run_id in (payload["reference_run_id"], payload["reproduction_run_id"]):
+                row = self._conn.execute(
+                    "SELECT status, data_json FROM investigation_runs WHERE tenant_id=? AND id=?", (tenant, run_id),
+                ).fetchone()
+                if row is None:
+                    raise KeyError("Reference or reproduction run not found")
+                runs.append({**json.loads(row["data_json"]), "status": row["status"]})
+            promotion = verify(*runs)
+            self._conn.execute(
+                "UPDATE benchmark_versions SET promotion_json=? WHERE tenant_id=? AND benchmark_id=? AND version=?",
+                (json.dumps(promotion), tenant, benchmark, version),
+            )
+            return {**spec, "status": "supported", "promotion": promotion}
+
+        return self._write_idempotent(tenant, key, ["promote-benchmark", benchmark, version, payload], 200, write)[0]
+
+    def _investigation(self, tenant: str, investigation: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT data_json FROM investigations WHERE tenant_id=? AND id=?", (tenant, investigation)
+        ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def list_investigations(
+        self, tenant: str, *, project_id: str | None = None, model_revision: str | None = None,
+        operation: str | None = None, outcome: str | None = None,
+    ) -> list[dict]:
+        run_filter = any(value is not None for value in (model_revision, operation, outcome))
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT i.data_json, r.id, r.created_at, r.status,
+                       json_extract(r.data_json, '$.outcome') AS outcome
+                FROM investigations i
+                LEFT JOIN investigation_runs r ON r.rowid = (
+                    SELECT rowid FROM investigation_runs
+                    WHERE tenant_id=i.tenant_id AND investigation_id=i.id
+                      AND (:operation IS NULL OR COALESCE(json_extract(data_json, '$.operation'), 'behavioral')=:operation)
+                      AND (:outcome IS NULL OR json_extract(data_json, '$.outcome')=:outcome)
+                      AND (:revision IS NULL OR EXISTS (
+                          SELECT 1 FROM json_each(data_json, '$.observations') AS observation
+                          WHERE json_extract(observation.value, '$.observed_revision')=:revision
+                      ))
+                    ORDER BY created_at DESC, rowid DESC LIMIT 1
+                )
+                WHERE i.tenant_id=:tenant AND (:run_filter=0 OR r.id IS NOT NULL)
+                  AND (:project IS NULL OR json_extract(i.data_json, '$.project_id')=:project)
+                ORDER BY COALESCE(r.created_at, json_extract(i.data_json, '$.created_at')) DESC
+                """,
+                {"tenant": tenant, "project": project_id, "revision": model_revision,
+                 "operation": operation, "outcome": outcome, "run_filter": int(run_filter)},
+            ).fetchall()
+        return [{
+            **json.loads(row["data_json"]), "last_run_id": row["id"], "last_run_at": row["created_at"],
+            "last_run_status": row["status"], "last_run_outcome": row["outcome"],
+        } for row in rows]
+
+    def get_investigation(self, tenant: str, investigation: str) -> dict | None:
+        with self._lock:
+            record = self._investigation(tenant, investigation)
+            if record is None:
+                return None
+            runs = self._conn.execute(
+                """
+                SELECT id AS run_id, plan_version, created_at, status,
+                       json_extract(data_json, '$.outcome') AS outcome
+                FROM investigation_runs WHERE tenant_id=? AND investigation_id=?
+                ORDER BY created_at DESC, rowid DESC
+                """,
+                (tenant, investigation),
+            ).fetchall()
+        return {**record, "runs": [dict(run) for run in runs]}
+
+    def get_investigation_run(self, tenant: str, investigation: str, run_id: str) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT r.status, r.data_json, p.data_json AS plan
+                FROM investigation_runs r
+                JOIN investigation_plans p USING (tenant_id, investigation_id)
+                WHERE r.tenant_id=? AND r.investigation_id=? AND r.id=? AND r.plan_version=p.version
+                """,
+                (tenant, investigation, run_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {**json.loads(row["data_json"]), "status": row["status"], "plan": json.loads(row["plan"])}
+
+    def claim_investigation_run(self, targets: tuple[tuple[str, str], ...], *, now: datetime):
+        """Claim one queued run and persist a lease before executing model code."""
+        if not targets:
+            return None
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                """
+                SELECT r.tenant_id, r.investigation_id, r.id, r.data_json, p.data_json AS plan
+                FROM investigation_runs r JOIN investigation_plans p USING (tenant_id, investigation_id)
+                WHERE r.status='queued' AND r.plan_version=p.version AND EXISTS (
+                    SELECT 1 FROM json_each(?) AS target
+                    WHERE json_extract(target.value, '$[0]')=r.tenant_id
+                      AND json_extract(target.value, '$[1]')=json_extract(r.data_json, '$.target.target_id')
+                )
+                ORDER BY r.created_at, r.rowid LIMIT 1
+                """, (json.dumps(targets),),
+            ).fetchone()
+            if row is None:
+                return None
+            scope = (row["tenant_id"], row["investigation_id"], row["id"])
+            data, plan = json.loads(row["data_json"]), json.loads(row["plan"])
+            duration = plan["resource_limit"]["max_runtime_seconds"]
+            attempt = {
+                "attempt_id": uuid4().hex, "status": "running", "started_at": now.isoformat(),
+                "lease_expires_at": (now + timedelta(seconds=duration)).isoformat(),
+                "budget_seconds": duration,
+                "resource_limit": plan["resource_limit"],
+            }
+            data.update(started_at=now.isoformat(), attempts=[attempt])
+            self._save_run(scope, "running", data)
+            return scope, {**data, "plan": plan}
+
+    def advance_investigation_attempt(
+        self, scope: tuple[str, str, str], attempt_id: str, change: Callable[[dict], None],
+        *, status: str = "running",
+    ) -> bool:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT data_json FROM investigation_runs WHERE tenant_id=? AND investigation_id=?"
+                " AND id=? AND status='running'", scope,
+            ).fetchone()
+            if row is None:
+                return False
+            data = json.loads(row[0])
+            attempt = data["attempts"][-1]
+            now = datetime.now(timezone.utc).isoformat()
+            if attempt["attempt_id"] != attempt_id or attempt["lease_expires_at"] <= now:
+                return False
+            change(data)
+            if status != "running":
+                attempt.update(status=status, finished_at=now)
+                attempt["consumed_runtime_seconds"] = max(
+                    0, (datetime.fromisoformat(now) - datetime.fromisoformat(attempt["started_at"])).total_seconds(),
+                )
+                data["finished_at"] = now
+            self._save_run(scope, status, data)
+            return True
+
+    def reconcile_expired_investigation_leases(self, *, now: datetime) -> None:
+        timestamp = now.isoformat()
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            rows = self._conn.execute(
+                """
+                SELECT tenant_id, investigation_id, id, data_json FROM investigation_runs
+                WHERE status='running' AND COALESCE(json_extract(data_json, '$.attempts[0].lease_expires_at'), '')<=?
+                """, (timestamp,),
+            ).fetchall()
+            for tenant, investigation, run_id, body in rows:
+                self._interrupt_run((tenant, investigation, run_id), json.loads(body), now)
+
+    def interrupt_investigation_attempt(
+        self, scope: tuple[str, str, str], attempt_id: str, *, now: datetime,
+    ) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT data_json FROM investigation_runs WHERE tenant_id=? AND investigation_id=?"
+                " AND id=? AND status='running'", scope,
+            ).fetchone()
+            if row is not None:
+                data = json.loads(row[0])
+                if data["attempts"][-1]["attempt_id"] == attempt_id:
+                    self._interrupt_run(scope, data, now)
+
+    def _interrupt_run(self, scope: tuple[str, str, str], data: dict, now: datetime) -> None:
+        timestamp = now.isoformat()
+        if data.get("attempts"):
+            data["attempts"][-1].update(status="interrupted", finished_at=timestamp, completion="unknown")
+            data["attempts"][-1]["consumed_runtime_seconds"] = max(
+                0, (now - datetime.fromisoformat(data["attempts"][-1]["started_at"])).total_seconds(),
+            )
+        for span in data.get("_trace", {}).get("spans", []):
+            if span["operation"] == "worker" and span.get("ended_at") is None:
+                span.update(ended_at=timestamp, status="interrupted", duration_ms=(
+                    now - datetime.fromisoformat(span["started_at"])
+                ).total_seconds() * 1000)
+        data.update(outcome="inconclusive", finished_at=timestamp,
+                    error="Worker stopped or its lease expired. In-flight model call completion is unknown.")
+        if benchmark := data.get("benchmark"):
+            data["benchmark_result"] = {
+                "status": "evaluator_failure", "eligible_pairs": 0, "excluded_pairs": benchmark["planned_pairs"],
+                "baseline_accuracy": None, "changed_accuracy": None, "score_delta": None, "evidence_refs": [],
+            }
+        self._save_run(scope, "interrupted", data)
+
+    def record_investigation_process(self, scope, attempt_id, usage, *, reason=None):
+        """Attach supervisor measurements to exactly its accepted attempt."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT status, data_json FROM investigation_runs WHERE tenant_id=? AND investigation_id=? AND id=?",
+                scope,
+            ).fetchone()
+            if row is None:
+                return
+            data = json.loads(row["data_json"])
+            if not data.get("attempts") or data["attempts"][-1]["attempt_id"] != attempt_id:
+                return
+            attempt = data["attempts"][-1]
+            attempt["resource_usage"] = usage
+            if reason:
+                attempt["stop_reason"] = reason
+            self._save_run(scope, row["status"], data)
+
+    def purge_expired_investigation_traces(self, *, now: datetime) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                UPDATE investigation_runs
+                SET data_json=json_set(data_json, '$._trace.spans', json('[]'), '$._trace.expired', json('true'))
+                WHERE json_extract(data_json, '$._trace.retention_until')<=?
+                  AND (COALESCE(CAST(json_extract(data_json, '$._trace.expired') AS TEXT), '0') IN ('0', 'false')
+                       OR json_array_length(data_json, '$._trace.spans')>0)
+                """, (now.isoformat(),),
+            )
+
+    def pending_investigation_trace_exports(self, *, now: datetime) -> list[tuple]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT tenant_id, investigation_id, id, json_extract(data_json, '$._trace')
+                FROM investigation_runs
+                WHERE status IN ('succeeded', 'failed', 'interrupted')
+                  AND json_extract(data_json, '$._trace.retention_until')>?
+                  AND json_extract(data_json, '$._trace.exported_at') IS NULL
+                ORDER BY created_at LIMIT 10
+                """, (now.isoformat(),),
+            ).fetchall()
+        return [(tuple(row[:3]), json.loads(row[3])) for row in rows]
+
+    def mark_investigation_trace_exported(
+        self, scope: tuple[str, str, str], outcome: str, *, now: datetime,
+    ) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "UPDATE investigation_runs SET data_json=json_set("
+                "data_json, '$._trace.exported_at', ?, '$._trace.export_outcome', ?)"
+                " WHERE tenant_id=? AND investigation_id=? AND id=?",
+                (now.isoformat(), outcome, *scope),
+            )
+
+    def _save_run(self, scope: tuple[str, str, str], status: str, data: dict) -> None:
+        self._conn.execute(
+            "UPDATE investigation_runs SET status=?, data_json=? WHERE tenant_id=? AND investigation_id=? AND id=?",
+            (status, json.dumps(data), *scope),
+        )
