@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from backend.api.app import configured_forensics, create_app
 from backend.core.auth import Role, TokenService
+from backend.core.benchmarks import score_paired_run
 from backend.tests.test_investigations_api import (
     BASELINE_PROMPT, CHANGED_PROMPT, comparison, save_plan, submit_run, wait_for_run,
 )
@@ -205,3 +206,12 @@ def test_provider_can_omit_a_previously_verified_signal_on_one_arm(provider, com
         assert changed["signals"][SIGNAL]["status"] == "unavailable"
         assert changed["signals"][SIGNAL].get("value") is None
         assert changed["signals"][SIGNAL]["reason"]
+        result = score_paired_run(
+            {"required_signals": ["text", SIGNAL], "planned_pairs": 1,
+             "acceptance_rule": {"minimum_changed_accuracy": 1.0}},
+            run["observations"], run["pairs"],
+        )
+        assert result["status"] == "unavailable_signal"
+        assert (result["eligible_pairs"], result["excluded_pairs"]) == (0, 1)
+        assert result["baseline_accuracy"] is result["changed_accuracy"] is result["score_delta"] is None
+        assert result["evidence_refs"] == []

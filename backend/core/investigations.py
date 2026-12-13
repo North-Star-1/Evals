@@ -20,6 +20,7 @@ Seed = Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
 
 class InvestigationRequest(StrictModel):
     target_id: Label
+    pilot_cohort: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")] | None = None
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     project_id: UUID | None = None
 

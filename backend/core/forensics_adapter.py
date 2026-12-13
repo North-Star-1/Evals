@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from backend.core.forensics import TokenAlignmentError, validate_revision
+from backend.core.investigation_redaction import redact_investigation
 
 
 class Gpt2ForensicsAdapter:
     model_id = "openai-community/gpt2"
-    adapter_version = "gpt2-forensics-1"
+    adapter_version = "gpt2-forensics-2"
+    inference_settings = {"attention": "eager", "use_cache": False, "training": False}
     generation_settings = {"strategy": "greedy", "max_new_tokens": 32}
 
     def __init__(self, *, revision: str, prompt: str, device: str = "cpu", patch_prompt: str | None = None):
@@ -14,23 +16,33 @@ class Gpt2ForensicsAdapter:
         import torch
         from transformers import AutoTokenizer, GPT2LMHeadModel
 
-        self.revision, self.prompt, self.patch_prompt = revision, prompt, patch_prompt
+        self.revision = revision
         self.torch = torch
         self.tokenizer = AutoTokenizer.from_pretrained(
             self.model_id, revision=revision, local_files_only=True, trust_remote_code=False,
         )
         self.model = GPT2LMHeadModel.from_pretrained(
             self.model_id, revision=revision, local_files_only=True, trust_remote_code=False,
-            attn_implementation="eager",
+            attn_implementation=self.inference_settings["attention"],
         ).to(device).eval()
         self.device = device
         self.dtype = str(self.model.dtype).removeprefix("torch.")
         self.tokenizer_version = revision
         self.model_config_version = revision
         self.handles = []
-        self.tokens = self.tokenizer(prompt, return_tensors="pt")["input_ids"].to(device)
-        if not 1 <= self.tokens.shape[1] <= min(512, self.model.config.n_positions):
+        self._original_hooks = self._hook_ids()
+        self.set_inputs(prompt=prompt, patch_prompt=patch_prompt)
+
+    def _hook_ids(self):
+        return tuple(tuple(block._forward_hooks) for block in self.model.transformer.h)
+
+    def set_inputs(self, *, prompt: str, patch_prompt: str | None = None):
+        """Reuse weights only inside this job. Never carry hooks or tokens across inputs."""
+        self.clear_hooks()
+        tokens = self.tokenizer(prompt, return_tensors="pt")["input_ids"].to(self.device)
+        if not 1 <= tokens.shape[1] <= min(512, self.model.config.n_positions):
             raise ValueError("Prompt must contain between 1 and 512 tokens")
+        self.prompt, self.patch_prompt, self.tokens = prompt, patch_prompt, tokens
 
     def generate(self, *, seed: int) -> dict:
         """Return a deterministic continuation. Greedy decoding uses no randomness."""
@@ -46,8 +58,10 @@ class Gpt2ForensicsAdapter:
         }
 
     def validate_selection(self, layers, token_indices, max_elements):
-        if max(layers) >= len(self.model.transformer.h) or max(token_indices) >= self.tokens.shape[1]:
-            raise ValueError("Layer or token is outside the model input")
+        if not token_indices or min(token_indices) < 0 or max(token_indices) >= self.tokens.shape[1]:
+            raise TokenAlignmentError("Recipient token is outside the model input")
+        if not layers or min(layers) < 0 or max(layers) >= len(self.model.transformer.h):
+            raise ValueError("Layer is outside the model input")
         if len(layers) * len(token_indices) * self.model.config.n_embd > max_elements:
             raise ValueError("Capture exceeds element budget before execution")
 
@@ -55,8 +69,15 @@ class Gpt2ForensicsAdapter:
         for handle in self.handles:
             handle.remove()
         self.handles.clear()
+        if hasattr(self, "_original_hooks") and self._hook_ids() != self._original_hooks:
+            raise RuntimeError("GPT-2 forward hooks differ from the clean checkpoint")
+
+    def verify_cleanup(self):
+        self.clear_hooks()
+        return {"forward_hooks_restored": self._hook_ids() == self._original_hooks}
 
     def capture(self, *, layers, token_indices):
+        self.validate_selection(layers, token_indices, 1_000_000)
         captured = {}
         def recorder(layer):
             def hook(module, inputs, output):
@@ -71,6 +92,22 @@ class Gpt2ForensicsAdapter:
             return captured
         finally:
             self.clear_hooks()
+
+    def describe_selection(self, recipient_index, donor_index):
+        """Only publish token identities for inputs that pass prompt redaction."""
+        def describe(prompt, tokens, index):
+            if redact_investigation(prompt) != prompt:
+                return {"omission_reason": "Token hidden by prompt redaction."}
+            if not 0 <= index < tokens.shape[1] <= min(512, self.model.config.n_positions):
+                return {"omission_reason": "Token alignment is outside the prompt."}
+            token_id = int(tokens[0, index])
+            return {"id": token_id, "text": self.tokenizer.decode([token_id])}
+
+        selection = {"recipient": describe(self.prompt, self.tokens, recipient_index)}
+        if donor_index is not None:
+            donor = self.tokenizer(self.patch_prompt, return_tensors="pt")["input_ids"]
+            selection["donor"] = describe(self.patch_prompt, donor, donor_index)
+        return selection
 
     def executor(self, *, target_token: str):
         encoded = self.tokenizer.encode(target_token, add_special_tokens=False)

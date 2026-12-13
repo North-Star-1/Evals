@@ -29,6 +29,8 @@ def test_explorer_checks_artifacts_and_tenant(monkeypatch, mode):
         "tenant_id": str(tenant),
         "tool_trace": [], "fault_events": [], "verification": {},
         "password": "synthetic-secret",
+        "tool_arguments": [{"arguments": {"note": "private-note"}}],
+        "recorded_tool_exchanges": [{"response": {"text": "private-result"}}],
     }, redact=False)
     evidence = Evidence(
         id=uuid4(), tenant_id=tenant, trial_id=uuid4() if mode == "wrong-evidence" else trial, trace_ref=stored.ref,
@@ -58,6 +60,10 @@ def test_explorer_checks_artifacts_and_tenant(monkeypatch, mode):
             assert result.status_code == expected, result.text
             if mode == "valid":
                 assert result.json()["trace"]["password"] == "[REDACTED]"
+                assert "private-note" not in result.text and "private-result" not in result.text
+                for field in ("tool_arguments", "recorded_tool_exchanges"):
+                    summary = result.json()["trace"][field]
+                    assert summary["count"] == 1 and summary["omission_reason"]
                 assert result.json()["stateComparison"] is None
                 assert result.json()["evidence"]["artifact_digest"] == stored.digest
     asyncio.run(check())

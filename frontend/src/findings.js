@@ -36,7 +36,14 @@ function retainedPairs(run) {
     arms.some((arm) => arm.condition === "baseline") && arms.some((arm) => arm.condition === changed));
 }
 
-export function mountFindings(notice, showRun) {
+export function selectRevision(history, number) {
+  if (number == null) return history.at(-1);
+  const exact = history.find((item) => item.revision === number);
+  if (!exact) throw new Error("The requested finding revision is unavailable.");
+  return exact;
+}
+
+export function mountFindings(notice, showRun, openContract) {
   let api, role, tenant, investigation, run, records = [], revisions = [], selected, editing, pairs = [];
   let generation = 0, projects = null;
   const canWrite = () => role === "developer" || role === "admin";
@@ -84,7 +91,7 @@ export function mountFindings(notice, showRun) {
     revisions = history.revisions;
     $("finding-revision").replaceChildren(...revisions.map((item) => new Option(`Revision ${item.revision}`, item.revision)));
     $("finding-revision").disabled = !revisions.length;
-    selected = revisions.find((item) => item.revision === revisionNumber) ?? revisions.at(-1);
+    selected = selectRevision(revisions, revisionNumber);
     if (selected) {
       $("finding-revision").value = selected.revision;
       await renderRevision();
@@ -110,11 +117,13 @@ export function mountFindings(notice, showRun) {
     $("share-finding").href = share.href;
     const panel = $("finding-evidence");
     panel.replaceChildren(node("h3", finding.hypothesis),
+      node("p", `Revision ${finding.revision} · Author ${finding.author_id} · Target ${finding.target_version}`),
+      node("p", finding.claim_kind === "mechanism_hypothesis" ? "Mechanism hypothesis" : "Observation"),
       node("p", `Interpretation: ${finding.interpretation ?? finding.validation_status} · ${finding.severity} severity`),
       node("p", finding.confidence_rationale ?? "No confidence rationale was recorded."));
     for (const limitation of finding.limitations) panel.append(node("p", limitation));
     for (const review of finding.reviews ?? []) {
-      panel.append(node("p", `${review.disposition} · ${new Date(review.created_at).toLocaleString()} · ${review.rationale}`));
+      panel.append(node("p", `${review.disposition} · Reviewer ${review.reviewer_id} · ${new Date(review.created_at).toLocaleString()} · ${review.rationale}`));
     }
     const evidence = await client.get(finding.evidence_url);
     if (client !== api || generation !== request) return;
@@ -129,6 +138,17 @@ export function mountFindings(notice, showRun) {
       const article = node("article", "");
       article.className = "comparison-pair";
       article.append(node("h4", claim.statement), node("p", `Plan revision ${claim.plan_version} · Run ${claim.run_id}`));
+      const scope = claim.intervention;
+      if (scope) {
+        const control = scope.control_passed == null ? "unavailable" : scope.control_passed ? "passed" : "failed";
+        const alignment = scope.token_alignment;
+        const donor = alignment.donor_token_index == null ? "" : ` · Donor token ${alignment.donor_token_index}`;
+        article.append(
+          node("p", `Scope · ${scope.model_id} at ${scope.revision} · ${scope.input_set_version} · ${scope.input_id} · Seed ${scope.seed}`),
+          node("p", `${scope.kind} · Layer ${scope.layer} · Recipient token ${alignment.recipient_token_index}${donor} · ${scope.device ?? "Unknown device"} · Target ${JSON.stringify(scope.target_token)}`),
+          node("p", `Intervention − baseline: ${scope.effect ?? "unavailable"} · Sham − baseline: ${scope.sham_effect ?? "unavailable"} · Control ${control} (tolerance ${scope.absolute_tolerance})`),
+        );
+      }
       const columns = node("div", "");
       columns.className = "comparison-columns";
       for (const arm of claim.measurements) {
@@ -168,6 +188,8 @@ export function mountFindings(notice, showRun) {
   function startDraft(from) {
     editing = from;
     $("finding-form").reset();
+    $("finding-kind").value = from?.claim_kind ?? "observation";
+    $("finding-kind").disabled = from ? from.access_mode !== "white_box" : run.operation !== "intervention";
     $("finding-form-title").textContent = from ? "Append finding revision" : "Draft finding";
     $("finding-pair-field").hidden = Boolean(from);
     $("finding-claim-field").hidden = Boolean(from);
@@ -218,7 +240,7 @@ export function mountFindings(notice, showRun) {
       await api.post("/findings", {
         id, revision, tenant_id: tenant, investigation_id: investigation.id,
         ...(project ? { project_id: project } : {}),
-        scope: editing?.scope ?? "investigation",
+        scope: editing?.scope ?? "investigation", claim_kind: $("finding-kind").value,
         access_mode: editing?.access_mode ?? run.target.access_mode,
         target_version: (editing?.target_version ?? run.target.requested_revision) || "unknown",
         created_at: new Date().toISOString(), validation_status: "draft", evidence_refs: [], claims,
@@ -266,6 +288,10 @@ export function mountFindings(notice, showRun) {
       });
       const link = node("a", "Open Risk Contracts");
       link.href = "#contracts";
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        openContract(draft).catch(fail);
+      });
       $("finding-contract-status").replaceChildren(`Draft ${draft.contract_slug} created. `, link);
     });
   });
@@ -284,8 +310,8 @@ export function mountFindings(notice, showRun) {
       const client = api;
       const history = await client.get(findingUrl(id));
       if (client !== api) return;
-      const revision = Number(link.get("revision"));
-      const finding = history.revisions.find((item) => item.revision === revision) ?? history.revisions.at(-1);
+      const revision = link.has("revision") ? Number(link.get("revision")) : null;
+      const finding = selectRevision(history.revisions, revision);
       if (!finding) return;
       if (finding.investigation_id && finding.claims.length) {
         try {

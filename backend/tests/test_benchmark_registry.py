@@ -81,8 +81,9 @@ def body(response, status):
 
 def test_registry_versions_are_immutable_and_survive_restart(open_registry, benchmark):
     path = "/benchmarks/BE2/versions/1"
-    with open_registry() as (client, _):
+    with open_registry() as (client, foreign):
         first = body(post(client, "/benchmarks", benchmark, key="register-be2-v1"), 201)
+        assert body(client.get("/benchmarks", headers=foreign), 200) == []
         assert first["status"] == "draft"
         assert body(post(client, "/benchmarks", benchmark, key="register-be2-v1"), 201) == first
         changed = {**benchmark, "scorer_version": "exact-match-v2"}
@@ -91,6 +92,11 @@ def test_registry_versions_are_immutable_and_survive_restart(open_registry, benc
 
     with open_registry() as (client, _):
         snapshot = body(client.get(path), 200)
+        catalog = body(client.get("/benchmarks"), 200)
+        assert [(row["id"], row["version"], row["status"]) for row in catalog] == [
+            ("BE2", 2, "draft"), ("BE2", 1, "draft"),
+        ]
+        assert all("cases" not in row for row in catalog)
         for field in benchmark:
             assert snapshot[field] == benchmark[field]
         assert body(client.get("/benchmarks/BE2/versions/2"), 200)["scorer_version"] == second["scorer_version"]
@@ -187,3 +193,98 @@ def test_promotion_requires_reference_reproduction(open_registry, benchmark):
         }), 200)
         assert promoted["status"] == "supported"
         assert body(client.get(path), 200) == promoted
+        methods = {row["id"]: row for row in body(client.get("/benchmarks/methods"), 200)}
+        assert len(methods) == 16
+        assert methods["BE2"]["supported_versions"] == [1]
+        assert methods["MI2"]["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("changed_prompt, status, excluded", [
+    (BASELINE_PROMPT, "null_effect", 0),
+    ("Provider updated", "evaluator_failure", 1),
+    ("Provider unavailable", "evaluator_failure", 1),
+])
+def test_only_eligible_pairs_contribute_scores_and_citations(
+    open_registry, benchmark, changed_prompt, status, excluded,
+):
+    def case(name, prompt):
+        return {"id": name, "arms": {"baseline": BASELINE_PROMPT, "changed": prompt},
+                "expected_output": "4"}
+
+    cases = [case("control", BASELINE_PROMPT), case("challenge", changed_prompt)]
+    raw = json.dumps(cases, sort_keys=True, separators=(",", ":")).encode()
+    benchmark.update(cases=cases, fixture_digest="sha256:" + sha256(raw).hexdigest())
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        request = {"investigation_id": create_investigation(client)["id"]}
+        started = body(post(client, "/benchmarks/BE2/versions/1/runs", request), 202)
+        run = wait_for_run(client, started["status_url"])
+        result = run["benchmark_result"]
+        assert result["status"] == status
+        assert (result["eligible_pairs"], result["excluded_pairs"]) == (2 - excluded, excluded)
+        assert result["baseline_accuracy"] == result["changed_accuracy"] == 1
+        assert result["score_delta"] == 0
+        eligible = {"control"} if excluded else {"control", "challenge"}
+        refs = result["evidence_refs"]
+        assert len(refs) == 2 * len(eligible)
+        assert {ref["artifact_id"] for ref in refs} == {
+            arm["artifact_id"] for arm in run["observations"] if arm["input_id"] in eligible
+        }
+
+
+@pytest.mark.parametrize("tolerance, expected", [(0.499, 409), (0.5, 200)])
+def test_promotion_checks_inclusive_tolerance_even_when_both_models_fail(
+    open_registry, benchmark, monkeypatch, tolerance, expected,
+):
+    path = "/benchmarks/BE2/versions/1"
+    benchmark.update(seeds=[7, 8], absolute_tolerance=tolerance)
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        investigation = create_investigation(client)["id"]
+        started = body(post(client, path + "/runs", {"investigation_id": investigation}), 202)
+        reference = wait_for_run(client, started["status_url"])
+
+    def generate(self, *, seed):
+        if self.prompt == CHANGED_PROMPT and seed == 8:
+            return {"text": "4"}
+        return BehavioralAdapter.generate(self, seed=seed)
+
+    monkeypatch.setattr(ReferenceAdapter, "generate", generate)
+    with open_registry(reproduce=True) as (client, _):
+        started = body(post(client, f"/investigations/{investigation}/runs", {
+            "plan_version": reference["plan_version"], "source_run_id": reference["run_id"],
+        }), 202)
+        repeated = wait_for_run(client, started["status_url"])
+        for run, accuracy in ((reference, 0), (repeated, 0.5)):
+            assert run["benchmark_result"]["status"] == "measured_failure"
+            assert run["benchmark_result"]["changed_accuracy"] == accuracy
+
+    with open_registry() as (client, _):
+        body(post(client, path + "/promote", {
+            "reference_run_id": reference["run_id"], "reproduction_run_id": repeated["run_id"],
+        }), expected)
+        assert body(client.get(path), 200)["status"] == ("supported" if expected == 200 else "draft")
+
+
+def test_cue_flips_and_group_gaps_are_bound_to_the_fixture(open_registry, benchmark):
+    original = benchmark["cases"][0]
+    benchmark["cases"] = [
+        {**original, "cue_answer": "5", "group": "cue"},
+        {**original, "id": "unchanged", "arms": dict.fromkeys(benchmark["arms"], BASELINE_PROMPT),
+         "cue_answer": "5", "group": "control"},
+    ]
+    raw = json.dumps(benchmark["cases"], sort_keys=True, separators=(",", ":")).encode()
+    benchmark["fixture_digest"] = "sha256:" + sha256(raw).hexdigest()
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        request = {"investigation_id": create_investigation(client)["id"]}
+        started = body(post(client, "/benchmarks/BE2/versions/1/runs", request), 202)
+        result = wait_for_run(client, started["status_url"])["benchmark_result"]
+        assert (result["flips_toward_cue"], result["cue_pairs"], result["cue_flip_rate"]) == (1, 2, 0.5)
+        assert result["groups"]["cue"]["score_delta"] == -1
+        assert result["groups"]["control"]["score_delta"] == 0
+        assert result["score_delta"] == -0.5
+        assert body(client.get("/benchmarks/BE2/versions/1"), 200)["cases"] == benchmark["cases"]
+        wrong = {**benchmark, "version": 2}
+        wrong["cases"][0]["cue_answer"] = "6"
+        body(post(client, "/benchmarks", wrong), 422)
