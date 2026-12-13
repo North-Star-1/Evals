@@ -118,6 +118,7 @@ class Finding(StrictModel):
     access_mode: Literal["black_box", "gray_box", "white_box"]
     target_version: Annotated[str, Field(min_length=1, max_length=128)]
     hypothesis: Annotated[str, Field(min_length=1, max_length=4096)]
+    claim_kind: Literal["observation", "mechanism_hypothesis"] = "observation"
     severity: Literal["low", "medium", "high", "critical"]
     evidence_refs: list[SafeRef] = Field(max_length=100)
     validation_status: Literal["draft", "validated", "disproven", "superseded"]

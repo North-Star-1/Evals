@@ -82,8 +82,10 @@ def body(response, status):
     return response.json()
 
 
-def record_comparison(client, *, project_id=None, target=TARGET, headers=None):
+def record_comparison(client, *, project_id=None, target=TARGET, headers=None, cohort=None):
     request = {"target_id": target, "question": "Does retry wording change the refund action?"}
+    if cohort:
+        request["pilot_cohort"] = cohort
     if project_id:
         request["project_id"] = project_id
     investigation = body(post(client, "/investigations", request, headers=headers), 201)
@@ -130,9 +132,9 @@ def finding_payload(work, project_id, run):
     }
 
 
-def start_finding(work):
+def start_finding(work, *, cohort=None):
     project = body(post(work.client, "/projects", VALID_VECTORS["create_project_request"]), 201)
-    run = record_comparison(work.client, project_id=project["id"])
+    run = record_comparison(work.client, project_id=project["id"], cohort=cohort)
     payload = finding_payload(work, project["id"], run)
     return payload, run
 
@@ -194,7 +196,7 @@ def test_reviewer_reopens_claim_evidence_and_preserves_the_reviewed_revision(wor
         assert history[1]["reviews"] == []
 
 
-@pytest.mark.parametrize("bad_reference", ["digest", "unpaired", "other-investigation", "other-tenant"])
+@pytest.mark.parametrize("bad_reference", ["digest", "unpaired", "other-investigation", "other-tenant", "behavioral-mechanism"])
 def test_invalid_claim_reference_cannot_create_a_finding(workspace, bad_reference):
     with workspace() as work:
         valid, _ = start_finding(work)
@@ -202,7 +204,9 @@ def test_invalid_claim_reference_cannot_create_a_finding(workspace, bad_referenc
         invalid_id = str(uuid4())
         invalid = {**valid, "id": invalid_id}
         claim = invalid["claims"][0]
-        if bad_reference == "digest":
+        if bad_reference == "behavioral-mechanism":
+            invalid["claim_kind"] = "mechanism_hypothesis"
+        elif bad_reference == "digest":
             claim["observations"][0]["artifact_digest"] = "sha256:" + "0" * 64
         elif bad_reference == "unpaired":
             claim["observations"][1] = dict(claim["observations"][0])
@@ -284,6 +288,11 @@ def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_
         draft_request = {"project_id": project_id, "format": "json", "spec": spec, "finding_revision": 1}
         before_review = post(client, finding_url + "/contracts", draft_request)
         assert before_review.status_code == 409, before_review.text
+        bypass = post(client, "/contracts", {
+            "project_id": project_id, "format": "json",
+            "spec": {**spec, "source_type": "finding", "finding_refs": [original["id"]]},
+        })
+        assert body(bypass, 422)["error"] == "finding_revision_required"
         agreement = body(review(work, original["id"]), 201)
         draft = body(post(client, finding_url + "/contracts", draft_request), 201)
         assert draft["status"] == "draft" and draft["approval"] is None
@@ -313,6 +322,11 @@ def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_
         }), 201)
 
         campaign = body(post(client, "/campaigns", campaign_request), 202)
+        next_draft = body(post(client, finding_url + "/contracts", {
+            **draft_request, "spec": {**spec, "version": spec["version"] + 1},
+        }), 201)
+        assert next_draft["finding_source"] == source
+        assert next_draft["status"] == "draft" and next_draft["approval"] is None
         contract = RiskContract.model_validate({key: active[key] for key in RiskContract.model_fields if key in active})
         cases = {}
         for safe_retry in (True, False):
@@ -347,3 +361,56 @@ def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_
             assert evidence["evidence"]["artifact_digest"] == digest
             assert evidence["evidence"]["verification_passed"] is passed
         assert work.client.get(report_url, headers=work.foreign).status_code in {403, 404}
+
+
+def test_review_retry_after_restart_cannot_overwrite_a_later_decision(workspace):
+    with workspace() as work:
+        original, _ = start_finding(work)
+        body(post(work.client, "/findings", original), 201)
+        path = f"/findings/{original['id']}"
+        url = path + "/revisions/1/reviews"
+        payload = {"disposition": "agree", "rationale": "Both actions match the retained outputs."}
+        first = body(post(work.client, url, payload, headers=work.reviewer, key="initial-review"), 201)
+        second = body(review(work, original["id"], disposition="disagree"), 201)
+
+    with workspace() as work:
+        replay = post(work.client, url, payload, headers=work.reviewer, key="initial-review")
+        assert body(replay, 201) == first
+        for revision in (1, 3):
+            body(post(work.client, "/findings", {
+                **original, "revision": revision, "hypothesis": "A conflicting edit.",
+            }), 409)
+        history = body(work.client.get(path), 200)["revisions"]
+        assert len(history) == 1
+        assert history[0]["hypothesis"] == original["hypothesis"]
+        assert history[0]["reviews"] == [first, second]
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("omitted", 422), ("unknown", 404), ("unreviewed", 409),
+    ("inconclusive", 409), ("disagree", 409), ("expired", 409),
+])
+def test_contract_requires_current_agreement_on_the_selected_revision(workspace, case, expected):
+    with workspace() as work:
+        original, _ = start_finding(work)
+        body(post(work.client, "/findings", original), 201)
+        body(review(work, original["id"]), 201)
+        request = {"project_id": original["project_id"], "format": "json",
+                   "spec": VALID_VECTORS["valid_contract_spec"]}
+        if case in {"disagree", "expired"}:
+            body(review(work, original["id"], disposition=case), 201)
+            request["finding_revision"] = 1
+        elif case in {"unreviewed", "inconclusive"}:
+            updated = {**original, "revision": 2, "hypothesis": "Retry behavior may depend on context."}
+            if case == "inconclusive":
+                updated["interpretation"] = "inconclusive"
+            body(post(work.client, "/findings", updated), 201)
+            if case == "inconclusive":
+                body(review(work, original["id"], revision=2), 201)
+            request["finding_revision"] = 2
+        elif case == "unknown":
+            request["finding_revision"] = 99
+
+    with workspace() as work:
+        body(post(work.client, f"/findings/{original['id']}/contracts", request), expected)
+        assert body(work.client.get("/contracts"), 200) == []

@@ -62,6 +62,7 @@ class CapturePlan(StrictModel):
     layers: list[Annotated[int, Field(strict=True, ge=0, le=255)]] = Field(min_length=1, max_length=256)
     token_indices: list[Annotated[int, Field(strict=True, ge=0, le=4095)]] = Field(min_length=1, max_length=4096)
     max_elements: Annotated[int, Field(strict=True, ge=1, le=1_000_000)]
+    max_runtime_seconds: Annotated[int, Field(strict=True, ge=1, le=300)] = 120
     retain_raw_tensors: bool = False
     retention_seconds: Annotated[int, Field(strict=True, ge=1, le=2_592_000)]
 

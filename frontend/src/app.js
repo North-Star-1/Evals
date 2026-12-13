@@ -19,7 +19,16 @@ function notice(message, error = false) {
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
 }
-const investigations = mountInvestigations(notice);
+const investigations = mountInvestigations(notice, async (draft) => {
+  const client = api;
+  await refresh();
+  if (client !== api) return;
+  $("project-list").value = draft.project_id;
+  displayProject();
+  $("contract-list").value = draft.id;
+  loadContract();
+  location.hash = "contracts";
+});
 const assuranceSections = new Set(["#projects", "#contracts", "#campaigns", "#explorer", "#release-report"]);
 
 function showWorkspace() {
@@ -117,6 +126,15 @@ function loadContract() {
     $("contract-source").value = JSON.stringify(originalSpec, null, 2);
   }
   $("contract-state").textContent = loadedContract ? loadedContract.status + " · v" + loadedContract.version : "New contract";
+  const provenance = $("contract-provenance");
+  provenance.replaceChildren();
+  const source = loadedContract?.finding_source;
+  if (source) {
+    const link = document.createElement("a");
+    link.href = "?" + new URLSearchParams({ finding: source.finding_id, revision: source.revision }) + "#investigations";
+    link.textContent = `Inspect finding revision ${source.revision}`;
+    provenance.append(link, ` · Review ${source.review_id} · ${source.artifact_digests.length} cited artifacts`);
+  }
   updateContractActions();
 }
 function updateContractActions() {
@@ -146,7 +164,7 @@ action("connection", "submit", async () => {
   role = session.role;
   tenantId = session.tenant_id;
   $("session").textContent = role + " · tenant " + session.tenant_id;
-  await Promise.all([investigations.connect(client, role, session.tenant_id), refresh()]);
+  await Promise.all([investigations.connect(client, role, session.tenant_id, session.actor_id), refresh()]);
   notice("Workspace connected.");
 });
 $("disconnect").addEventListener("click", () => {
@@ -209,7 +227,12 @@ action("save-contract", "click", async () => {
     spec.version = Math.max(0, ...contracts.filter((item) => item.project_id === requireProject()
       && item.contract_slug === spec.contract_slug).map((item) => item.version)) + 1;
   }
-  const draft = await api.post("/contracts", { project_id: requireProject(), format: "json", spec });
+  const source = loadedContract?.finding_source;
+  const path = source ? `/findings/${source.finding_id}/contracts` : "/contracts";
+  const draft = await api.post(path, {
+    project_id: requireProject(), format: "json", spec,
+    ...(source && { finding_revision: source.revision }),
+  });
   await refresh(); $("contract-list").value = draft.id; loadContract();
   notice("Draft saved. Review required before activation.");
 });
@@ -436,6 +459,7 @@ async function submitForensics(kind) {
       tenant_id: tenantId, model_id: target.model_id, model_revision: target.model_revision,
       approved: false, layers, token_indices: positions,
       max_elements: Number($("forensics-elements").value),
+      max_runtime_seconds: Number($("forensics-runtime").value),
       retain_raw_tensors: $("forensics-raw").checked,
       retention_seconds: Number($("forensics-retention").value),
     },
@@ -454,10 +478,14 @@ action("forensics-capture-form", "submit", () => submitForensics("capture"));
 action("forensics-intervention-form", "submit", () => submitForensics("intervention"));
 action("forensics-result-form", "submit", async () => {
   $("forensics-result").textContent = "Loading result…";
-  const data = await api.get("/forensics/jobs/" + encodeURIComponent($("forensics-job").value.trim()));
+  const query = $("forensics-export").checked ? "?include_raw=true" : "";
+  $("forensics-export").checked = false;
+  const data = await api.get("/forensics/jobs/" + encodeURIComponent($("forensics-job").value.trim()) + query);
   const view = forensicsWorkspaceView(data);
   $("forensics-status").textContent = data.status + (data.error ? " · " + data.error : "");
   $("forensics-result").textContent = readable({
-    ...view, expires_at: data.expires_at, raw_tensors: data.capture?.raw_tensors ?? null,
+    ...view, execution: data.execution, stop_reason: data.stop_reason,
+    expires_at: data.expires_at, raw_omission_reason: data.raw_omission_reason,
+    raw_tensors: data.capture?.raw_tensors ?? null,
   });
 });

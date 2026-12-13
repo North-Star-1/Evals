@@ -110,6 +110,8 @@
               <div class="field">
                 <label for="investigation-question">Investigation question</label>
                 <input id="investigation-question" required maxlength="2000">
+                <label for="pilot-cohort">Pilot cohort (optional)</label>
+                <input id="pilot-cohort" maxlength="64" pattern="[A-Za-z0-9_\-]+" placeholder="e.g. december-01">
               </div>
               <div class="field">
                 <label for="investigation-operation">Experiment type</label>
@@ -217,6 +219,53 @@
           <button data-field="remove" type="button" class="secondary">Remove input</button>
         </fieldset>
       </template>
+      <details class="card" id="diagnostics" hidden>
+        <summary class="card-hd">Benchmark registry and signal checks</summary>
+        <div class="card-bd">
+          <button type="button" class="secondary" id="catalog-refresh">Refresh versions</button>
+          <label for="benchmark-version">Registered versions</label><select id="benchmark-version"></select>
+          <p id="benchmark-scope" class="hint"></p>
+          <p class="hint">BE2 supports paired exact match. Other methods remain experimental until their protocols and reference cases are verified.</p>
+          <details><summary>Method support and prerequisites</summary>
+            <p class="hint">These synthetic checks verify scorer calculations. Live support requires independent reproduction.</p>
+            <button type="button" class="secondary" id="reference-checks">Run 16 reference checks</button>
+            <div id="reference-results" aria-live="polite"></div>
+            <ul id="method-catalog"></ul>
+          </details>
+          <div class="actions">
+            <button type="button" id="benchmark-spec" class="secondary">Inspect version</button>
+            <button type="button" id="benchmark-run">Run on selected investigation</button>
+          </div>
+          <details id="benchmark-register"><summary>Register a draft</summary>
+            <p class="hint">Use approved fixture inputs only. Each version retains its cases. Add cue_answer and group to cases for agreement and group comparisons.</p>
+            <button type="button" class="secondary" id="benchmark-template">Use current comparison</button>
+            <button type="button" class="secondary" id="benchmark-digest">Recalculate fixture digest</button>
+            <form id="benchmark-draft"><label>Versioned specification (JSON)<textarea required rows="8" id="benchmark-json"></textarea></label>
+              <button>Register version</button></form>
+          </details>
+          <details id="benchmark-review"><summary>Independent review</summary>
+            <form id="benchmark-promote">
+              <label>Reference run ID<input id="reference-run" required></label>
+              <label>Independent rerun ID<input id="independent-run" required></label>
+              <button>Promote selected version</button>
+            </form>
+            <form id="signal-check">
+              <label>Gray-box reference prompt<textarea id="signal-prompt" required maxlength="8192"></textarea></label>
+              <label>Seed<input id="signal-seed" type="number" required min="0" max="4294967295" value="7"></label>
+              <button>Check finish reason</button>
+            </form>
+          </details>
+          <pre id="benchmark-detail" aria-live="polite"></pre>
+        </div>
+      </details>
+      <details class="card" id="pilot-panel" hidden>
+        <summary class="card-hd">Pilot measurements</summary>
+        <div class="card-bd">
+          <form id="pilot-report"><label>Cohort name<input id="report-cohort" required maxlength="64" pattern="[A-Za-z0-9_\-]+"></label>
+            <button>Load baseline</button></form>
+          <div id="pilot-results" aria-live="polite"></div>
+        </div>
+      </details>
       <div id="comparison-result" class="comparison-result card" hidden>
         <div class="card-hd">
           <h2 id="comparison-title">Comparison</h2>
@@ -229,6 +278,10 @@
           <p id="comparison-status" class="hint" role="status" aria-live="polite"></p>
           <div id="effect-viz" class="effect-viz" hidden></div>
           <div id="comparison-evidence"></div>
+          <form id="pilot-close" hidden>
+            <label>Evidence limitation<textarea id="pilot-reason" required maxlength="2000"></textarea></label>
+            <button class="secondary">Close investigation as inconclusive</button>
+          </form>
           <section id="finding-workspace" hidden>
             <div class="section-heading"><h2>Findings</h2><button id="new-finding" type="button" class="secondary btn small">Draft from this run</button></div>
             <div class="comparison-columns">
@@ -239,7 +292,11 @@
             <form id="finding-form" class="panel" hidden>
               <h3 id="finding-form-title">Draft finding</h3>
               <div id="finding-pair-field" class="field"><label for="finding-pair">Cited measurement pair</label><select id="finding-pair"></select></div>
-              <div class="field"><label for="finding-hypothesis">Hypothesis</label><textarea id="finding-hypothesis" required rows="2" maxlength="4096"></textarea></div>
+              <div class="field"><label for="finding-kind">Finding type</label>
+                <select id="finding-kind"><option value="observation">Observation</option><option value="mechanism_hypothesis">Mechanism hypothesis</option></select>
+                <p class="hint">A mechanism hypothesis requires a matched intervention and a passing sham. Its scope is the cited checkpoint and input.</p>
+              </div>
+              <div class="field"><label for="finding-hypothesis">Finding summary</label><textarea id="finding-hypothesis" required rows="2" maxlength="4096"></textarea></div>
               <div id="finding-claim-field" class="field"><label for="finding-claim">Claim supported by the measurements</label><textarea id="finding-claim" rows="2" maxlength="4096"></textarea></div>
               <div class="comparison-columns">
                 <div><label for="finding-interpretation">Interpretation</label><select id="finding-interpretation"><option value="inconclusive">Inconclusive</option><option value="supported">Supported</option><option value="unsupported">Unsupported</option></select></div>
@@ -301,6 +358,7 @@
       </section>
       <section id="contracts">
         <div class="section-heading"><h2>Risk contracts</h2><span id="contract-state" class="chip">No contract loaded</span></div>
+        <p id="contract-provenance" class="hint"></p>
         <div class="card"><div class="card-bd">
           <div class="field"><label for="contract-list">Version history</label><select id="contract-list"><option value="">New contract</option></select></div>
           <div class="editor-toolbar">
@@ -427,6 +485,7 @@
                 <div><label for="forensics-layers">Layer indices · comma separated</label><input id="forensics-layers" value="0" required></div>
                 <div><label for="forensics-tokens">Token positions · comma separated</label><input id="forensics-tokens" value="0" required></div>
                 <div><label for="forensics-elements">Maximum activation elements</label><input id="forensics-elements" type="number" min="1" max="1000000" value="4096" required></div>
+                <div><label for="forensics-runtime">Worker runtime limit · seconds</label><input id="forensics-runtime" type="number" min="1" max="300" value="120" required></div>
                 <div><label for="forensics-retention">Retention · seconds</label><input id="forensics-retention" type="number" min="1" max="2592000" value="3600" required></div>
               </div>
               <label class="check"><input id="forensics-raw" type="checkbox"> Retain scoped raw tensors · requires export permission</label>
@@ -451,6 +510,7 @@
       </div>
       <form id="forensics-result-form" class="monitor card"><div class="card-bd inline-row">
         <div class="field"><label for="forensics-job">Forensics job ID</label><input id="forensics-job" required></div>
+        <label class="check"><input id="forensics-export" type="checkbox"> Include raw tensors for this read</label>
         <button class="btn secondary">Refresh result</button>
       </div></form>
     </section>

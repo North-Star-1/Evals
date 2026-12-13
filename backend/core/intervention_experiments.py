@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from backend.core.forensics import CapturePlan, TokenAlignmentError, capture_activations, validate_revision
+from backend.core.forensics_adapter import Gpt2ForensicsAdapter
 from backend.core.forensics_service import ForensicsService
 from backend.core.investigations import ComparisonBudget, ComparisonPlanSettings, Label, Prompt
 from backend.schemas.entities import StrictModel
@@ -59,7 +60,13 @@ class InterventionPlan(ComparisonPlanSettings):
 
     @model_validator(mode="after")
     def validate_alignment(self):
+        held_out = set()
+        repeatability = {item.prompt for item in self.inputs if item.group == "repeatability"}
         for item in self.inputs:
+            if item.group == "held_out":
+                if item.prompt in repeatability or item.prompt in held_out:
+                    raise ValueError("Held-out recipient prompts must be distinct from all other inputs")
+                held_out.add(item.prompt)
             has_prompt = item.donor_prompt is not None
             has_index = item.token_alignment.donor_token_index is not None
             if self.intervention.kind == "patch" and not (has_prompt and has_index):
@@ -90,13 +97,19 @@ def run_intervention_experiment(
             "error": "Pinned model identity is unavailable.",
         }
 
+    checkpoint = None
     for example in plan.inputs:
         position = example.token_alignment.recipient_token_index
         layer = plan.intervention.layer
         adapter, execute, capture, capture_timing = None, None, None, None
+        selected_tokens = None
         reason = "The approved adapter could not prepare the intervention."
         try:
-            adapter = target.adapter_factory(prompt=example.prompt, patch_prompt=example.donor_prompt)
+            if checkpoint is None:
+                adapter = target.adapter_factory(prompt=example.prompt, patch_prompt=example.donor_prompt)
+            else:
+                checkpoint.set_inputs(prompt=example.prompt, patch_prompt=example.donor_prompt)
+                adapter = checkpoint
             if (getattr(adapter, "model_id", None), getattr(adapter, "revision", None)) != (target.model_id, revision):
                 reason = "Observed adapter identity differs from the pinned checkpoint."
                 raise ValueError(reason)
@@ -105,9 +118,18 @@ def run_intervention_experiment(
                     "device", "dtype", "adapter_version", "tokenizer_version", "model_config_version",
                 )
             }
+            if isinstance(adapter, Gpt2ForensicsAdapter):
+                reason = "The trained adapter or tokenizer differs from the frozen plan."
+                for key in ("adapter_version", "tokenizer_version", "model_config_version"):
+                    pinned = getattr(plan, key)
+                    if pinned is not None and execution[key] != pinned:
+                        raise ValueError(reason)
+                checkpoint = adapter
             executions[example.id] = execution
-            reason = "Layer, recipient token position or activation element budget is invalid."
+            reason = "The selected layer or activation element budget is invalid."
             adapter.validate_selection([layer], [position], plan.resource_limit.max_activation_elements)
+            if checkpoint is not None:
+                selected_tokens = checkpoint.describe_selection(position, example.token_alignment.donor_token_index)
             reason = "The score target does not resolve to a usable single token."
             execute = adapter.executor(target_token=plan.metric.target_token)
             if callable(getattr(adapter, "capture", None)):
@@ -133,6 +155,10 @@ def run_intervention_experiment(
                 reason = "The approved adapter cannot capture raw tensors."
                 raise ValueError(reason)
             reason = None
+        except TokenAlignmentError:
+            execute = None
+            reason = "Recipient token alignment is unavailable."
+            limitations.add(reason)
         except Exception:
             execute = None
             limitations.add(reason)
@@ -158,26 +184,43 @@ def run_intervention_experiment(
                     "collection_status": "collected" if missing is None else "failed", "duration_ms": duration,
                     "observed_revision": getattr(adapter, "revision", None), "usage": None, "cost": None,
                     "revision_status": _revision_status(adapter, revision),
+                    "device": getattr(adapter, "device", None),
                     "layer": layer, "token_alignment": example.token_alignment.model_dump(mode="json"),
                     "output": {"score": score} if score is not None else None,
                 }
-                if arm["revision_status"] == "drift":
+                if arm["revision_status"] == "unknown":
+                    arm.update(score=None, output=None, collection_status="failed",
+                               missing_reason="The observed checkpoint revision is unknown.")
+                elif arm["revision_status"] == "drift":
                     arm.update(score=None, output=None, collection_status="failed",
                                missing_reason="Observed model revision changed during inference.")
+                if condition == "baseline" and selected_tokens and arm["output"] is not None:
+                    arm["output"]["selected_tokens"] = selected_tokens
                 if condition == "baseline" and repetition == 1 and capture is not None:
                     arm["activation_summaries"] = capture.summaries
                     arm["raw_tensors"] = capture.raw_tensors
                 if condition == "baseline" and repetition == 1 and capture_timing is not None:
                     arm["capture"] = capture_timing
+                if isinstance(adapter, Gpt2ForensicsAdapter):
+                    arm["hook_cleanup"] = adapter.verify_cleanup()
                 record(arm)
                 measurements[condition] = arm["score"]
                 if arm["missing_reason"]:
                     limitations.add(arm["missing_reason"])
             pairs.append({**pair, **_interpret(measurements, plan)})
 
-    accepted_effects = [
-        pair["effect"] for pair in pairs if pair["control_passed"] is True and pair["effect"] is not None
-    ]
+    eligible = [pair for pair in pairs if pair["control_passed"] is True and pair["effect"] is not None]
+    accepted_effects = [pair["effect"] for pair in eligible]
+    groups = {}
+    for group in ("repeatability", "held_out"):
+        effects = [pair["effect"] for pair in eligible if pair["group"] == group]
+        groups[group] = {
+            "planned_pairs": sum(pair["group"] == group for pair in pairs),
+            "scored_pairs": len(effects),
+            "mean_effect": fmean(effects) if effects else None,
+        }
+    if not groups["held_out"]["planned_pairs"]:
+        limitations.add("No held-out prompts were declared. Results cover repeatability only.")
     if any(pair["control_passed"] is False for pair in pairs):
         limitations.add("Sham score exceeded the frozen tolerance on one or more pairs.")
     limitations.add("Effects are scoped to the tested inputs and checkpoint. No sampling uncertainty interval was estimated.")
@@ -186,11 +229,16 @@ def run_intervention_experiment(
         "outcome": "inconclusive" if len(accepted_effects) != len(pairs) else (
             "measured_effect" if any(abs(effect) > plan.absolute_tolerance for effect in accepted_effects) else "null_effect"
         ),
+        "groups": groups,
         "pairs": pairs, "scored_pairs": len(accepted_effects), "planned_pairs": len(pairs),
         "mean_effect": fmean(accepted_effects) if accepted_effects else None,
         "execution": {
             **next(iter(executions.values()), {}), "inputs": executions,
-            "inference_settings": {"score": "next_token_probability"},
+            "model_id": target.model_id, "model_revision": revision,
+            "inference_settings": {
+                "score": plan.metric.name, "seeds": plan.seeds,
+                **(checkpoint.inference_settings if checkpoint is not None else {}),
+            },
         },
         "limitations": sorted(limitations),
         "unavailable_signals": {"usage": "Usage was not collected.", "cost": "Cost was not collected."},
@@ -248,32 +296,68 @@ def _interpret(scores, plan: InterventionPlan) -> dict:
 
 
 def reproduce_intervention(source: dict, rerun: dict, tolerance: float) -> dict:
-    def index(run):
-        return {
-            (arm["input_id"], arm["repetition"], arm["seed"], arm["condition"]): arm["score"]
-            for arm in run["observations"]
-        }
-
-    original, repeated = index(source), index(rerun)
-    deltas = [
-        {"input_id": key[0], "repetition": key[1], "seed": key[2], "condition": key[3],
-         "absolute_difference": abs(value - repeated[key])}
-        for key, value in original.items()
-        if value is not None and repeated.get(key) is not None
-    ]
-    maximum = max((item["absolute_difference"] for item in deltas), default=None)
+    plan = source["plan"]
+    expected = {
+        (item["id"], repetition, seed, condition)
+        for item in plan["inputs"]
+        for repetition, seed in enumerate(plan["seeds"], start=1)
+        for condition in CONDITIONS
+    }
     limitations = []
-    if (not deltas or len(deltas) != len(original) or len(deltas) != len(repeated)
-            or len(deltas) != source.get("planned_pairs", 0) * len(CONDITIONS)):
+    unknown_versions = set()
+
+    def index(run, label):
+        arms = run["observations"]
+        indexed = {
+            (arm["input_id"], arm["repetition"], arm["seed"], arm["condition"]): arm
+            for arm in arms
+        }
+        if len(indexed) != len(arms) or indexed.keys() - expected:
+            limitations.append(f"{label} observations contain duplicate or unexpected arms.")
+        for status in ("unknown", "drift"):
+            if any((arm.get("revision_status") or "unknown") == status for arm in arms):
+                limitations.append(f"{label} checkpoint revision status is {status}.")
+        executions = run.get("execution", {}).get("inputs", {})
+        for field in ("adapter_version", "tokenizer_version", "model_config_version"):
+            if any(not executions.get(item["id"], {}).get(field) for item in plan["inputs"]):
+                unknown_versions.add(field)
+        return indexed
+
+    original, repeated = index(source, "Source"), index(rerun, "Rerun")
+    deltas, missing = [], []
+    for key in sorted(expected):
+        before, after = original.get(key, {}), repeated.get(key, {})
+        left, right = before.get("score"), after.get("score")
+        row = {
+            "input_id": key[0], "repetition": key[1], "seed": key[2], "condition": key[3],
+            "source_score": left, "rerun_score": right,
+        }
+        if left is None or right is None:
+            for label, arm in (("source", before), ("rerun", after)):
+                if arm.get("score") is None:
+                    row[f"{label}_reason"] = arm.get("missing_reason") or "No score recorded."
+            missing.append(row)
+        else:
+            deltas.append({**row, "absolute_difference": abs(left - right)})
+
+    maximum = max((item["absolute_difference"] for item in deltas), default=None)
+    if missing or not deltas:
         limitations.append("Some source or rerun arms lacked a comparable score.")
-    if any(pair["control_passed"] is not True for run in (source, rerun) for pair in run.get("pairs", [])):
-        limitations.append("At least one sham control did not pass.")
+    expected_pairs = {key[:3] for key in expected}
+    for label, run in (("Source", source), ("Rerun", rerun)):
+        pairs = run.get("pairs", [])
+        passed = {(p["input_id"], p["repetition"], p["seed"]) for p in pairs if p.get("control_passed") is True}
+        if len(pairs) != len(expected_pairs) or passed != expected_pairs:
+            limitations.append(f"{label} sham controls failed or were unavailable.")
     if not source.get("execution") or source.get("execution") != rerun.get("execution"):
         limitations.append("Source and rerun execution metadata differed or was unavailable.")
     if maximum is not None and maximum > tolerance:
         limitations.append("At least one score difference exceeded the frozen tolerance.")
+    author, engineer = source.get("submitted_by"), rerun.get("submitted_by")
     return {
         "source_run_id": source["run_id"], "absolute_tolerance": tolerance, "measurements": deltas,
+        "missing_measurements": missing, "planned_measurements": len(expected),
+        "source_pairs": source.get("pairs", []), "unknown_versions": sorted(unknown_versions),
         "max_absolute_difference": maximum, "within_tolerance": not limitations, "limitations": limitations,
-        "independent_actor": bool(source.get("submitted_by")) and source["submitted_by"] != rerun.get("submitted_by"),
+        "independent_actor": bool(author and engineer and author != engineer),
     }

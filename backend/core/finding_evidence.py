@@ -37,12 +37,35 @@ def resolve_claim(
     projection["trace_url"] = run.get("trace_url")
     projection["target"] = snapshot
     conditions = {item["condition"] for item in citations}
-    valid_conditions = ({"baseline", "intervention"}, {"baseline", "sham", "intervention"}) if (
-        run.get("operation") == "intervention"
-    ) else ({"baseline", "changed"},)
+    internal = run.get("operation") == "intervention"
+    trio = {"baseline", "sham", "intervention"}
+    valid_conditions = ({"baseline", "intervention"}, trio) if internal else ({"baseline", "changed"},)
     pairs = {(item["input_id"], item["repetition"], item["seed"]) for item in citations}
     if conditions not in valid_conditions or len(conditions) != len(citations) or len(pairs) != 1:
         raise FindingEvidenceError("Cite the distinct arms of one matched measurement")
+
+    mechanism = finding.claim_kind == "mechanism_hypothesis"
+    if mechanism and (not internal or conditions != trio):
+        raise FindingEvidenceError("A mechanism hypothesis requires baseline, sham and intervention evidence")
+    if internal:
+        input_id, repetition, seed = next(iter(pairs))
+        pair = next((item for item in run.get("pairs", [])
+                     if (item["input_id"], item["repetition"], item["seed"]) == (input_id, repetition, seed)), None)
+        if mechanism and (not pair or pair["control_passed"] is not True or pair["effect"] is None):
+            raise FindingEvidenceError("A mechanism hypothesis requires a complete pair with a passing sham")
+        if pair:
+            plan = run["plan"]
+            example = next(item for item in plan["inputs"] if item["id"] == input_id)
+            projection["intervention"] = {
+                "model_id": snapshot["model_id"], "revision": snapshot["requested_revision"],
+                "input_set_version": plan["input_set_version"], "input_id": input_id,
+                "group": pair["group"], "repetition": repetition, "seed": seed,
+                "device": run.get("execution", {}).get("inputs", {}).get(input_id, {}).get("device"),
+                **plan["intervention"], "token_alignment": example["token_alignment"],
+                "target_token": plan["metric"]["target_token"], "absolute_tolerance": plan["absolute_tolerance"],
+                "effect": pair["effect"], "sham_effect": pair["sham_effect"],
+                "control_passed": pair["control_passed"],
+            }
 
     observations = {
         (item["input_id"], item["repetition"], item["seed"], item["condition"]): item
@@ -55,6 +78,11 @@ def resolve_claim(
         reference = manifests.get(observation.get("artifact_id"))
         measurement = {**citation, "score": observation.get("score"),
                        "observed_revision": observation.get("observed_revision"), "output": None}
+        if validating and mechanism and (
+            reference is None or reference["redaction_class"] != "intervention_score"
+            or observation.get("observed_revision") != snapshot["requested_revision"]
+        ):
+            raise FindingEvidenceError("Mechanism evidence must come from the cited checkpoint")
         if (validating and reference is not None and finding.interpretation == "supported"
                 and snapshot["requested_revision"] is not None
                 and observation.get("observed_revision") != finding.target_version):
@@ -75,7 +103,7 @@ def resolve_claim(
         else:
             availability, content = read_artifact(reference)
             if (validating and availability != "available"
-                    and (finding.interpretation != "inconclusive" or availability == "digest_mismatch")):
+                    and (mechanism or finding.interpretation != "inconclusive" or availability == "digest_mismatch")):
                 raise FindingEvidenceError("Cited comparison evidence is unavailable")
             measurement.update(
                 availability=availability, artifact_url=reference["url"],

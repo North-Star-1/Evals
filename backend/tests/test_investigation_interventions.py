@@ -113,7 +113,7 @@ def open_workspace(tmp_path):
     tokens = TokenService(signing_secret="m3-test-only-signing-secret")
 
     @contextmanager
-    def open_api(adapter=ControlledAdapter, *, rights=RIGHTS, role=Role.DEVELOPER):
+    def open_api(adapter=ControlledAdapter, *, rights=RIGHTS, role=Role.DEVELOPER, artifacts=None):
         target = ForensicsTarget(
             tenant_id=tenant, model_id=MODEL_ID, revision=REVISION, rights=rights,
             available_signals=("text", "activations"), adapter_factory=adapter,
@@ -122,6 +122,7 @@ def open_workspace(tmp_path):
         token = tokens.issue_actor_token(tenant, actor, role)
         app = create_app(
             token_service=tokens, db_path=tmp_path / "internal.db",
+            artifact_store=artifacts,
             forensics_service=ForensicsService({"internal": target}),
         )
         with TestClient(app, headers={"Authorization": f"Bearer {token}"}) as client:
@@ -368,7 +369,10 @@ def test_raw_activation_evidence_requires_current_export_rights(open_workspace, 
 
     for actor_rights, role in [(RIGHTS, Role.DEVELOPER), (rights, Role.REVIEWER)]:
         with open_workspace(CaptureAdapter, rights=actor_rights, role=role) as (client, _):
-            assert all(item["id"] != raw["id"] for item in client.get(run["status_url"]).json()["artifacts"])
+            restricted = client.get(run["status_url"]).json()
+            assert "denied" in restricted["unavailable_signals"]["raw_tensors"]
+            assert all(item["id"] != raw["id"] for item in restricted["artifacts"])
+            assert client.get(raw["url"]).status_code == 403
             assert client.get(raw["export_url"]).status_code == 403
 
 
@@ -517,6 +521,41 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
     assert all(0 <= score <= 1 for score in expected.values())
     assert actual == pytest.approx(expected, rel=0, abs=TOLERANCE)
     for run in (original, repeated):
+        execution = run["execution"]
+        assert execution["model_id"] == model
+        assert execution["model_revision"] == TRAINED_REVISION
+        assert execution["inference_settings"] == {
+            "score": internal_plan["metric"]["name"], "seeds": [7],
+            "attention": "eager", "use_cache": False, "training": False,
+        }
+        assert all(arm["hook_cleanup"]["forward_hooks_restored"] for arm in run["observations"])
+        assert set(execution["inputs"]) == {example["id"] for example in internal_plan["inputs"]}
+        assert all(item["redaction_class"] != "raw_tensors" for item in run["artifacts"])
+        for example in internal_plan["inputs"]:
+            metadata = execution["inputs"][example["id"]]
+            assert metadata["device"] == "cpu"
+            assert metadata["dtype"] == "float32"
+            assert metadata["adapter_version"] == Gpt2ForensicsAdapter.adapter_version
+            assert metadata["tokenizer_version"] == metadata["model_config_version"] == TRAINED_REVISION
+            baseline, = [arm for arm in run["observations"]
+                         if arm["input_id"] == example["id"] and arm["condition"] == "baseline"]
+            assert baseline["layer"] == internal_plan["intervention"]["layer"]
+            assert baseline["token_alignment"] == example["token_alignment"]
+            assert baseline["capture"]["status"] == "collected"
+            assert baseline["device"] == "cpu"
+            tokens = baseline["output"]["selected_tokens"]
+            assert set(tokens) == {"recipient", "donor"}
+            assert all(isinstance(token["id"], int) and token["text"] for token in tokens.values())
+            assert tokens["donor"]["text"] == " Paris"
+            summaries = baseline["activation_summaries"]
+            assert set(summaries) == {"layer.3"}
+            summary = summaries["layer.3"]
+            assert set(summary) == {"element_count", "mean", "min", "max"}
+            assert summary["element_count"] == 768  # One token in GPT-2 small.
+            assert summary["min"] <= summary["mean"] <= summary["max"]
         assert all(abs(pair["sham_effect"]) <= TOLERANCE for pair in run["pairs"])
     assert repeated["reproduction"]["within_tolerance"] is True
     assert repeated["reproduction"]["independent_actor"] is True
+    assert repeated["reproduction"]["independent_reproduction"] is True
+    assert repeated["reproduction"]["planned_measurements"] == 6
+    assert repeated["reproduction"]["missing_measurements"] == []

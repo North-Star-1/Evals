@@ -4,6 +4,7 @@ The Chromium case uses the optional Playwright Python package, its Chromium
 installation, and the frontend YAML dependency served at /app/vendor/yaml.
 """
 
+import os
 from pathlib import Path
 import socket
 from threading import Thread
@@ -89,6 +90,8 @@ def playwright_api():
 
 
 class Part08BrowserAdapter(BehavioralAdapter):
+    adapter_version = "synthetic-v1"
+
     def generate(self, *, seed):
         if self.prompt == CHANGED_PROMPT and seed == 11:
             raise RuntimeError("Provider response unavailable for this seed")
@@ -96,7 +99,7 @@ class Part08BrowserAdapter(BehavioralAdapter):
 
 
 @pytest.fixture
-def browser_server(tmp_path, playwright_api):
+def review_server(tmp_path, playwright_api):
     yaml_module = Path(__file__).resolve().parents[2] / "node_modules/yaml/browser/index.js"
     if not yaml_module.is_file():
         pytest.skip("Install the frontend YAML dependency at the repository root")
@@ -104,6 +107,7 @@ def browser_server(tmp_path, playwright_api):
     tokens = TokenService(signing_secret="part-07-browser-fixture")
     token = tokens.issue_actor_token(tenant, uuid4(), Role.DEVELOPER)
     viewer_token = tokens.issue_actor_token(tenant, uuid4(), Role.VIEWER)
+    reviewer_token = tokens.issue_actor_token(tenant, uuid4(), Role.REVIEWER)
     target = ForensicsTarget(
         tenant_id=tenant, model_id=MODEL_ID, revision=REVISION, rights=("observe",),
         available_signals=("text",), adapter_factory=Part08BrowserAdapter,
@@ -123,19 +127,29 @@ def browser_server(tmp_path, playwright_api):
             while not server.started and thread.is_alive() and monotonic() < deadline:
                 sleep(0.025)
             assert server.started, "Browser test server did not start"
-            yield f"http://127.0.0.1:{port}", token, viewer_token
+            yield f"http://127.0.0.1:{port}", token, viewer_token, reviewer_token
         finally:
             server.should_exit = True
             thread.join(timeout=10)
+
+
+@pytest.fixture
+def browser_server(review_server):
+    return review_server[:3]
+
+
+def launch_browser(runtime):
+    path = os.getenv("EVALS_TEST_CHROMIUM", runtime.chromium.executable_path)
+    if not Path(path).is_file():
+        pytest.skip("Install Chromium or set EVALS_TEST_CHROMIUM")
+    return runtime.chromium.launch(executable_path=path)
 
 
 def test_section_07_browser_recovers_lost_receipt_and_reopens_history(browser_server, playwright_api):
     playwright = playwright_api
     base, token, _ = browser_server
     with playwright.sync_playwright() as runtime:
-        if not Path(runtime.chromium.executable_path).exists():
-            pytest.skip("Install Chromium with python -m playwright install chromium")
-        browser = runtime.chromium.launch()
+        browser = launch_browser(runtime)
         try:
             page = browser.new_page()
 
@@ -209,9 +223,7 @@ def test_section_08_new_viewer_reopens_paired_evidence(browser_server, playwrigh
     base, author_token, viewer_token = browser_server
 
     with playwright_api.sync_playwright() as runtime:
-        if not Path(runtime.chromium.executable_path).exists():
-            pytest.skip("Install Chromium with python -m playwright install chromium")
-        browser = runtime.chromium.launch()
+        browser = launch_browser(runtime)
         try:
             author = browser.new_page()
             author.goto(base + "/app/")
@@ -222,6 +234,7 @@ def test_section_08_new_viewer_reopens_paired_evidence(browser_server, playwrigh
             author.locator("#baseline-prompt").fill(BASELINE_PROMPT)
             author.locator("#changed-prompt").fill(CHANGED_PROMPT)
             author.locator("#expected-output").fill("4")
+            author.get_by_text("Comparison settings", exact=True).click()
             author.locator("#expected-direction").select_option("increase")
             author.locator("#comparison-seeds").fill("7, 11")
             author.locator("#compare").click()

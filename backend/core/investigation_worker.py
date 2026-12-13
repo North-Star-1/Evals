@@ -21,7 +21,7 @@ from backend.core.forensics_service import ForensicsService
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.investigations import ComparisonPlan, compare
 from backend.core.intervention_experiments import (
-    InterventionPlan, reproduce_intervention, run_intervention_experiment,
+    CONDITIONS, InterventionPlan, reproduce_intervention, run_intervention_experiment,
 )
 from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
 from backend.core.control_database import is_postgres
@@ -90,6 +90,10 @@ def artifact_content(store: ArtifactStore, tenant_id: UUID, reference: dict, now
     return raw
 
 
+def upload_key(scope, attempt_id, artifact_id):
+    return f"investigations/{scope[1]}/{scope[2]}/{attempt_id}/{artifact_id}.json"
+
+
 class InvestigationWorker:
     def __init__(
         self, store: ControlPlaneStore, artifacts: ArtifactStore, forensics: ForensicsService,
@@ -133,13 +137,21 @@ class InvestigationWorker:
         return True
 
     def claim(self):
-        now = utcnow()
-        self.store.reconcile_expired_investigation_leases(now=now)
+        self.store.reconcile_expired_investigation_leases(now=utcnow())
+        for upload in self.store.abandoned_uploads(self.artifacts.namespace):
+            scope = upload[:3]
+            attempt_id, artifact_id = upload[3:]
+            try:
+                self.artifacts.discard_upload(UUID(scope[0]), upload_key(scope, attempt_id, artifact_id))
+            except Exception:
+                logging.getLogger(__name__).warning("Artifact cleanup failed, leaving upload pending")
+                continue
+            self.store.acknowledge_discard(scope, attempt_id, artifact_id)
         targets = tuple(
             (str(target.tenant_id), key) for key, target in self.forensics.targets.items()
             if target.approved and (target.supports_behavioral or target.supports_intervention)
         )
-        return self.store.claim_investigation_run(targets, now=now)
+        return self.store.claim_investigation_run(targets, now=utcnow())
 
     def execute(self, scope, run) -> None:
         tenant = UUID(scope[0])
@@ -167,17 +179,28 @@ class InvestigationWorker:
 
         recorded = []
         benchmark = run.get("benchmark")
+        internal = run.get("operation") == "intervention"
+        final_save, final_ids = None, ()
 
         def record(observation):
+            nonlocal final_save, final_ids
             if utcnow() >= datetime.fromisoformat(run["attempts"][0]["lease_expires_at"]):
                 raise LeaseExpired
             evidence = redact_investigation(observation)
-            self._record(scope, run, worker, evidence)
+            if evidence != observation:
+                evidence["redaction_reason"] = "Sensitive values were masked before evidence publication."
+            save, ids = self._prepare_observation(scope, run, worker, evidence)
             recorded.append(evidence)
+            # Preserve partial progress, but commit the last arm and terminal
+            # outcome together so a crash cannot expose a complete, unfinished run.
+            if len(recorded) == expected_arms:
+                final_save, final_ids = save, ids
+            elif not self.store.advance_investigation_attempt(scope, attempt_id, save, published_ids=ids):
+                raise LeaseExpired
 
-        internal = run.get("operation") == "intervention"
         try:
             frozen_plan = self.store.execution_plan(*scope[:2], run["plan_version"], run["plan"])
+            expected_arms = len(frozen_plan["inputs"]) * len(frozen_plan["seeds"]) * (len(CONDITIONS) if internal else 2)
             if internal:
                 plan = InterventionPlan.model_validate(frozen_plan)
                 result = run_intervention_experiment(self.forensics, tenant, run["target"], plan, record)
@@ -225,6 +248,8 @@ class InvestigationWorker:
         status = result.pop("status")
 
         def finish(data):
+            if final_save is not None:
+                final_save(data)
             now = utcnow()
             span = next(item for item in data["_trace"]["spans"] if item["span_id"] == worker["span_id"])
             span.update(
@@ -237,9 +262,9 @@ class InvestigationWorker:
                     unavailable.pop(signal, None)
             data.update(result)
 
-        self.store.advance_investigation_attempt(scope, attempt_id, finish, status=status)
+        self.store.advance_investigation_attempt(scope, attempt_id, finish, status=status, published_ids=final_ids)
 
-    def _record(self, scope, run, worker, observation) -> None:
+    def _prepare_observation(self, scope, run, worker, observation):
         attempt_id = worker["attempt_id"]
         end = utcnow()
         duration = observation["duration_ms"] or 0
@@ -312,22 +337,26 @@ class InvestigationWorker:
                     artifact_id=reference["id"], digest=reference["digest"], status="succeeded",
                 ))
 
-        if not self.store.advance_investigation_attempt(scope, attempt_id, save):
-            raise LeaseExpired
+        return save, tuple(item["id"] for item in references)
 
     def _publish(self, scope, run, attempt_id, payload, redaction_class) -> dict:
         artifact_id = uuid4().hex
+        if not self.store.reserve_upload(scope, attempt_id, artifact_id, self.artifacts.namespace):
+            raise LeaseExpired
+        tenant = UUID(scope[0])
         artifact = self.artifacts.put_artifact(
-            UUID(scope[0]), f"investigations/{scope[1]}/{scope[2]}/{attempt_id}/{artifact_id}.json",
+            tenant, upload_key(scope, attempt_id, artifact_id),
             payload, retention_days=self.expires_in_days,
             retention_until=datetime.fromisoformat(run["_trace"]["retention_until"]),
         )
         url = f"{run['status_url']}/artifacts/{artifact_id}"
-        return {
+        reference = {
             "id": artifact_id, "url": url, "export_url": url + "/export", "_ref": artifact.ref,
             "digest": artifact.digest, "content_type": "application/json", "redaction_class": redaction_class,
             "retention_until": run["_trace"]["retention_until"], "availability": "available",
         }
+        artifact_content(self.artifacts, tenant, reference, utcnow())
+        return reference
 
 
 class LeaseExpired(Exception):

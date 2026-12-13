@@ -28,3 +28,6 @@ evals = "backend.cli.main:main"
 [tool.setuptools.packages.find]
 include = ["backend*"]
 exclude = ["backend.tests*"]
+
+[tool.setuptools.package-data]
+"backend.core" = ["reference-v1.yaml"]

@@ -126,7 +126,10 @@ class FindingsRegistry:
 
     @staticmethod
     def _finding_hash(finding: Finding) -> str:
-        return compute_request_hash(["finding", finding.model_dump(mode="json")])
+        body = finding.model_dump(mode="json")
+        if finding.claim_kind == "observation":
+            body.pop("claim_kind")  # Preserve idempotency for pre-Part 15 observations.
+        return compute_request_hash(["finding", body])
 
     @staticmethod
     def _review_hash(finding: Finding, reviewer_id: UUID, payload: FindingReviewRequest) -> str:

@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id);
 const inputRows = () => [...$("intervention-inputs").children];
 const field = (row, name) => row.querySelector(`[data-field="${name}"]`);
 const isPatch = () => $("investigation-intervention").value === "patch";
-const score = (value) => value == null ? "Unavailable" : Number(value).toPrecision(6);
+const score = (value) => value == null ? "Unavailable" : String(value);
 
 function updateInputs() {
   const rows = inputRows();
@@ -76,6 +76,19 @@ export function readInterventionPlan(shared) {
   };
 }
 
+export function reproductionRows(report) {
+  const rows = [
+    ["Independent reproduction", report.independent_reproduction ? "Measurements reproduced" : "Criterion open"],
+    ["Submitted by", report.independent_actor ? "Different account" : "Same or unverified account"],
+    ["Comparable scores", `${report.measurements.length} of ${report.planned_measurements ?? "unknown"}`],
+    ["Largest absolute difference", `${score(report.max_absolute_difference)} · Frozen tolerance ${report.absolute_tolerance}`],
+  ];
+  if (report.unknown_versions?.length) {
+    rows.push(["Unknown versions", report.unknown_versions.map(name => name.replaceAll("_", " ")).join(", ")]);
+  }
+  return rows;
+}
+
 export function renderInterventionPair(panel, run, pair, arms, input, element) {
   const { intervention } = run.plan;
   const alignment = input.token_alignment;
@@ -86,14 +99,37 @@ export function renderInterventionPair(panel, run, pair, arms, input, element) {
     panel.append(element("p", `Donor token ${alignment.donor_token_index} · Explicit token indices`),
       element("pre", input.donor_prompt));
   }
+  const device = arms.find(arm => arm.device)?.device ?? run.execution?.inputs?.[input.id]?.device;
+  const tokens = arms.find(arm => arm.condition === "baseline")?.output?.selected_tokens;
+  if (device) panel.append(element("p", `Device ${device} · Alignment ${alignment.rule.replaceAll("_", " ")}`));
+  for (const [role, token] of Object.entries(tokens ?? {})) {
+    const description = token.omission_reason ?? `${JSON.stringify(token.text)} (ID ${token.id})`;
+    panel.append(element("p", `Selected ${role} token ${description}`));
+  }
   const columns = element("div", "");
   columns.className = "comparison-columns intervention-arms";
-  for (const arm of arms) {
+  const report = run.reproduction;
+  const matches = row => row.input_id === pair.input_id && row.repetition === pair.repetition && row.seed === pair.seed;
+  const comparisons = [...(report?.measurements ?? []), ...(report?.missing_measurements ?? [])].filter(matches);
+  for (const condition of ["baseline", "sham", "intervention"]) {
+    const arm = arms.find(item => item.condition === condition) ?? { condition, missing_reason: "No observation recorded." };
     const column = element("div", "");
     const label = { baseline: "Baseline", sham: "Sham", intervention: "Intervention" }[arm.condition];
     column.append(element("h4", label), element("p", `Probability ${score(arm.score)}`),
       element("p", `Revision ${arm.observed_revision ?? "unknown"}`));
     if (arm.missing_reason) column.append(element("p", arm.missing_reason));
+    const comparison = comparisons.find(item => item.condition === condition);
+    if (comparison) {
+      if ("source_score" in comparison) column.append(element("p", `Source probability ${score(comparison.source_score)}`));
+      if (comparison.source_reason) column.append(element("p", `Source: ${comparison.source_reason}`));
+      const difference = comparison.absolute_difference;
+      const verdict = difference == null ? "Not comparable"
+        : difference <= report.absolute_tolerance ? "Within tolerance" : "Outside tolerance";
+      column.append(element("p", `Absolute difference ${score(difference)} · ${verdict}`));
+    }
+    if (arm.hook_cleanup?.forward_hooks_restored) {
+      column.append(element("p", "Forward hooks restored after inference."));
+    }
     if (arm.activation_summaries) {
       const details = element("details", "");
       details.append(element("summary", "Activation summary"),
@@ -104,6 +140,13 @@ export function renderInterventionPair(panel, run, pair, arms, input, element) {
   }
   panel.append(columns,
     element("p", `Intervention − baseline: ${score(pair.effect)} · Sham − baseline: ${score(pair.sham_effect)}`));
-  if (pair.control_passed === false) panel.append(element("p", "Sham control exceeded tolerance."));
+  if (pair.control_passed === false) panel.append(element("p", "Sham control exceeded tolerance. Excluded from the mean."));
+  else if (pair.control_passed === true) panel.append(element("p", "Sham control passed."));
+  else panel.append(element("p", "Sham control unavailable."));
   if (pair.counterexample === true) panel.append(element("p", "Counterexample to the expected direction."));
+  const source = report?.source_pairs?.find(matches);
+  if (source) {
+    const control = source.control_passed == null ? "unavailable" : source.control_passed ? "passed" : "failed";
+    panel.append(element("p", `Source effect ${score(source.effect)} · Sham effect ${score(source.sham_effect)} · Control ${control}`));
+  }
 }

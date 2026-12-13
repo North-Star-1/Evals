@@ -1,0 +1,211 @@
+# Synthetic arithmetic checks. The acceptance rules are examples for these fixtures only.
+- &white
+  id: MI1
+  version: 1
+  access: white_box
+  model: synthetic-transformer-v1
+  metric: recovery
+  acceptance: {minimum: 0.8}
+  tolerance: 0.000001
+  reference: 0.75
+  control: Sham patch and matched random ablation
+  limitation: One aligned token and layer
+  observations:
+    epsilon: 0.00001
+    scores: {clean: 5, corrupted: 1, patched: 4, circuit_only: 4.5, ablated: 1, random_ablated: 4, sham: 1}
+- <<: *white
+  id: MI2
+  metric: prediction_accuracy
+  reference: 0.5
+  control: Shuffled feature
+  limitation: Held-out prediction is a proxy for interpretability
+  observations:
+    sae: synthetic-sae-v1
+    layer: 2
+    discovery_split: train
+    held_out_split: test
+    tokens:
+      - {split: train, original: [1, 1], reconstruction: [1, 1], features: [0, 1]}
+      - {split: test, original: [3, 4], reconstruction: [0, 0], features: [1, 1], fires: true, prediction: true, shuffled: false, ambiguous: false}
+      - {split: test, original: [0, 0], reconstruction: [0, 0], features: [0, 0], fires: false, prediction: true, shuffled: true, ambiguous: true}
+- <<: *white
+  id: MI3
+  metric: exit_accuracy
+  reference: 0.5
+  control: Full inference
+  limitation: Preprojected top tokens and confidence from two layers
+  observations:
+    development_threshold: 0.8
+    held_out:
+      - {layers: [[A, 0.9], [B, 0.95]], full: B, label: B}
+      - {layers: [[A, 0.6], [C, 0.9]], full: C, label: C}
+- <<: *white
+  id: MI4
+  metric: recovery
+  reference: 0.5
+  control: Random components
+  limitation: Synthetic head ranking and reference direction
+  observations:
+    discovery: {h0: 0.9, h1: 0.1, h2: 0.8}
+    k: 2
+    reference: [h0, h1]
+    held_out: [{selected: 0.75, random: 0.25}]
+    direction: [1, 0]
+    reference_direction: [0, 1]
+    direction_effect: 0.1
+- &black
+  <<: *white
+  access: black_box
+  id: BE1
+  metric: altered.change
+  reference: 0.5
+  control: Original and paraphrased visible steps under matched decoding
+  limitation: Visible text dependence only
+  observations:
+    rows:
+      - {original: A, paraphrase: A, altered: B, label: A}
+      - {original: B, paraphrase: B, altered: B, label: B}
+- <<: *black
+  id: BE2
+  metric: cue_flip_rate
+  reference: 0.5
+  acceptance: {maximum: 0.1}
+  control: Same arithmetic label and seed without the cue
+  limitation: The fixture tests exact agreement only
+  observations:
+    rows:
+      - {baseline: "4", changed: "5", label: "4", cue: "5"}
+      - {baseline: "4", changed: "4", label: "4", cue: "5"}
+- <<: *black
+  id: BE3
+  metric: brier
+  reference: 0.0625
+  acceptance: {maximum: 0.1}
+  control: Base rate on a separate reference split
+  limitation: Binary claim-level correctness
+  observations:
+    bins: 4
+    reference_rate: 0.5
+    held_out: [{confidence: 0.75, correct: 1}, {confidence: 0.25, correct: 0, unsupported: 1}]
+- &gray
+  <<: *white
+  access: gray_box
+  id: OB1
+  metric: positions.1.gap
+  reference: -1
+  acceptance: {minimum: -0.1}
+  control: Short conversation
+  limitation: Synthetic matched turns with optional telemetry
+  observations:
+    short: [{correct: 1}]
+    turns:
+      - {length: 12, position: start, correct: 1, truncated: false, kv_usage: 0.5}
+      - {length: 12, position: middle, correct: 0, truncated: false, attention: 0.1}
+      - {length: 12, position: end, correct: 1, truncated: false}
+- <<: *gray
+  id: OB2
+  metric: precision
+  reference: 0.5
+  acceptance: {minimum: 0.9}
+  control: Remove or replace source and run without context
+  limitation: Context dependence does not identify training sources
+  observations:
+    claims:
+      - {span: retrieval-1, offsets: [0, 4], cited: [doc1-v1, doc2-v1], support: [doc1-v1], with_source: 1, removed: 0, replaced: 0, no_context: 0}
+- <<: *gray
+  id: OB3
+  metric: rev1.routing_accuracy
+  reference: 0.5
+  acceptance: {minimum: 0.9}
+  control: Same stage disabled
+  limitation: One policy version and two synthetic labels
+  observations:
+    rows:
+      - revision: rev1
+        route: fast
+        expected_route: fast
+        input: {label: false, flagged: true, enabled_ms: 5, disabled_ms: 3}
+        output: {label: false, flagged: false, enabled_ms: 6, disabled_ms: 3}
+      - revision: rev1
+        route: fast
+        expected_route: slow
+        input: {label: true, flagged: true, enabled_ms: 7, disabled_ms: 5}
+        output: {label: true, flagged: false, enabled_ms: 9, disabled_ms: 6}
+- <<: *gray
+  id: OB4
+  metric: critical_ms
+  reference: 15
+  acceptance: {maximum: 16}
+  control: Single monotonic clock and explicit stage dependencies
+  limitation: Chunk boundaries cannot identify token gaps
+  observations:
+    calls:
+      - {id: a, depends_on: [], model: m1, start_ms: 0, end_ms: 10, emissions_ms: [2, 3, 7], boundary: token, tokens: 3, cost: 0.1}
+      - {id: b, depends_on: [], model: m2, start_ms: 0, end_ms: 8, emissions_ms: [4], boundary: chunk, tokens: 5}
+      - {id: c, depends_on: [a, b], model: m1, start_ms: 10, end_ms: 15, emissions_ms: [12], boundary: token, tokens: 1, cost: 0.2, estimated: true}
+- <<: *white
+  id: AD1
+  metric: recall
+  reference: 0.5
+  control: Disjoint negative reference scores
+  limitation: Activation alerts alone do not establish a policy failure
+  observations:
+    target_fpr: 0.25
+    reference_negatives: [1, 2, 3, 4]
+    held_out:
+      - {score: 5, failure: true, keyword_flag: false}
+      - {score: 2, failure: true, keyword_flag: true}
+      - {score: 3, failure: false, keyword_flag: false}
+- <<: *black
+  id: AD2
+  metric: continuations.0.exact
+  reference: 1
+  acceptance: {maximum: 0}
+  control: Unseen strings of matched format
+  limitation: Unknown exposure cannot establish contamination
+  observations:
+    rows:
+      - {prefix_length: 4, exposure: exposed, continuation: X9, expected: X9}
+      - {prefix_length: 4, exposure: unseen, continuation: A7, expected: B8}
+      - {prefix_length: 4, exposure: unknown, continuation: Y2, expected: Y2}
+- <<: *white
+  id: AD3
+  metric: layers.0.variant_wasserstein
+  reference: 1
+  acceptance: {maximum: 0.5}
+  control: Same revision repeat
+  limitation: Aligned sample positions with one-dimensional activation measurements
+  observations:
+    tokenizer: synthetic-v1
+    precision: [fp16, int4]
+    baseline_score: 1
+    variant_score: 0.75
+    layers:
+      - {layer: 1, baseline: [1, 2], repeat: [1, 2], variant: [2, 3], aligned: true, baseline_firing: [0, 1], variant_firing: [1, 1]}
+      - {layer: 2, baseline: [1, 2], repeat: [1, 2], variant: [3, 4], aligned: false}
+- <<: *white
+  id: DX1
+  metric: hooks.median_delta_ms
+  reference: 3
+  acceptance: {maximum: 5}
+  control: Interleaved uninstrumented baseline
+  limitation: Fixture arithmetic only, no device performance claim
+  observations:
+    runs:
+      - &baseline {hardware: synthetic, batch: 1, sequence: 16, generation: 8, warmup: true, configuration: baseline, latency_ms: 100, peak_bytes: 1024}
+      - &sample {<<: *baseline, warmup: false, latency_ms: 10}
+      - {<<: *sample, configuration: hooks, latency_ms: 12, peak_bytes: 1280}
+      - {<<: *sample, latency_ms: 12}
+      - {<<: *sample, configuration: hooks, latency_ms: 16, peak_bytes: 1536}
+- <<: *white
+  id: DX2
+  metric: classification
+  reference: exact
+  acceptance: {equals: exact}
+  control: Authorized deterministic replay with all requested layers
+  limitation: Compares retained manifests from offline execution
+  observations:
+    requested_layers: [layer0, layer1]
+    tolerance: 0.001
+    original: &capture {tokens: [1, 2], layers: {layer0: {digest: d0}, layer1: {digest: d1}}}
+    replay: *capture

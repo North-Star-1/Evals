@@ -34,6 +34,12 @@ from backend.schemas.entities import Evidence, RiskContract, Sha256Digest, Stric
 SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
         "authorization",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "x-api-key",
+        "cookie",
+        "set-cookie",
         "api_key",
         "apikey",
         "token",
@@ -113,6 +119,17 @@ class StoredArtifact(StrictModel):
 class ArtifactStore:
     """Thread-safe S3-compatible artifact store with default redaction and SHA-256 digests."""
 
+    backend = "memory"
+
+    @property
+    def namespace(self) -> str:
+        return f"{self.backend}:{self._bucket}"
+
+    def discard_upload(self, tenant_id: UUID, key: str) -> None:
+        """Remove a reserved, unpublished object. Concurrent cleanup is idempotent."""
+        with self._lock:
+            self._delete(f"s3://{self._bucket}/{tenant_id}/{key}")
+
     def __init__(self, *, bucket: str = "evals-artifacts") -> None:
         self._bucket = bucket
         self._lock = threading.Lock()
@@ -157,7 +174,7 @@ class ArtifactStore:
         return self._objects.get(ref)
 
     def _delete(self, ref: str) -> None:
-        del self._objects[ref]
+        self._objects.pop(ref, None)
 
     def purge_expired(self, *, now: datetime | None = None) -> int:
         """Remove retained payloads and metadata at or beyond their expiry."""
@@ -224,6 +241,8 @@ class ArtifactStore:
 class SqliteArtifactStore(ArtifactStore):
     """Local durable artifact bytes for workers sharing a filesystem."""
 
+    backend = "sqlite"
+
     def __init__(self, path: str | Path) -> None:
         super().__init__()
         self._db = sqlite3.connect(path, check_same_thread=False)
@@ -276,7 +295,9 @@ class SqliteArtifactStore(ArtifactStore):
 
 
 class S3ArtifactStore(ArtifactStore):
-    """Remote investigation objects with bucket-managed lifecycle cleanup."""
+    """Remote investigation objects with bucket-managed expiry."""
+
+    backend = "s3"
 
     def __init__(self, client, *, bucket: str) -> None:
         super().__init__(bucket=bucket)
@@ -302,14 +323,18 @@ class S3ArtifactStore(ArtifactStore):
         body = response["Body"]
         try:
             raw = body.read(512 * 1024 + 1)
-            metadata = StoredArtifact.model_validate_json(b64decode(response["Metadata"]["evals-manifest"]))
-        except (KeyError, ValueError) as exc:
+            metadata = StoredArtifact.model_validate_json(
+                b64decode(response["Metadata"]["evals-manifest"], validate=True)
+            )
+        except (KeyError, TypeError, ValueError) as exc:
             raise EvidenceTamperError("Object metadata is missing or invalid") from exc
         except OSError as exc:
             raise ArtifactUnavailableError("Object storage stopped streaming the artifact") from exc
         finally:
             body.close()
-        if len(raw) > 512 * 1024 or metadata.ref != ref:
+        if (len(raw) > 512 * 1024 or metadata.ref != ref
+                or self._key(ref) != f"{metadata.tenant_id}/{metadata.key}"
+                or metadata.digest != _sha256_digest(raw) or metadata.expires_at.tzinfo is None):
             raise EvidenceTamperError("Object body or manifest is invalid")
         return metadata.tenant_id, raw, metadata
 

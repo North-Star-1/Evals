@@ -111,6 +111,17 @@ class ControlPlaneStore:
                     FOREIGN KEY (tenant_id, investigation_id, source_run_id)
                         REFERENCES investigation_runs(tenant_id, investigation_id, id)
                 );
+                CREATE TABLE IF NOT EXISTS investigation_uploads (
+                    tenant_id TEXT NOT NULL,
+                    investigation_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL,
+                    artifact_id TEXT NOT NULL,
+                    namespace TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, investigation_id, run_id, attempt_id, artifact_id),
+                    FOREIGN KEY (tenant_id, investigation_id, run_id)
+                        REFERENCES investigation_runs(tenant_id, investigation_id, id)
+                );
                 CREATE INDEX IF NOT EXISTS idx_investigation_runs_history
                     ON investigation_runs(tenant_id, investigation_id, created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_investigation_runs_tenant_time
@@ -408,6 +419,30 @@ class ControlPlaneStore:
 
         return self._write_idempotent(tenant, key, ["create-investigation", payload], 201, write)[0]
 
+    def record_pilot_event(self, tenant, investigation, actor, key, event):
+        def write():
+            record = self._investigation(tenant, investigation)
+            if not record or not record.get("pilot_cohort") or record["creator_id"] != actor:
+                raise KeyError("Pilot investigation not found for this actor")
+            field = "first_view" if "run_id" in event else "closure"
+            if field in record:
+                if field == "closure" and record[field]["limitation"] != event["limitation"]:
+                    raise ValueError("This investigation is already closed")
+                return record[field]
+            if field == "first_view":
+                run = self.get_investigation_run(tenant, investigation, event["run_id"])
+                if not run or run["status"] != "succeeded" or not run.get("scored_pairs"):
+                    raise ValueError("A completed, scored pair is required")
+            saved = {**event, "at": datetime.now(timezone.utc).isoformat(), "actor_id": actor}
+            record[field] = saved
+            self._conn.execute(
+                "UPDATE investigations SET data_json=? WHERE tenant_id=? AND id=?",
+                (json.dumps(record), tenant, investigation),
+            )
+            return saved
+
+        return self._write_idempotent(tenant, key, ["pilot", investigation, actor, event], 200, write)[0]
+
     def save_investigation_plan(
         self, tenant: str, investigation: str, key: str, plan: dict,
         freeze: Callable[[dict, dict], dict], *, retention_days: int,
@@ -577,6 +612,17 @@ class ControlPlaneStore:
 
         return self._write_idempotent(tenant, key, ["register-benchmark", spec], 201, write)[0]
 
+    def benchmark_catalog(self, tenant: str) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT spec_json, promotion_json FROM benchmark_versions WHERE tenant_id=?"
+                " ORDER BY benchmark_id, version DESC", (tenant,),
+            ).fetchall()
+        return [{**{key: spec[key] for key in ("id", "version", "name", "access_mode", "supported_models",
+                                               "required_signals", "scorer_version", "limitations")},
+                 "status": "supported" if row["promotion_json"] else "draft"}
+                for row in rows for spec in [json.loads(row["spec_json"])]]
+
     def get_benchmark(self, tenant: str, benchmark: str, version: int) -> dict | None:
         with self._lock:
             row = self._conn.execute(
@@ -721,9 +767,49 @@ class ControlPlaneStore:
             self._save_run(scope, "running", data)
             return scope, {**data, "plan": plan}
 
+    def reserve_upload(self, scope, attempt_id: str, artifact_id: str, namespace: str) -> bool:
+        """Commit the cleanup record before issuing a PUT, while the lease is valid."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            return self._conn.execute(
+                """
+                INSERT INTO investigation_uploads
+                    (tenant_id, investigation_id, run_id, attempt_id, artifact_id, namespace)
+                SELECT tenant_id, investigation_id, id, ?, ?, ? FROM investigation_runs
+                WHERE tenant_id=? AND investigation_id=? AND id=? AND status='running'
+                  AND json_extract(data_json, '$.attempts[0].attempt_id')=?
+                  AND json_extract(data_json, '$.attempts[0].lease_expires_at')>?
+                """, (attempt_id, artifact_id, namespace, *scope, attempt_id, datetime.now(timezone.utc).isoformat()),
+            ).rowcount == 1
+
+    def abandoned_uploads(self, namespace: str):
+        # Terminal runs cannot publish again. Read only journal entries that
+        # survived the manifest transaction, never scan or list the bucket.
+        with self._lock:
+            return self._conn.execute(
+                """
+                SELECT u.tenant_id, u.investigation_id, u.run_id, u.attempt_id, u.artifact_id
+                FROM investigation_uploads u JOIN investigation_runs r
+                  ON r.tenant_id=u.tenant_id AND r.investigation_id=u.investigation_id AND r.id=u.run_id
+                WHERE u.namespace=? AND r.status IN ('failed','interrupted','succeeded')
+                ORDER BY u.rowid LIMIT 100
+                """, (namespace,),
+            ).fetchall()
+
+    def _clear_upload(self, scope, attempt_id, artifact_id):
+        return self._conn.execute(
+            "DELETE FROM investigation_uploads WHERE tenant_id=? AND investigation_id=? AND run_id=?"
+            " AND attempt_id=? AND artifact_id=?", (*scope, attempt_id, artifact_id),
+        ).rowcount
+
+    def acknowledge_discard(self, scope, attempt_id, artifact_id):
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._clear_upload(scope, attempt_id, artifact_id)
+
     def advance_investigation_attempt(
         self, scope: tuple[str, str, str], attempt_id: str, change: Callable[[dict], None],
-        *, status: str = "running",
+        *, status: str = "running", published_ids: tuple[str, ...] = (),
     ) -> bool:
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -739,6 +825,9 @@ class ControlPlaneStore:
             if attempt["attempt_id"] != attempt_id or attempt["lease_expires_at"] <= now:
                 return False
             change(data)
+            for artifact_id in published_ids:
+                if self._clear_upload(scope, attempt_id, artifact_id) != 1:
+                    raise RuntimeError("Artifact publication requires a reserved upload")
             if status != "running":
                 attempt.update(status=status, finished_at=now)
                 attempt["consumed_runtime_seconds"] = max(

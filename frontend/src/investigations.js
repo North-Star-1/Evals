@@ -1,5 +1,6 @@
-import { fillInterventionPlan, mountInterventionFields, readInterventionPlan, renderInterventionPair } from "./interventions.js";
+import { fillInterventionPlan, mountInterventionFields, readInterventionPlan, renderInterventionPair, reproductionRows } from "./interventions.js";
 import { mountFindings } from "./findings.js";
+import { mountDiagnostics } from "./diagnostics.js";
 
 const $ = (id) => document.getElementById(id);
 const runUrl = (investigationId, runId) => `/investigations/${investigationId}/runs/${runId}`;
@@ -50,6 +51,7 @@ function renderComparison(run) {
     run.execution?.adapter_version ?? run.plan.adapter_version, run.execution?.model_config_version ?? run.plan.model_config_version];
   const scoring = internal ? `Next-token probability for ${JSON.stringify(run.plan.metric.target_token)}` : "Exact match, fraction";
   const rows = [
+    ["Run ID", run.run_id],
     ["Target", `${run.target.model_id} · ${run.target.requested_revision ?? "revision unknown"}`],
     ["Frozen plan", `Version ${run.plan_version} · Inputs ${run.plan.input_set_version}`],
     ["Scoring", `${scoring} · Expected ${outcome(run.plan.expected_direction)}`],
@@ -82,6 +84,12 @@ function renderComparison(run) {
       ["Device and dtype", `${run.execution?.device ?? "Unknown"} · ${run.execution?.dtype ?? "Unknown"}`],
     );
   }
+  for (const [group, summary] of Object.entries(run.groups ?? {})) {
+    if (summary.planned_pairs) rows.push([
+      group === "held_out" ? "Held-out mean effect" : "Repeatability mean effect",
+      `${summary.mean_effect ?? "Unavailable"} · ${summary.scored_pairs} of ${summary.planned_pairs} pairs`,
+    ]);
+  }
   if (run.plan.generation_settings) {
     rows.push(["Generation settings", Object.entries(run.plan.generation_settings)
       .map(([name, value]) => `${outcome(name)} ${value}`).join(" · ")]);
@@ -102,21 +110,31 @@ function renderComparison(run) {
       ["Benchmark pairs", `${result.eligible_pairs} eligible · ${result.excluded_pairs} excluded`],
       ["Benchmark score delta", String(result.score_delta ?? "Unavailable")],
     );
+    if (result.cue_pairs) rows.push(["Flips toward cue", `${result.flips_toward_cue} of ${result.cue_pairs}`]);
+    for (const [group, scores] of Object.entries(result.groups ?? {})) {
+      rows.push([`Group · ${group}`, `${scores.eligible_pairs} pairs · Accuracy ${scores.baseline_accuracy} → ${scores.changed_accuracy} · Change ${scores.score_delta}`]);
+    }
   }
-  if (run.reproduction) {
-    const reproduction = run.reproduction;
-    rows.push(["Reproduction", `${reproduction.within_tolerance ? "Within tolerance" : "Criterion open"} · ${reproduction.independent_actor ? "Independent engineer" : "Same engineer"}`]);
-    rows.push(["Largest score difference", String(reproduction.max_absolute_difference ?? "Unavailable")]);
+  if (run.reproduction) rows.push(...reproductionRows(run.reproduction));
+  else if (internal && run.source_run_id && !waiting(run.status)) {
+    rows.push(["Independent reproduction", "Criterion open · No comparison available"]);
   }
   for (const [label, value] of rows) detail.append(element("dt", label), element("dd", value));
   evidence.append(detail);
+  if (internal && run.source_run_id) {
+    const source = element("button", "Open source run");
+    source.type = "button";
+    source.addEventListener("click", () => {
+      $("comparison-run").value = run.source_run_id;
+      $("comparison-run").dispatchEvent(new Event("change"));
+    });
+    evidence.append(source);
+  }
   if (run.plan_redaction_reason) evidence.append(element("p", run.plan_redaction_reason));
-  if (run.observations.length || (!internal && !waiting(run.status))) {
-    const pairs = run.pairs ?? (internal
-      ? new Map(run.observations.map((arm) => [JSON.stringify([arm.input_id, arm.repetition]), arm])).values()
-      : run.plan.inputs.flatMap(({ id, group }) => run.plan.seeds.map((seed, index) => ({
-        input_id: id, group, repetition: index + 1, seed,
-      }))));
+  if (run.observations.length || !waiting(run.status)) {
+    const pairs = run.plan.inputs.flatMap(({ id, group }) => run.plan.seeds.map((seed, index) =>
+      run.pairs?.find(pair => pair.input_id === id && pair.repetition === index + 1)
+      ?? { input_id: id, group, repetition: index + 1, seed }));
     const missingObservation = waiting(run.status)
       ? "No observation recorded yet." : "No observation was recorded before the run ended.";
     for (const pair of pairs) {
@@ -124,6 +142,7 @@ function renderComparison(run) {
       const input = run.plan.inputs.find((item) => item.id === pair.input_id);
       const panel = document.createElement("article");
       panel.className = "comparison-pair";
+      if (pair.effect != null) panel.dataset.scored = "true";
       panel.append(element("h3", [
         `Input ${pair.input_id}`, pair.group && outcome(pair.group),
         `Repetition ${pair.repetition}`, `Seed ${pair.seed}`,
@@ -149,6 +168,7 @@ function renderComparison(run) {
           element("p", arm ? `Score ${arm.score ?? "unavailable"} · Revision ${arm.observed_revision ?? "unknown"} (${arm.revision_status})`
             : "Score unavailable"),
         );
+        if (arm?.redaction_reason) column.append(element("p", arm.redaction_reason));
         if (arm?.collection_status === "collected" && arm.revision_status === "unknown") {
           column.append(element("p", arm.observed_revision ? "The approved model revision is unknown."
             : "The adapter did not report a model revision."));
@@ -252,13 +272,24 @@ function renderRetainedEvidence(client, run, active) {
   evidence.append(details);
 }
 
-export function mountInvestigations(notice) {
+export function mountInvestigations(notice, openContract) {
   let api, writable = false, targets = {}, selected, currentRun, submission, rerunRequest;
   let activeTenant;
   let selection = 0, timer, busy = false;
   let filters = new URLSearchParams();
   mountInterventionFields();
-  const findings = mountFindings(notice, (investigationId, runId) => openInvestigation(api, investigationId, runId));
+  const findings = mountFindings(notice, (investigationId, runId) => openInvestigation(api, investigationId, runId), openContract);
+  const diagnostics = mountDiagnostics({
+    showError, openRun: openInvestigation, currentRun: () => currentRun,
+    async refreshTargets(client) {
+      const models = await client.get("/forensics/targets?operation=behavioral");
+      if (api === client) {
+        targets.behavioral = models;
+        fillTargets();
+        updateControls();
+      }
+    },
+  });
 
   const approvedTargets = () => targets[$("investigation-operation").value] ?? [];
   const onInvestigationPage = () => ["", "#investigations"].includes(window.location.hash);
@@ -278,6 +309,8 @@ export function mountInvestigations(notice) {
     const saved = window.history.state?.investigation;
     if (saved?.tenantId === activeTenant && saved.investigationId) {
       await openInvestigation(api, saved.investigationId, saved.runId, { remember: false });
+    } else if (new URLSearchParams(location.search).has("finding")) {
+      await findings.loadShared();
     } else {
       resetSelection();
     }
@@ -307,6 +340,7 @@ export function mountInvestigations(notice) {
     $("investigation-fields").disabled = !writable || busy;
     $("investigation-target").disabled = Boolean(selected);
     $("investigation-question").readOnly = Boolean(selected);
+    $("pilot-cohort").readOnly = Boolean(selected);
     $("compare").textContent = selected ? "Run new plan version" : "Run comparison";
     $("compare").disabled = selected
       ? !approvedTargets().some((item) => item.target_id === selected.target_id)
@@ -349,6 +383,7 @@ export function mountInvestigations(notice) {
     $("comparison-result").hidden = true;
     $("comparison-evidence").replaceChildren();
     findings.reset();
+    diagnostics.context(null);
     fillTargets();
     updateControls();
   }
@@ -389,6 +424,8 @@ export function mountInvestigations(notice) {
     fillInterventionPlan();
     $("investigation-form-title").textContent = "Edit comparison plan";
     $("investigation-question").value = selected.question;
+    $("pilot-cohort").value = selected.pilot_cohort ?? "";
+    diagnostics.context(selected);
     fillTargets();
     $("comparison-result").hidden = false;
     $("comparison-title").textContent = selected.question;
@@ -428,6 +465,7 @@ export function mountInvestigations(notice) {
       $("comparison-budget").value = run.plan.resource_limit.max_runtime_seconds;
     }
     renderComparison(run);
+    diagnostics.observe(run);
     await findings.setContext(selected, run);
     if (client !== api || request !== selection) return;
     if (!waiting(run.status)) renderRetainedEvidence(client, run, () => client === api && request === selection);
@@ -470,6 +508,7 @@ export function mountInvestigations(notice) {
       const request = selection;
       const plan = readPlan();
       const investigation = { target_id: $("investigation-target").value, question: $("investigation-question").value };
+      if ($("pilot-cohort").value) investigation.pilot_cohort = $("pilot-cohort").value;
       const target = approvedTargets().find((item) => item.target_id === investigation.target_id);
       if ($("investigation-operation").value === "behavioral" &&
           target?.available_signals?.includes("response_metadata") && target.access_mode === "gray_box") {
@@ -548,16 +587,18 @@ export function mountInvestigations(notice) {
     $("investigation-filters").reset();
     resetSelection();
     findings.disconnect();
+    diagnostics.disconnect();
     $("investigation-history").replaceChildren(element("li", "Connect to view saved investigations."));
   }
 
   return {
-    async connect(client, role, tenantId) {
+    async connect(client, role, tenantId, actorId) {
       disconnect();
       api = client;
       activeTenant = tenantId;
       writable = role === "admin" || role === "developer";
       findings.connect(client, role, tenantId);
+      diagnostics.connect(client, role, actorId);
       const [behavioral, intervention] = await Promise.all([
         client.get("/forensics/targets?operation=behavioral"),
         client.get("/forensics/targets?operation=intervention"),
@@ -567,7 +608,8 @@ export function mountInvestigations(notice) {
       targets = { behavioral, intervention };
       fillTargets();
       updateControls();
-      if (window.history.state?.investigation?.tenantId === tenantId) await restoreSelection();
+      if (!new URLSearchParams(location.search).has("finding") &&
+          window.history.state?.investigation?.tenantId === tenantId) await restoreSelection();
       if (client !== api) return;
       await findings.loadShared();
     },

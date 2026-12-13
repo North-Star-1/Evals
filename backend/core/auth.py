@@ -51,6 +51,7 @@ class Permission(str, Enum):
     CONTRACT_APPROVE = "contract:approve"
     CAMPAIGN_READ = "campaign:read"
     CAMPAIGN_WRITE = "campaign:write"
+    TENSOR_EXPORT = "tensor:export"
     TRIAL_REPORT = "trial:report"
 
 
@@ -66,6 +67,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.CONTRACT_WRITE,
             Permission.CAMPAIGN_READ,
             Permission.CAMPAIGN_WRITE,
+            Permission.TENSOR_EXPORT,
         }
     ),
     Role.REVIEWER: frozenset(

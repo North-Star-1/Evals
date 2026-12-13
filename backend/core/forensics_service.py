@@ -6,9 +6,8 @@ import time
 from typing import Any, Callable
 from uuid import UUID, uuid4
 
-from backend.core.forensics import (
-    CapturePlan, capture_activations, resolve_capabilities, run_internal_intervention,
-)
+from backend.core.forensics import CapturePlan, resolve_capabilities
+from backend.core.forensics_worker import execute_job, run_isolated
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter
 from backend.core.tenancy import TenantIsolationError
 
@@ -28,6 +27,7 @@ class ForensicsTarget:
     gray_box_configuration: str | None = None
     tokenizer_version: str | None = None
     model_config_version: str | None = None
+    isolated: bool = False
 
     @property
     def adapter_version(self) -> str | None:
@@ -82,7 +82,7 @@ class ForensicsTarget:
 class ForensicsService:
     """One model execution at a time, separate from campaign worker execution.
 
-    This is an in-process resource pool. Process/GPU isolation is deployment-owned.
+    The queue serializes jobs. Configured GPT-2 jobs run in disposable child processes.
     """
 
     def __init__(self, targets: dict[str, ForensicsTarget] | None = None):
@@ -207,7 +207,7 @@ class ForensicsService:
             if len(self._jobs) >= 32 or sum(job["status"] in {"queued", "running"} for job in self._jobs.values()) >= 8:
                 raise ValueError("Forensics pool is full")
             self._jobs[job_id] = {
-                "tenant_id": tenant_id, "status": "queued", "expires_at": None,
+                "tenant_id": tenant_id, "target_id": target_id, "status": "queued", "expires_at": None,
                 "capabilities": capability.model_dump(mode="json"), "capture": None,
                 "intervention": None, "error": None,
             }
@@ -215,42 +215,30 @@ class ForensicsService:
         def execute():
             with self._lock:
                 self._jobs[job_id]["status"] = "running"
-            adapter = None
             try:
                 current = self.target(tenant_id, target_id)
                 if current != target or "activations" not in self.capabilities(
                     tenant_id, target_id, mode,
                 ).allowed_signals:
                     raise PermissionError("Approved target scope changed before execution")
-                adapter = target.adapter_factory(prompt=prompt, patch_prompt=patch_prompt)
-                if (adapter.model_id, adapter.revision) != (target.model_id, target.revision):
-                    raise ValueError("Worker adapter identity mismatch")
-                if kind == "capture":
-                    result = capture_activations(plan=plan, tenant_id=tenant_id, capabilities=capability, adapter=adapter)
-                else:
-                    # Enforce the approved activation scope for internal interventions.
-                    if intervention["layer"] not in plan.layers or intervention["token_index"] not in plan.token_indices:
-                        raise ValueError("Intervention lies outside the approved capture scope")
-                    result = run_internal_intervention(
-                        capabilities=capability, approved=target.approved, model_revision=target.revision,
-                        seeds=seeds or [], intervention=intervention, execute=adapter.executor(target_token=target_token),
-                    )
-                update = {kind: result.model_dump(mode="json"), "status": "completed"}
+                run = run_isolated if target.isolated else execute_job
+                update = run(
+                    factory=target.adapter_factory, plan=plan, capabilities=capability, kind=kind,
+                    prompt=prompt, patch_prompt=patch_prompt, target_token=target_token,
+                    seeds=seeds or [], intervention=intervention,
+                )
+            except TimeoutError:
+                update = {"status": "failed", "stop_reason": "runtime_budget_exhausted",
+                          "error": "The forensics job exceeded its runtime budget."}
             except Exception:
                 # Model loaders may include local paths or credential details in errors.
                 update = {"status": "failed", "error": "Forensics execution failed. Check worker configuration and approved scope."}
-            finally:
-                if adapter is not None:
-                    try:
-                        adapter.clear_hooks()
-                    except Exception:
-                        update = {"status": "failed", "error": "Forensics hook cleanup failed"}
             with self._lock:
                 self._jobs[job_id].update(update, expires_at=time.time() + plan.retention_seconds)
         self._pool.submit(execute)
         return job_id
 
-    def get(self, tenant_id: UUID, job_id: str) -> dict:
+    def get(self, tenant_id: UUID, job_id: str, *, include_raw: bool = False) -> dict:
         with self._lock:
             self._purge_expired()
             job = self._jobs.get(job_id)
@@ -259,7 +247,24 @@ class ForensicsService:
             if job["tenant_id"] != tenant_id:
                 raise TenantIsolationError("Cross-tenant forensics job denied")
             from copy import deepcopy
-            return deepcopy({key: value for key, value in job.items() if key != "tenant_id"})
+            result = {key: value for key, value in job.items() if key not in {"tenant_id", "target_id"}}
+            capture = job["capture"]
+            if capture is not None:
+                if capture["raw_tensors"] is None:
+                    result["raw_omission_reason"] = "Raw tensors were not retained."
+                elif not include_raw:
+                    result["capture"] = {**capture, "raw_tensors": None}
+                    result["raw_omission_reason"] = "Raw tensors require an explicit authorized export."
+                else:
+                    try:
+                        target = self.target(tenant_id, job["target_id"])
+                        capability = self.capabilities(tenant_id, job["target_id"], "white_box")
+                    except (KeyError, PermissionError) as exc:
+                        raise PermissionError("Raw tensor export denied") from exc
+                    if (not capability.can_export_tensors or target.model_id != capture["model_id"]
+                            or target.revision != capture["model_revision"]):
+                        raise PermissionError("Raw tensor export denied")
+            return deepcopy(result)
 
     def close(self):
         self._stop.set()
