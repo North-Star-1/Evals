@@ -10,13 +10,16 @@ from datetime import datetime, timezone
 from contextlib import asynccontextmanager
 from functools import partial
 import asyncio
+import io
 from pathlib import Path
 import base64
 import os
 import hashlib
 import json
+import tempfile
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
+import zipfile
 
 import httpx
 from fastapi import FastAPI, Path as ApiPath, Request
@@ -67,6 +70,28 @@ from backend.core import pilot
 from backend.core.reference_suite import run_suite
 from backend.core.forensics import CapturePlan, InternalIntervention, validate_revision
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
+from backend.core.drift import compare_model_versions, compute_logit_lens
+from backend.core.bundles import export_reproducibility_bundle
+from backend.core.datasets import (
+    DatasetSampleRequest,
+    DatasetSpec,
+    ForensicTemplateSpec,
+    SplitName,
+    TemplateInstantiateRequest,
+    compute_dataset_digest,
+    compute_split_counts,
+    compute_template_digest,
+    instantiate_template,
+    sample_dataset,
+)
+from backend.core.sae import (
+    SaeAnalyzeRequest,
+    SaeFeatureSearchRequest,
+    SaeSteerRequest,
+    analyze_sae_activations,
+    search_sae_features,
+    steer_sae_features,
+)
 from backend.core.investigations import (
     ComparisonPlan,
     InvestigationRequest,
@@ -74,7 +99,14 @@ from backend.core.investigations import (
     target_snapshot,
 )
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter, GrayBoxConfiguration, SignalCheckRequest
-from backend.core.benchmarks import BenchmarkPromotion, BenchmarkRunRequest, BenchmarkSpec, method_catalog, within_tolerance
+from backend.core.benchmarks import (
+    BenchmarkPromotion,
+    BenchmarkRunRequest,
+    BenchmarkSpec,
+    method_catalog,
+    validate_promotion_evidence,
+    within_tolerance,
+)
 from backend.core.investigation_worker import (
     InvestigationWorker, artifact_content, investigation_artifacts, redact_investigation,
     retention_days, run_trace,
@@ -139,6 +171,44 @@ class ForensicsJobRequest(ForensicsCapabilityRequest):
     target_token: Annotated[str, Field(max_length=128)] = ""
     intervention: InternalIntervention | None = None
     seeds: list[Annotated[int, Field(strict=True, ge=0, le=2**32-1)]] = Field(default_factory=list, max_length=100)
+
+
+class ForensicsCausalSweepRequest(StrictModel):
+    """Validated request body for POST /forensics/causal-sweep."""
+
+    target_id: Annotated[str, Field(min_length=1, max_length=128)]
+    mode: Literal["white_box"] = "white_box"
+    prompt: Annotated[str, Field(min_length=1, max_length=8192)]
+    patch_prompt: Annotated[str, Field(max_length=8192)] | None = None
+    target_token: Annotated[str, Field(min_length=1, max_length=128)]
+    foil_token: Annotated[str, Field(max_length=128)] | None = None
+    layers: list[Annotated[int, Field(strict=True, ge=0, le=512)]] = Field(min_length=1, max_length=64)
+    token_indices: list[Annotated[int, Field(strict=True, ge=0, le=8192)]] = Field(min_length=1, max_length=64)
+    kind: Literal["ablate", "patch"] = "ablate"
+    components: list[Literal["residual", "attn", "mlp"]] = Field(default_factory=lambda: ["residual"], min_length=1, max_length=3)
+    seed: Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)] = 0
+
+
+class ForensicsDriftRequest(StrictModel):
+    """Validated request body for POST /forensics/drift."""
+
+    baseline_outputs: list[Annotated[str, Field(max_length=8192)]] = Field(min_length=1, max_length=1000)
+    candidate_outputs: list[Annotated[str, Field(max_length=8192)]] = Field(min_length=1, max_length=1000)
+    baseline_probs: list[Annotated[float, Field(ge=0.0, le=1.0)]] | None = Field(default=None, max_length=1000)
+    candidate_probs: list[Annotated[float, Field(ge=0.0, le=1.0)]] | None = Field(default=None, max_length=1000)
+    baseline_activations: list[list[float]] | None = Field(default=None, max_length=500)
+    candidate_activations: list[list[float]] | None = Field(default=None, max_length=500)
+    baseline_tokenizer_version: Annotated[str, Field(max_length=128)] | None = None
+    candidate_tokenizer_version: Annotated[str, Field(max_length=128)] | None = None
+
+
+class ForensicsLogitLensRequest(StrictModel):
+    """Validated request body for POST /forensics/logit-lens."""
+
+    layer_logits: dict[Annotated[int, Field(ge=0, le=512)], list[float]] = Field(min_length=1, max_length=128)
+    top_k: Annotated[int, Field(strict=True, ge=1, le=50)] = 5
+    target_token_id: Annotated[int, Field(strict=True, ge=0)] | None = None
+    vocab: dict[int, Annotated[str, Field(max_length=256)]] | None = None
 
 DOCS_CSP = (
     "default-src 'self'; "
@@ -283,6 +353,7 @@ def create_app(
                     run_artifacts.purge_expired(now=now)
                 store.purge_expired_investigation_traces(now=now)
                 store.purge_expired_plan_inputs(now=now)
+                store.purge_expired_forensics_jobs(now=now.timestamp())
                 await asyncio.sleep(60)
 
         async def export_traces():
@@ -315,6 +386,7 @@ def create_app(
     rate_limiter = DualLayerRateLimiter(rate_limit_config)
     resolved_db = db_path if db_path is not None else os.environ.get("EVALS_DB_PATH", ":memory:")
     store = ControlPlaneStore(resolved_db)
+    forensics.attach_store(store)
     findings = FindingsRegistry(resolved_db)
     scheduler = CampaignScheduler(token_service=tokens)
     run_artifacts = investigation_artifacts(resolved_db, artifact_store)
@@ -756,8 +828,6 @@ def create_app(
         data = payload.model_dump(mode="json")
 
         def verify(reference, reproduction):
-            if benchmark_id != "BE2":
-                raise ValueError("Paired exact match alone cannot validate this diagnostic method")
             results = []
             for run in (reference, reproduction):
                 spec = run.get("benchmark", {})
@@ -768,6 +838,7 @@ def create_app(
                     or result["excluded_pairs"]
                 ):
                     raise ValueError("Both runs must be complete evaluations of this benchmark version")
+                validate_promotion_evidence(benchmark_id, spec, result)
                 manifests = {item["id"]: item for item in run.get("artifacts", [])}
                 now = datetime.now(timezone.utc)
                 for evidence in result["evidence_refs"]:
@@ -1031,6 +1102,529 @@ def create_app(
             return _error_response(403, "forensics_scope_denied", "Raw tensor export denied")
         except KeyError:
             return _error_response(404, "not_found", "Forensics job not found or expired")
+
+    @app.post("/forensics/causal-sweep")
+    def run_forensics_causal_sweep(request: Request, payload: ForensicsCausalSweepRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        raw = {"operation": "forensics_causal_sweep", **payload.model_dump(mode="json")}
+        if cached := store.check_or_reserve(auth.tenant_id, key, raw):
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+        try:
+            target = forensics.intervention_target(auth.tenant_id, payload.target_id)
+            capability = forensics.capabilities(auth.tenant_id, payload.target_id, payload.mode)
+            if not capability.can_intervene or "activations" not in capability.allowed_signals:
+                raise PermissionError("White-box intervention rights are required for causal sweep")
+            try:
+                adapter = target.adapter_factory(prompt=payload.prompt, patch_prompt=payload.patch_prompt)
+            except TypeError:
+                adapter = target.adapter_factory(prompt=payload.prompt)
+            sweep_fn = getattr(adapter, "run_causal_sweep", None)
+            if not callable(sweep_fn):
+                return _error_response(400, "unsupported_operation", "Target adapter does not support causal sweeps")
+            result = sweep_fn(
+                target_token=payload.target_token,
+                foil_token=payload.foil_token,
+                layers=payload.layers,
+                token_indices=payload.token_indices,
+                kind=payload.kind,
+                components=tuple(payload.components),
+                seed=payload.seed,
+            )
+        except KeyError:
+            return _error_response(404, "not_found", "Forensics target not configured")
+        except PermissionError as exc:
+            return _error_response(403, "forensics_scope_denied", str(exc))
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        body = redact_investigation(result)
+        store.save_response(auth.tenant_id, key, raw, 200, body)
+        return JSONResponse(status_code=200, content=body)
+
+    @app.post("/forensics/drift")
+    def forensics_drift(request: Request, payload: ForensicsDriftRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            result = compare_model_versions(
+                baseline_outputs=payload.baseline_outputs,
+                candidate_outputs=payload.candidate_outputs,
+                baseline_probs=payload.baseline_probs,
+                candidate_probs=payload.candidate_probs,
+                baseline_activations=payload.baseline_activations,
+                candidate_activations=payload.candidate_activations,
+                baseline_tokenizer_version=payload.baseline_tokenizer_version,
+                candidate_tokenizer_version=payload.candidate_tokenizer_version,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(status_code=200, content=result)
+
+    @app.post("/datasets", status_code=201)
+    def register_dataset(request: Request, payload: DatasetSpec) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        spec_dict = payload.model_dump(mode="json")
+        digest = compute_dataset_digest(payload.dataset_id, payload.version, payload.items)
+        split_counts = compute_split_counts(payload.items)
+        try:
+            stored = store.register_dataset(
+                str(auth.tenant_id),
+                key,
+                str(auth.actor_id),
+                spec_dict,
+                content_digest=digest,
+                split_counts=split_counts,
+            )
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "dataset_conflict", str(exc))
+        return JSONResponse(status_code=201, content=stored)
+
+    @app.get("/datasets")
+    def list_datasets(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=store.list_datasets(str(auth.tenant_id)))
+
+    @app.get("/datasets/{dataset_id}/versions/{version}")
+    def get_dataset(
+        request: Request,
+        dataset_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        split: SplitName | None = None,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_dataset(str(auth.tenant_id), dataset_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Dataset version not found")
+        if split is not None:
+            record = {
+                **record,
+                "items": [item for item in record["items"] if item.get("split") == split],
+            }
+        return JSONResponse(content=record)
+
+    @app.post("/datasets/{dataset_id}/versions/{version}/sample")
+    def sample_dataset_route(
+        request: Request,
+        dataset_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: DatasetSampleRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_dataset(str(auth.tenant_id), dataset_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Dataset version not found")
+        return JSONResponse(content=sample_dataset(record, payload))
+
+    @app.post("/forensics/templates", status_code=201)
+    def register_forensic_template(
+        request: Request, payload: ForensicTemplateSpec
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        spec_dict = payload.model_dump(mode="json")
+        digest = compute_template_digest(payload)
+        try:
+            stored = store.register_template(
+                str(auth.tenant_id),
+                key,
+                str(auth.actor_id),
+                spec_dict,
+                content_digest=digest,
+            )
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "template_conflict", str(exc))
+        return JSONResponse(status_code=201, content=stored)
+
+    @app.get("/forensics/templates")
+    def list_forensic_templates(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=store.list_templates(str(auth.tenant_id)))
+
+    @app.get("/forensics/templates/{template_id}/versions/{version}")
+    def get_forensic_template(
+        request: Request,
+        template_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_template(str(auth.tenant_id), template_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Template version not found")
+        return JSONResponse(content=record)
+
+    @app.post("/forensics/templates/{template_id}/versions/{version}/instantiate")
+    def instantiate_forensic_template(
+        request: Request,
+        template_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: TemplateInstantiateRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        template = store.get_template(str(auth.tenant_id), template_id, version)
+        if template is None:
+            return _error_response(404, "not_found", "Template version not found")
+
+        ds_id = payload.dataset_id or template.get("default_dataset_id")
+        ds_ver = payload.dataset_version or template.get("default_dataset_version")
+        sampled_items: list[dict] = []
+        dataset_meta: dict | None = None
+        if ds_id is not None and ds_ver is not None:
+            dataset = store.get_dataset(str(auth.tenant_id), ds_id, ds_ver)
+            if dataset is None:
+                return _error_response(404, "not_found", "Bound dataset version not found")
+            sample_req = payload.sample or DatasetSampleRequest(
+                split=template.get("default_split")
+            )
+            if sample_req.split is None and template.get("default_split") is not None:
+                sample_req = sample_req.model_copy(
+                    update={"split": template["default_split"]}
+                )
+            sampled = sample_dataset(dataset, sample_req)
+            sampled_items = sampled["items"]
+            dataset_meta = {
+                "dataset_id": sampled["dataset_id"],
+                "version": sampled["version"],
+                "content_digest": sampled["content_digest"],
+                "seed": sampled["seed"],
+                "total_matching": sampled["total_matching"],
+            }
+
+        plan = instantiate_template(
+            template,
+            overrides=payload.overrides,
+            sampled_items=sampled_items,
+            dataset_meta=dataset_meta,
+        )
+        return JSONResponse(content=plan)
+
+    @app.post("/forensics/sae/analyze")
+    def forensics_sae_analyze(
+        request: Request, payload: SaeAnalyzeRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            result = analyze_sae_activations(
+                payload.activations,
+                payload.weights,
+                top_k=payload.top_k,
+                coactivation_threshold=payload.coactivation_threshold,
+                feature_descriptions=payload.feature_descriptions,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(content=result)
+
+    @app.post("/forensics/sae/steer")
+    def forensics_sae_steer(
+        request: Request, payload: SaeSteerRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            result = steer_sae_features(
+                payload.activations,
+                payload.weights,
+                payload.interventions,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(content=result)
+
+    @app.post("/forensics/sae/features/search")
+    def forensics_sae_search(
+        request: Request, payload: SaeFeatureSearchRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        results = search_sae_features(
+            payload.feature_descriptions,
+            payload.query,
+            validated_only=payload.validated_only,
+            limit=payload.limit,
+        )
+        return JSONResponse(content={"results": results})
+
+    @app.post("/forensics/logit-lens")
+    def forensics_logit_lens(request: Request, payload: ForensicsLogitLensRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        vocab = payload.vocab or {}
+        id_to_token = (lambda idx: vocab.get(idx, str(idx))) if vocab else None
+        try:
+            result = compute_logit_lens(
+                payload.layer_logits,
+                top_k=payload.top_k,
+                id_to_token=id_to_token,
+                target_token_id=payload.target_token_id,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(status_code=200, content=result)
+
+    @app.post("/datasets", status_code=201)
+    def register_dataset(request: Request, payload: DatasetSpec) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        spec_dict = payload.model_dump(mode="json")
+        digest = compute_dataset_digest(payload.dataset_id, payload.version, payload.items)
+        split_counts = compute_split_counts(payload.items)
+        try:
+            stored = store.register_dataset(
+                str(auth.tenant_id),
+                key,
+                str(auth.actor_id),
+                spec_dict,
+                content_digest=digest,
+                split_counts=split_counts,
+            )
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "dataset_conflict", str(exc))
+        return JSONResponse(status_code=201, content=stored)
+
+    @app.get("/datasets")
+    def list_datasets(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=store.list_datasets(str(auth.tenant_id)))
+
+    @app.get("/datasets/{dataset_id}/versions/{version}")
+    def get_dataset(
+        request: Request,
+        dataset_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        split: SplitName | None = None,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_dataset(str(auth.tenant_id), dataset_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Dataset version not found")
+        if split is not None:
+            record = {
+                **record,
+                "items": [item for item in record["items"] if item.get("split") == split],
+            }
+        return JSONResponse(content=record)
+
+    @app.post("/datasets/{dataset_id}/versions/{version}/sample")
+    def sample_dataset_route(
+        request: Request,
+        dataset_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: DatasetSampleRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_dataset(str(auth.tenant_id), dataset_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Dataset version not found")
+        return JSONResponse(content=sample_dataset(record, payload))
+
+    @app.post("/forensics/templates", status_code=201)
+    def register_forensic_template(
+        request: Request, payload: ForensicTemplateSpec
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        spec_dict = payload.model_dump(mode="json")
+        digest = compute_template_digest(payload)
+        try:
+            stored = store.register_template(
+                str(auth.tenant_id),
+                key,
+                str(auth.actor_id),
+                spec_dict,
+                content_digest=digest,
+            )
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "template_conflict", str(exc))
+        return JSONResponse(status_code=201, content=stored)
+
+    @app.get("/forensics/templates")
+    def list_forensic_templates(request: Request) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        return JSONResponse(content=store.list_templates(str(auth.tenant_id)))
+
+    @app.get("/forensics/templates/{template_id}/versions/{version}")
+    def get_forensic_template(
+        request: Request,
+        template_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_template(str(auth.tenant_id), template_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Template version not found")
+        return JSONResponse(content=record)
+
+    @app.post("/forensics/templates/{template_id}/versions/{version}/instantiate")
+    def instantiate_forensic_template(
+        request: Request,
+        template_id: str,
+        version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+        payload: TemplateInstantiateRequest,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        template = store.get_template(str(auth.tenant_id), template_id, version)
+        if template is None:
+            return _error_response(404, "not_found", "Template version not found")
+
+        ds_id = payload.dataset_id or template.get("default_dataset_id")
+        ds_ver = payload.dataset_version or template.get("default_dataset_version")
+        sampled_items: list[dict] = []
+        dataset_meta: dict | None = None
+        if ds_id is not None and ds_ver is not None:
+            dataset = store.get_dataset(str(auth.tenant_id), ds_id, ds_ver)
+            if dataset is None:
+                return _error_response(404, "not_found", "Bound dataset version not found")
+            sample_req = payload.sample or DatasetSampleRequest(
+                split=template.get("default_split")
+            )
+            if sample_req.split is None and template.get("default_split") is not None:
+                sample_req = sample_req.model_copy(
+                    update={"split": template["default_split"]}
+                )
+            sampled = sample_dataset(dataset, sample_req)
+            sampled_items = sampled["items"]
+            dataset_meta = {
+                "dataset_id": sampled["dataset_id"],
+                "version": sampled["version"],
+                "content_digest": sampled["content_digest"],
+                "seed": sampled["seed"],
+                "total_matching": sampled["total_matching"],
+            }
+
+        plan = instantiate_template(
+            template,
+            overrides=payload.overrides,
+            sampled_items=sampled_items,
+            dataset_meta=dataset_meta,
+        )
+        return JSONResponse(content=plan)
+
+    @app.post("/forensics/sae/analyze")
+    def forensics_sae_analyze(
+        request: Request, payload: SaeAnalyzeRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            result = analyze_sae_activations(
+                payload.activations,
+                payload.weights,
+                top_k=payload.top_k,
+                coactivation_threshold=payload.coactivation_threshold,
+                feature_descriptions=payload.feature_descriptions,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(content=result)
+
+    @app.post("/forensics/sae/steer")
+    def forensics_sae_steer(
+        request: Request, payload: SaeSteerRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        try:
+            result = steer_sae_features(
+                payload.activations,
+                payload.weights,
+                payload.interventions,
+            )
+        except ValueError as exc:
+            return _error_response(400, "validation_error", str(exc))
+        return JSONResponse(content=result)
+
+    @app.post("/forensics/sae/features/search")
+    def forensics_sae_search(
+        request: Request, payload: SaeFeatureSearchRequest
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        results = search_sae_features(
+            payload.feature_descriptions,
+            payload.query,
+            validated_only=payload.validated_only,
+            limit=payload.limit,
+        )
+        return JSONResponse(content={"results": results})
+
+    @app.get("/investigations/{investigation_id}/bundle")
+    def export_investigation_bundle(
+        request: Request,
+        investigation_id: UUID,
+        format: Literal["json", "zip"] = "json",
+    ) -> Response:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        record = store.get_investigation(str(auth.tenant_id), str(investigation_id))
+        if record is None:
+            return _error_response(404, "not_found", "Investigation not found")
+        redacted = redact_investigation(record)
+        inv_id_str = str(investigation_id)
+        model_identity = {
+            "target_id": redacted.get("target_id"),
+            "model_id": redacted.get("model_id"),
+            "revision": redacted.get("model_revision"),
+        }
+        experiment_plan = redacted.get("plan") or {"investigation_id": inv_id_str}
+        runs = redacted.get("runs") or []
+        evidence_level = "L3" if any(r.get("outcome") for r in runs) else "L2"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bundle_dir = export_reproducibility_bundle(
+                tmpdir,
+                investigation_id=inv_id_str,
+                model_identity=model_identity,
+                experiment_plan=experiment_plan,
+                traces=runs,
+                evidence_level=evidence_level,
+            )
+            manifest = json.loads((bundle_dir / "manifest.json").read_text(encoding="utf-8"))
+            if format == "zip":
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                    for file_path in sorted(bundle_dir.rglob("*")):
+                        if file_path.is_file():
+                            zf.write(file_path, arcname=file_path.relative_to(bundle_dir.parent).as_posix())
+                return Response(
+                    content=buf.getvalue(),
+                    media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="investigation-{inv_id_str}.zip"'},
+                )
+            return JSONResponse(
+                status_code=200,
+                content={
+                    "investigation_id": inv_id_str,
+                    "evidence_level": manifest["evidence_level"],
+                    "manifest": manifest,
+                    "bundle_files": sorted(manifest["files"].keys()),
+                },
+            )
 
     @app.get("/projects")
     async def list_projects(request: Request) -> JSONResponse:

@@ -1,6 +1,6 @@
 # EVALS | Model forensics and observability
 
-Version 0.3 · 7 December 2026 · Product direction updated by founder clarification. Milestones and acceptance criteria below are proposed.
+Version 0.3 · Updated 13 December 2026 · Reflects implemented v0.3–v0.5 core + v0.6 SAE (`MI2`) and remaining pilot/v0.6 gaps. See [context.md](context.md) for the single source of truth.
 
 ## Product objective
 
@@ -14,14 +14,14 @@ Version 0.2 prioritized deployment assurance. Requirement D04 specified a synthe
 
 ## Current architecture and readiness
 
-| Layer | Implemented today | Gap for a forensics pilot |
+| Layer | Implemented today | Remaining gap |
 |---|---|---|
-| Interface and control plane | FastAPI serves the browser workspace and tenant-scoped APIs. Operators configure approved targets. UI resolves access and submits capture, patch or ablation jobs. | Projects and campaigns dominate onboarding. Opening a previous forensics job requires its ID. |
-| Behavioral diagnostics | Paired prompt observations capture outputs by seed through a trusted callback. Capability rules distinguish black-, gray- and white-box access. | A user needs an approved callable target connected to the experiment UI. Gray-box signal declarations need an adapter that actually collects those signals. |
-| Internal instrumentation | PyTorch hooks capture selected GPT-2 layers and token positions. Summaries include element count, mean, minimum and maximum. Raw tensor export requires permission. Patch and ablation compare next-token probability against a matched control. | The demo records three completed CPU jobs on tiny random weights. Meaningful results on a trained checkpoint, repeatability across inputs and deployment-level worker isolation require validation. |
-| Telemetry and evidence | Tool audit records, trial timelines, digest checks, redaction and verifier spans exist. The verifier collector assigns a fresh trace ID to each span and holds spans by trial in memory. | No demonstrated persistent, searchable trace connecting an investigation, inference calls, tools, captures, interventions and finding revisions. |
-| Execution and storage | One in-process thread executes forensics jobs. SQLite stores control records and finding revisions. The default scheduler, evidence artifact store, decisions and expiring job results use process memory. | A finding revision can survive a restart while the evidence needed to review it disappears. The proposed PostgreSQL queue, object storage and isolated compute workers need deployment verification. |
-| Assurance | Reviewed contracts, simulator, fault injection, ledger, verifier, release gate and CI payload adapter form a working local regression path. | Live candidate isolation and external CI publication are separate integration work. Findings should be useful before a team adopts either. |
+| Interface and control plane | FastAPI serves the browser workspace (`/app/`) with Investigations as the landing view, Interactive Model Explorer (`#forensics-explorer-panel`), and tenant-scoped APIs. | Live dataset/template management UI beyond API routes. |
+| Behavioral diagnostics & datasets | Paired prompt observations by seed, versioned datasets with splits and deterministic/stratified sampling (`/datasets`), reusable forensic templates (`/forensics/templates`), and OTel GenAI gray-box signal collection (`usage`, `logprobs`, `tool_calls`, `latency_ms`/`ttft_ms`, `routing`). | Live external provider/candidate-runtime integration beyond trusted callbacks. |
+| Internal instrumentation | Architecture-agnostic `ModelAdapter` + `ModelRegistry` (`GPT-2`, `Qwen`, `Llama`, `Gemma`, `Mistral`, APIs), multi-token & statistical scoring, causal localization sweeps (`/forensics/causal-sweep`), logit lens & CKA drift (`/forensics/drift`, `/forensics/logit-lens`), and SAE feature explorer `MI2` (`/forensics/sae/{analyze,steer,features/search}`). Local reference verified `openai-community/gpt2` (`607a30d783dfa663caf39e06633721c8d4cfcd7e`) on CPU/CUDA. | Circuit discovery & attribution graphs (`MI1`, `MI4`), linear probes, and automated hypothesis testing (`v0.6`). |
+| Telemetry and evidence | Durable SQLite/PostgreSQL investigation runs, idempotency receipts, leases, OTel trace propagation, S3/local artifact store with SHA-256 verification and 30-day retention, and portable reproducibility bundle export (`/investigations/{id}/bundle`). | Production collector/S3 deployment verification. |
+| Execution and storage | External investigation worker process (`backend/core/investigation_worker.py`) with CPU/RSS limits and SQLite-persisted `forensics_jobs` with TTL expiry. | Deployment-level container/GPU isolation for candidate workers. |
+| Assurance & benchmarks | Reviewed contracts, stateful simulator, fault injection, trusted ledger, verifier, statistical release gate, GitHub CI adapter, and pluggable `SCORER_REGISTRY` across all 16 `MI/BE/OB/AD/DX` protocols. | External ML engineer execution of [part16-reproduction.md](docs/v0.3/part16-reproduction.md) and [part20-pilot.md](docs/v0.3/part20-pilot.md); remaining skipped Playwright tests. |
 
 ## Required investigation workflow
 
@@ -64,7 +64,7 @@ Added 9 December 2026. These 16 proposed benchmarks extend the investigation wor
 | Developer tooling | DX1 | Instrumentation overhead | Quantify latency and peak VRAM added by forward hooks, activation caches and SAE probes. |
 | Developer tooling | DX2 | Offline trace replay and determinism | Classify flagged authorized traces by replayability. Verify offline replay and full activation capture on supported deterministic white-box fixtures with capture permission. |
 
-For each benchmark, publish its versioned fixture, supported access modes, control, metric, acceptance rule, exclusions and reproduction tolerance. Set thresholds before the scored run. A method enters the supported catalog after independent reproduction on a reference case. Report the model’s measured outcome separately from whether the evaluator passed its reference check. See the [20-part execution guide](docs/v0.3/context.md) for protocols and implementation order.
+For each benchmark, publish its versioned fixture, supported access modes, control, metric, acceptance rule, exclusions and reproduction tolerance. Set thresholds before the scored run. A method enters the supported catalog after independent reproduction on a reference case. Report the model’s measured outcome separately from whether the evaluator passed its reference check. See [context.md](context.md) for protocols, pilot implementation log, and the v0.3–v0.6 roadmap.
 
 ## Pilot decision
 
@@ -72,7 +72,7 @@ Pilot entry requires milestones 1–4 on one supported trained model and one beh
 
 ## Engineering references
 
-- [Prior product definition and F01–F06 requirements](EVALS_PRD.md) and [implementation progress](context.md)
+- [Implementation progress & D01–D12 / F01–F06 requirements](context.md)
 - [Current onboarding and forensics forms](frontend/index.html), [API and target registration](backend/api/app.py)
 - [Access and experiment logic](backend/core/forensics.py), [GPT-2 adapter](backend/core/forensics_adapter.py), [job execution and retention](backend/core/forensics_service.py)
 - [Behavioral observations and findings](backend/core/findings.py), [evidence and telemetry](backend/core/evidence.py), [reference simulator](backend/core/simulator.py)

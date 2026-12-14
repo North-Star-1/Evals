@@ -1,6 +1,6 @@
 # Part 20 · Pilot acceptance cases
 
-Use [Part 20](context.md#20-pilot-entry-and-measurement) and the
+Use [context.md](../../context.md#9-v03-investigation-architecture--pilot-log-merged-from-docsv03contextmd) and the
 [pilot decision](../../EVALS_PRD_v0.3.md#pilot-decision). The
 [automated handoff](../../backend/tests/test_investigation_pilot.py) uses two
 synthetic accounts. Record the engineer, date, evidence links, actual result

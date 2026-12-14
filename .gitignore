@@ -19,7 +19,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-
+.venv311
 # JS / TS / Bun
 node_modules/
 dist/

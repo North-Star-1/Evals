@@ -148,6 +148,17 @@ class ControlPlaneStore:
                     PRIMARY KEY (tenant_id, target_id, configuration, signal)
                 );
 
+                CREATE TABLE IF NOT EXISTS forensics_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    tenant_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    expires_at REAL,
+                    data_json TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_forensics_jobs_tenant ON forensics_jobs(tenant_id);
+                CREATE INDEX IF NOT EXISTS idx_forensics_jobs_expires ON forensics_jobs(expires_at);
+
                 CREATE TABLE IF NOT EXISTS benchmark_versions (
                     tenant_id TEXT NOT NULL,
                     benchmark_id TEXT NOT NULL,
@@ -165,6 +176,33 @@ class ControlPlaneStore:
                 );
                 CREATE TABLE IF NOT EXISTS decided_campaigns (
                     campaign_id TEXT PRIMARY KEY, data_json TEXT NOT NULL, trials_json TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS datasets (
+                    tenant_id TEXT NOT NULL,
+                    dataset_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    content_digest TEXT NOT NULL,
+                    split_counts_json TEXT NOT NULL,
+                    items_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, dataset_id, version)
+                );
+                CREATE TABLE IF NOT EXISTS forensic_templates (
+                    tenant_id TEXT NOT NULL,
+                    template_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    name TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    content_digest TEXT NOT NULL,
+                    spec_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    created_by TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, template_id, version)
                 );
                 """
             )
@@ -946,3 +984,258 @@ class ControlPlaneStore:
             "UPDATE investigation_runs SET status=?, data_json=? WHERE tenant_id=? AND investigation_id=? AND id=?",
             (status, json.dumps(data), *scope),
         )
+
+    def save_forensics_job(
+        self,
+        job_id: str,
+        tenant_id: UUID | str,
+        target_id: str,
+        status: str,
+        expires_at: float | None,
+        data: dict[str, Any],
+    ) -> None:
+        """Persist or update a standalone forensics job record."""
+        payload = json.dumps(data)
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO forensics_jobs (job_id, tenant_id, target_id, status, expires_at, data_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    status=excluded.status,
+                    expires_at=excluded.expires_at,
+                    data_json=excluded.data_json
+                """,
+                (job_id, str(tenant_id), target_id, status, expires_at, payload),
+            )
+            self._conn.commit()
+
+    def get_forensics_job(self, job_id: str) -> dict[str, Any] | None:
+        """Load a persisted forensics job record by ID."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tenant_id, target_id, status, expires_at, data_json"
+                " FROM forensics_jobs WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        record = json.loads(row["data_json"])
+        record["tenant_id"] = UUID(row["tenant_id"])
+        record["target_id"] = row["target_id"]
+        record["status"] = row["status"]
+        record["expires_at"] = row["expires_at"]
+        return record
+
+    def list_forensics_jobs(self, tenant_id: UUID | str | None = None) -> dict[str, dict[str, Any]]:
+        """List persisted forensics jobs, optionally filtered by tenant."""
+        with self._lock:
+            if tenant_id is None:
+                rows = self._conn.execute(
+                    "SELECT job_id, tenant_id, target_id, status, expires_at, data_json FROM forensics_jobs"
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT job_id, tenant_id, target_id, status, expires_at, data_json"
+                    " FROM forensics_jobs WHERE tenant_id=?",
+                    (str(tenant_id),),
+                ).fetchall()
+        jobs: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            record = json.loads(row["data_json"])
+            record["tenant_id"] = UUID(row["tenant_id"])
+            record["target_id"] = row["target_id"]
+            record["status"] = row["status"]
+            record["expires_at"] = row["expires_at"]
+            jobs[row["job_id"]] = record
+        return jobs
+
+    def count_forensics_jobs(self) -> tuple[int, int]:
+        """Return (total_count, active_count) for queued/running forensics jobs."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS total,"
+                " COALESCE(SUM(CASE WHEN status IN ('queued', 'running') THEN 1 ELSE 0 END), 0) AS active"
+                " FROM forensics_jobs"
+            ).fetchone()
+        return int(row["total"]), int(row["active"])
+
+    def purge_expired_forensics_jobs(self, *, now: float) -> int:
+        """Delete expired forensics jobs and return the number of deleted rows."""
+        with self._lock:
+            cursor = self._conn.execute(
+                "DELETE FROM forensics_jobs WHERE expires_at IS NOT NULL AND expires_at <= ?",
+                (now,),
+            )
+            self._conn.commit()
+            return int(cursor.rowcount)
+
+    def register_dataset(
+        self,
+        tenant: str,
+        key: str,
+        actor_id: str,
+        spec: dict[str, Any],
+        *,
+        content_digest: str,
+        split_counts: dict[str, int],
+    ) -> dict[str, Any]:
+        """Persist an immutable versioned dataset with idempotency protection."""
+        def write() -> dict[str, Any]:
+            current = self.get_dataset(tenant, spec["dataset_id"], spec["version"])
+            if current is not None:
+                if current["content_digest"] != content_digest or current["name"] != spec["name"]:
+                    raise ValueError("Dataset versions are immutable")
+                return current
+            now = datetime.now(timezone.utc).isoformat()
+            self._conn.execute(
+                "INSERT INTO datasets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    tenant,
+                    spec["dataset_id"],
+                    spec["version"],
+                    spec["name"],
+                    spec.get("description", ""),
+                    content_digest,
+                    json.dumps(split_counts),
+                    json.dumps(spec["items"]),
+                    now,
+                    actor_id,
+                ),
+            )
+            return {
+                **spec,
+                "content_digest": content_digest,
+                "split_counts": split_counts,
+                "created_at": now,
+                "created_by": actor_id,
+            }
+
+        return self._write_idempotent(tenant, key, ["register-dataset", spec], 201, write)[0]
+
+    def list_datasets(self, tenant: str) -> list[dict[str, Any]]:
+        """List dataset version summaries for a tenant."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT dataset_id, version, name, description, content_digest,"
+                " split_counts_json, created_at, created_by"
+                " FROM datasets WHERE tenant_id=? ORDER BY dataset_id, version DESC",
+                (tenant,),
+            ).fetchall()
+        summaries: list[dict[str, Any]] = []
+        for row in rows:
+            split_counts = json.loads(row["split_counts_json"])
+            summaries.append(
+                {
+                    "dataset_id": row["dataset_id"],
+                    "version": row["version"],
+                    "name": row["name"],
+                    "description": row["description"],
+                    "content_digest": row["content_digest"],
+                    "split_counts": split_counts,
+                    "item_count": sum(split_counts.values()),
+                    "created_at": row["created_at"],
+                    "created_by": row["created_by"],
+                }
+            )
+        return summaries
+
+    def get_dataset(self, tenant: str, dataset_id: str, version: int) -> dict[str, Any] | None:
+        """Fetch a full versioned dataset for a tenant."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT dataset_id, version, name, description, content_digest,"
+                " split_counts_json, items_json, created_at, created_by"
+                " FROM datasets WHERE tenant_id=? AND dataset_id=? AND version=?",
+                (tenant, dataset_id, version),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "dataset_id": row["dataset_id"],
+            "version": row["version"],
+            "name": row["name"],
+            "description": row["description"],
+            "content_digest": row["content_digest"],
+            "split_counts": json.loads(row["split_counts_json"]),
+            "items": json.loads(row["items_json"]),
+            "created_at": row["created_at"],
+            "created_by": row["created_by"],
+        }
+
+    def register_template(
+        self,
+        tenant: str,
+        key: str,
+        actor_id: str,
+        spec: dict[str, Any],
+        *,
+        content_digest: str,
+    ) -> dict[str, Any]:
+        """Persist an immutable versioned forensic experiment template."""
+        def write() -> dict[str, Any]:
+            current = self.get_template(tenant, spec["template_id"], spec["version"])
+            if current is not None:
+                if current["content_digest"] != content_digest:
+                    raise ValueError("Template versions are immutable")
+                return current
+            now = datetime.now(timezone.utc).isoformat()
+            self._conn.execute(
+                "INSERT INTO forensic_templates VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    tenant,
+                    spec["template_id"],
+                    spec["version"],
+                    spec["name"],
+                    spec.get("description", ""),
+                    spec["kind"],
+                    spec["mode"],
+                    content_digest,
+                    json.dumps(spec),
+                    now,
+                    actor_id,
+                ),
+            )
+            return {
+                **spec,
+                "content_digest": content_digest,
+                "created_at": now,
+                "created_by": actor_id,
+            }
+
+        return self._write_idempotent(tenant, key, ["register-template", spec], 201, write)[0]
+
+    def list_templates(self, tenant: str) -> list[dict[str, Any]]:
+        """List forensic experiment templates for a tenant."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT content_digest, spec_json, created_at, created_by"
+                " FROM forensic_templates WHERE tenant_id=? ORDER BY template_id, version DESC",
+                (tenant,),
+            ).fetchall()
+        return [
+            {
+                **json.loads(row["spec_json"]),
+                "content_digest": row["content_digest"],
+                "created_at": row["created_at"],
+                "created_by": row["created_by"],
+            }
+            for row in rows
+        ]
+
+    def get_template(self, tenant: str, template_id: str, version: int) -> dict[str, Any] | None:
+        """Fetch a single versioned forensic template for a tenant."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT content_digest, spec_json, created_at, created_by"
+                " FROM forensic_templates WHERE tenant_id=? AND template_id=? AND version=?",
+                (tenant, template_id, version),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            **json.loads(row["spec_json"]),
+            "content_digest": row["content_digest"],
+            "created_at": row["created_at"],
+            "created_by": row["created_by"],
+        }

@@ -34,6 +34,53 @@ PROTOCOLS = {
 }
 
 
+SCORER_REGISTRY: dict[str, dict[str, str]] = {
+    "exact-match-v1": {"kind": "behavioral", "description": "Exact string match"},
+    "normalized-match-v1": {"kind": "behavioral", "description": "Case- and whitespace-normalized match"},
+    "contains-v1": {"kind": "behavioral", "description": "Substring inclusion match"},
+    "calibration-brier-v1": {"kind": "calibration", "description": "Brier score / confidence calibration"},
+    "causal-restoration-v1": {"kind": "mechanistic", "description": "Activation patching restoration score"},
+    "logit-lens-v1": {"kind": "mechanistic", "description": "Layer-wise logit lens agreement"},
+    "sae-fidelity-v1": {"kind": "mechanistic", "description": "SAE reconstruction L2 and L0 sparsity"},
+    "telemetry-latency-v1": {"kind": "observability", "description": "TTFT/ITL and token usage budget"},
+    "drift-delta-v1": {"kind": "drift", "description": "Cross-revision output and CKA activation drift"},
+    "replay-determinism-v1": {"kind": "tooling", "description": "Offline trace replay determinism"},
+}
+
+METHOD_ALLOWED_SCORERS: dict[str, tuple[str, ...]] = {
+    "MI1": ("causal-restoration-v1", "exact-match-v1"),
+    "MI2": ("sae-fidelity-v1", "exact-match-v1"),
+    "MI3": ("logit-lens-v1", "exact-match-v1"),
+    "MI4": ("causal-restoration-v1", "exact-match-v1"),
+    "BE1": ("exact-match-v1", "normalized-match-v1", "contains-v1"),
+    "BE2": ("exact-match-v1", "normalized-match-v1"),
+    "BE3": ("calibration-brier-v1", "exact-match-v1"),
+    "OB1": ("exact-match-v1", "contains-v1"),
+    "OB2": ("contains-v1", "exact-match-v1"),
+    "OB3": ("exact-match-v1", "telemetry-latency-v1"),
+    "OB4": ("telemetry-latency-v1", "exact-match-v1"),
+    "AD1": ("exact-match-v1", "causal-restoration-v1"),
+    "AD2": ("exact-match-v1", "contains-v1"),
+    "AD3": ("drift-delta-v1", "exact-match-v1"),
+    "DX1": ("telemetry-latency-v1", "exact-match-v1"),
+    "DX2": ("replay-determinism-v1", "exact-match-v1"),
+}
+
+
+def validate_promotion_evidence(benchmark_id: str, spec: dict, result: dict) -> None:
+    """Validate method-specific evidence requirements before promoting a benchmark."""
+    if benchmark_id not in PROTOCOLS:
+        raise ValueError(f"Unknown benchmark protocol: {benchmark_id}")
+    scorer = spec.get("scorer_version")
+    allowed = METHOD_ALLOWED_SCORERS.get(benchmark_id, ("exact-match-v1",))
+    if scorer not in allowed:
+        raise ValueError(
+            f"Scorer '{scorer}' is not valid for {benchmark_id}; expected one of {allowed}"
+        )
+    if not result.get("eligible_pairs"):
+        raise ValueError("Benchmark evaluation has no eligible pairs")
+
+
 def method_catalog(versions):
     methods = []
     for identifier, (name, requirement) in PROTOCOLS.items():
@@ -97,8 +144,11 @@ class BenchmarkSpec(StrictModel):
         return self
 
     def comparison_plan(self) -> dict:
-        if self.scorer_version != "exact-match-v1":
+        if self.scorer_version not in SCORER_REGISTRY:
             raise ValueError("The pinned scorer version is unavailable")
+        allowed = METHOD_ALLOWED_SCORERS.get(self.id, ("exact-match-v1",))
+        if self.scorer_version not in allowed:
+            raise ValueError(f"Scorer '{self.scorer_version}' is not supported for {self.id}")
         return ComparisonPlan(
             input_set_version=self.fixture_digest, expected_direction="no_change",
             inputs=[

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from backend.core.forensics import CapturePlan, resolve_capabilities
 from backend.core.forensics_worker import execute_job, run_isolated
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter
+from backend.core.storage import ControlPlaneStore
 from backend.core.tenancy import TenantIsolationError
 
 
@@ -85,14 +86,32 @@ class ForensicsService:
     The queue serializes jobs. Configured GPT-2 jobs run in disposable child processes.
     """
 
-    def __init__(self, targets: dict[str, ForensicsTarget] | None = None):
+    def __init__(
+        self,
+        targets: dict[str, ForensicsTarget] | None = None,
+        *,
+        store: ControlPlaneStore | None = None,
+    ):
         self.targets = dict(targets or {})
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="forensics_gpu")
         self._lock = Lock()
-        self._jobs = {}
+        self._store_explicit = store is not None
+        self._store = store if store is not None else ControlPlaneStore(":memory:")
         self._stop = Event()
         self._sweeper = None
         self.signal_check_lookup = None
+
+    @property
+    def _jobs(self) -> dict[str, dict]:
+        """Return persisted jobs keyed by job_id (compatibility view)."""
+        return self._store.list_forensics_jobs()
+
+    def attach_store(self, store: ControlPlaneStore) -> None:
+        """Attach a shared ControlPlaneStore if none was explicitly provided."""
+        with self._lock:
+            if not self._store_explicit:
+                self._store = store
+                self._store_explicit = True
 
     def target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
         target = self.targets.get(target_id)
@@ -168,9 +187,7 @@ class ForensicsService:
         return target
 
     def _purge_expired(self):
-        for key, job in list(self._jobs.items()):
-            if job["expires_at"] is not None and job["expires_at"] <= time.time():
-                del self._jobs[key]
+        self._store.purge_expired_forensics_jobs(now=time.time())
 
     def submit(self, *, tenant_id: UUID, target_id: str, mode: str, kind: str,
                plan: CapturePlan, prompt: str, intervention: dict | None = None,
@@ -204,17 +221,44 @@ class ForensicsService:
                 self._sweeper = Thread(target=expire, daemon=True, name="forensics-retention")
                 self._sweeper.start()
             self._purge_expired()
-            if len(self._jobs) >= 32 or sum(job["status"] in {"queued", "running"} for job in self._jobs.values()) >= 8:
+            total_jobs, active_jobs = self._store.count_forensics_jobs()
+            if total_jobs >= 32 or active_jobs >= 8:
                 raise ValueError("Forensics pool is full")
-            self._jobs[job_id] = {
-                "tenant_id": tenant_id, "target_id": target_id, "status": "queued", "expires_at": None,
-                "capabilities": capability.model_dump(mode="json"), "capture": None,
-                "intervention": None, "error": None,
+            initial_record = {
+                "capabilities": capability.model_dump(mode="json"),
+                "capture": None,
+                "intervention": None,
+                "error": None,
             }
+            self._store.save_forensics_job(
+                job_id,
+                tenant_id,
+                target_id,
+                "queued",
+                None,
+                initial_record,
+            )
 
         def execute():
             with self._lock:
-                self._jobs[job_id]["status"] = "running"
+                current_job = self._store.get_forensics_job(job_id) or {
+                    "capabilities": capability.model_dump(mode="json"),
+                    "capture": None,
+                    "intervention": None,
+                    "error": None,
+                }
+                self._store.save_forensics_job(
+                    job_id,
+                    tenant_id,
+                    target_id,
+                    "running",
+                    current_job.get("expires_at"),
+                    {
+                        k: v
+                        for k, v in current_job.items()
+                        if k not in {"tenant_id", "target_id", "status", "expires_at"}
+                    },
+                )
             try:
                 current = self.target(tenant_id, target_id)
                 if current != target or "activations" not in self.capabilities(
@@ -234,14 +278,31 @@ class ForensicsService:
                 # Model loaders may include local paths or credential details in errors.
                 update = {"status": "failed", "error": "Forensics execution failed. Check worker configuration and approved scope."}
             with self._lock:
-                self._jobs[job_id].update(update, expires_at=time.time() + plan.retention_seconds)
+                latest = self._store.get_forensics_job(job_id) or initial_record
+                merged = {
+                    k: v
+                    for k, v in latest.items()
+                    if k not in {"tenant_id", "target_id", "status", "expires_at"}
+                }
+                new_status = update.get("status", "failed")
+                for k, v in update.items():
+                    if k not in {"tenant_id", "target_id", "status", "expires_at"}:
+                        merged[k] = v
+                self._store.save_forensics_job(
+                    job_id,
+                    tenant_id,
+                    target_id,
+                    new_status,
+                    time.time() + plan.retention_seconds,
+                    merged,
+                )
         self._pool.submit(execute)
         return job_id
 
     def get(self, tenant_id: UUID, job_id: str, *, include_raw: bool = False) -> dict:
         with self._lock:
             self._purge_expired()
-            job = self._jobs.get(job_id)
+            job = self._store.get_forensics_job(job_id)
             if job is None:
                 raise KeyError("Forensics job not found or expired")
             if job["tenant_id"] != tenant_id:

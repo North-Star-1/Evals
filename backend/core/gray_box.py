@@ -3,6 +3,7 @@
 import hmac
 import json
 import re
+import time
 from urllib.parse import urlsplit
 
 import httpx
@@ -52,6 +53,7 @@ class GrayBoxAdapter:
         self.revision = None
 
     def generate(self, *, seed: int, timeout: float = 10) -> dict:
+        started = time.perf_counter()
         try:
             with httpx.Client(timeout=timeout, follow_redirects=False, trust_env=False) as client:
                 response = client.post(
@@ -69,6 +71,7 @@ class GrayBoxAdapter:
             return {"signals": {SIGNAL: unavailable("Provider request failed.")}}
         except ValueError:
             return {"signals": {SIGNAL: unavailable("Invalid provider response.")}}
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 3)
         if not isinstance(payload, dict):
             return {"signals": {SIGNAL: unavailable("Invalid provider response.")}}
 
@@ -97,11 +100,55 @@ class GrayBoxAdapter:
         ):
             signal = unavailable("Invalid finish_reason or response provenance.")
         else:
+            value: dict = {"finish_reason": finish}
+            usage = payload.get("usage")
+            if isinstance(usage, dict):
+                prompt_details = usage.get("prompt_tokens_details")
+                cached = prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None
+                value["usage"] = {
+                    "input_tokens": usage.get("prompt_tokens"),
+                    "output_tokens": usage.get("completion_tokens"),
+                    "total_tokens": usage.get("total_tokens"),
+                    "cached_tokens": cached,
+                }
+            logprobs = choice.get("logprobs")
+            if isinstance(logprobs, dict) and isinstance(logprobs.get("content"), list):
+                value["logprobs"] = [
+                    {
+                        "token": item.get("token"),
+                        "logprob": item.get("logprob"),
+                        "top_logprobs": item.get("top_logprobs", [])[:5]
+                        if isinstance(item.get("top_logprobs"), list) else [],
+                    }
+                    for item in logprobs["content"][:64]
+                    if isinstance(item, dict)
+                ]
+            tool_calls = message.get("tool_calls") if isinstance(message, dict) else None
+            if isinstance(tool_calls, list):
+                value["tool_calls"] = [
+                    {"name": tc.get("function", {}).get("name") if isinstance(tc.get("function"), dict) else None}
+                    for tc in tool_calls[:32]
+                    if isinstance(tc, dict)
+                ]
+            timing = payload.get("timing")
+            if isinstance(timing, dict):
+                value["latency_ms"] = timing.get("latency_ms", elapsed_ms)
+                if "ttft_ms" in timing:
+                    value["ttft_ms"] = timing["ttft_ms"]
+                if "inter_token_latency_ms" in timing:
+                    value["inter_token_latency_ms"] = timing["inter_token_latency_ms"]
+            routing = {}
+            for rkey in ("system_fingerprint", "service_tier"):
+                if isinstance(payload.get(rkey), str):
+                    routing[rkey] = payload[rkey].replace(self.config.api_key, "[REDACTED]")
+            if routing:
+                value["routing"] = routing
             signal = {
-                "status": "available", "value": {"finish_reason": finish},
+                "status": "available", "value": value,
                 "provenance": {
                     "source": "provider_response", "provider_response_id": response_id,
                     "observed_revision": self.revision,
+                    "latency_ms": elapsed_ms,
                 },
             }
         return {"text": text, "signals": {SIGNAL: signal}}

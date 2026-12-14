@@ -1,10 +1,10 @@
 # Part 16 · Independent reproduction checklist
 
-Use this with [Part 16](context.md#16-reproduction-and-interpretation) and the [automated cases](../../backend/tests/test_intervention_reproduction.py). Two test accounts exercise attribution. A second engineer must perform and sign off on the trained run.
+Use this with [context.md](../../context.md#9-v03-investigation-architecture--pilot-log-merged-from-docsv03contextmd) and the [automated cases](../../backend/tests/test_intervention_reproduction.py). Two test accounts exercise attribution. A second engineer must perform and sign off on the trained run.
 
 ## P16-H1 · Reopen and rerun
 
-1. The author shares the saved run link and Part 14 verification records with an authorized second engineer. Use the [trained worker setup](context.md#14-trained-checkpoint-worker) and the original frozen plan.
+1. The author shares the saved run link and Part 14 verification records with an authorized second engineer. Use the [trained worker setup](../../context.md#11-session-handoff--resume-state-2026-12-13) and the original frozen plan.
 2. In a fresh session, the engineer opens the link and records the source ID, plan version, checkpoint revision, tokenizer, adapter, device, precision, target token, expected direction and absolute tolerance before execution. Check prompts, donor alignment, layer, seeds and budgets against the plan.
 3. Rerun from the source. Reopen both runs. Expect distinct run IDs and submitters, the same plan version, a link to the source and unchanged original observations.
 4. Match baseline, sham and intervention by input, repetition and seed. Record both scores and absolute differences. For the documented two-input, single-seed GPT-2 trial expect six comparisons, each at most 0.001. Verify all cited score artifacts are readable.

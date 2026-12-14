@@ -9,7 +9,7 @@ EVALS is an evidence-based release assurance platform for AI systems, backed by 
 ---
 
 ## 2. Tech Stack
-- **Backend / Control Plane:** Python 3.14 (`.venv` for local testing via `requirements.txt`), FastAPI, Pydantic (`extra="forbid"`).
+- **Backend / Control Plane:** Python `3.11.9` (`.venv311` via `uv`, with `torch==2.14.1+cu130`, `torchvision==0.29.1+cu130`, `transformers==5.27.1`, and `.[test]`; legacy `.venv` Python 3.14 also present), FastAPI, Pydantic (`extra="forbid"`).
 - **Frontend:** TypeScript / JS (Bun-only runtime; no npm/yarn/pnpm/node/vite), Zod (`.strict()`).
 - **Databases & Storage:** PostgreSQL (target prod control metadata, contract registry, MVP job queue; local dev currently uses SQLite at `data/evals.db` via `backend/core/storage.py`), S3-compatible object store (artifacts, snapshots, redacted traces), ClickHouse (deferred until trace volume requires it).
 - **Telemetry & Forensics:** OpenTelemetry (pinned semantic conventions), TransformerLens / PyTorch (P1 GPU forensics workers).
@@ -193,12 +193,98 @@ All resources are tenant-scoped; mutations require idempotency keys (`Idempotenc
 - `GET /trials/{id}/evidence`
 - `POST /trials/{id}/replay`
 - `GET /decisions/{id}`
+- `POST /datasets`, `GET /datasets`, `GET /datasets/{dataset_id}/versions/{version}`, `POST /datasets/{dataset_id}/versions/{version}/sample`
+- `POST /forensics/templates`, `GET /forensics/templates`, `GET /forensics/templates/{template_id}/versions/{version}`, `POST /forensics/templates/{template_id}/versions/{version}/instantiate`
+- `POST /forensics/causal-sweep`, `POST /forensics/drift`, `POST /forensics/logit-lens`, `GET /investigations/{id}/bundle`
+- `POST /forensics/sae/analyze`, `POST /forensics/sae/steer`, `POST /forensics/sae/features/search`
 
 ---
 
 ## 8. Technical Debt & Open Decisions
-- Latest complete verification: 393 backend tests, 48 frontend tests, and 24 shared TypeScript tests pass. One existing Starlette/httpx deprecation warning remains.
+- Latest complete verification: 663 backend tests passed (10 skipped), 59 frontend tests passed, and 24 shared TypeScript tests passed (83 total `bun test`). One existing Starlette/httpx deprecation warning remains.
 - Full-suite repair (2026-12-06): `/data/` was entirely ignored and Parts 1–8 vectors were absent from both the checkout and available Git history. Reconstructed synthetic positive/negative JSON vectors from existing test contracts without skipping or weakening assertions. Exempted only `data/tests/*.json` from data ignores, exposing existing Parts 9–13 vectors for version control. Added a regression check for fixture availability and ignore rules. Shared Zod upgraded to `^4.6.7` after npm audit reported GHSA-mrhx-c7xc-m3w5; locked dependency audit is clean. Full backend, frontend, and shared suites verified; see README for commands. These tests do not validate real container containment, candidate worker deployment, cloud persistence, or actual model/GPU execution.
 - Confirm first vertical (reference refund/CRM workflow), MCP transport version, sandbox vendor/runtime, and retention policy (30-day raw trace default proposed).
 - Local dev uses SQLite (`data/evals.db`) and in-process `DefaultSandboxBackend` policy engine until PostgreSQL and Docker/microVM runtimes are provisioned.
 - Defer Temporal, Kubernetes, and ClickHouse until Postgres queue and trace volume show measured need.
+- **Forensics & v0.3 Pilot Debt (2026-12-13):**
+  - Resolved in Phase 0–2: standalone forensics jobs now persist in SQLite (`forensics_jobs` in `backend/core/storage.py`); `TransformerForensicsAdapter` (`backend/core/forensics_adapter.py`) + `ModelRegistry` (`backend/core/model_registry.py`) decouple GPT-2 internals and support multi-token targets + causal sweeps; `GrayBoxAdapter` (`backend/core/gray_box.py`) collects OTel GenAI signals (`usage`, `logprobs`, `tool_calls`, `latency_ms`/`ttft_ms`, `routing`); `benchmarks.py` + `app.py` support pluggable scorers across all 16 protocols.
+  - Remaining: external human pilot execution (`docs/v0.3/part16-reproduction.md`, `docs/v0.3/part20-pilot.md`), live dataset/template management UI, and Phase 3 (`v0.6` SAE/circuit discovery).
+
+---
+
+## 9. v0.3 Investigation Architecture & Pilot Log (Merged from `docs/v0.3/context.md`)
+
+> Consolidated into root `context.md` on 2026-12-13 as the single source of truth. Reference [EVALS_PRD_v0.3.md](EVALS_PRD_v0.3.md), [docs/v0.3/part16-reproduction.md](docs/v0.3/part16-reproduction.md), and [docs/v0.3/part20-pilot.md](docs/v0.3/part20-pilot.md).
+
+### Implementation Log
+- **Milestone 1 · Investigation entry point:** Investigations opens first ([frontend/index.html](frontend/index.html), [frontend/src/investigations.js](frontend/src/investigations.js)). Tenant-scoped investigations, immutable comparison plans, and runs persist in SQLite (`backend/api/app.py`, `backend/core/investigations.py`). Interrupted runs show planned arms and missing-revision explanations.
+- **Milestone 2 · Durable observability:** Queued runs, idempotency records, leases, and submission spans commit together (`backend/core/storage.py`, `backend/core/investigation_worker.py`). Run traces connect submission, worker execution, inference arms, and artifact publication (`backend/core/investigation_telemetry.py`, `deploy/otel-collector.yaml`). Supports SQLite or PostgreSQL (`EVALS_DB_PATH`) and local or S3-compatible artifact storage (`EVALS_INVESTIGATION_ARTIFACT_STORE=s3`) with SHA-256 verification and 30-day default retention (`RAW_TRACE_RETENTION_DAYS`).
+- **Milestone 3 · Controlled internal experiments:** White-box patching and ablation on frozen plans (`backend/core/intervention_experiments.py`, `backend/core/forensics_adapter.py`, `frontend/src/interventions.js`) with baseline, sham, and intervention arms, hook cleanup verification (`hook_cleanup.forward_hooks_restored`), and `tensor:export` permission gating. Local reference deployment verified `openai-community/gpt2` (`607a30d783dfa663caf39e06633721c8d4cfcd7e`) on CPU float32 with `EVALS_INVESTIGATION_WORKER=external`. Independent human reproduction (`docs/v0.3/part16-reproduction.md`) remains open for M3 exit.
+- **Milestone 4 · Finding review and regression reuse:** Findings workspace (`frontend/src/findings.js`, `backend/core/finding_evidence.py`) supports immutable revisions, citation digest verification, and draft Risk Contract generation (`backend/core/contracts.py`, `backend/core/reporting.py`). Live external pilot validation (`docs/v0.3/part20-pilot.md`) remains open for M4 exit.
+- **Parts 17–20 · Benchmarks & pilot baseline:** 16 synthetic reference protocols defined in [backend/core/reference-v1.yaml](backend/core/reference-v1.yaml) and scored via [backend/core/reference_metrics.py](backend/core/reference_metrics.py) / [backend/core/reference_suite.py](backend/core/reference_suite.py). Gray-box Chat Completions collector (`backend/core/gray_box.py`) checks `response_metadata.finish_reason` via `POST /forensics/targets/gray-box/signal-checks`.
+
+### v0.3 Pilot Topology & Milestones
+- **M1 · Entry point:** Workspace-to-history model-only comparison (implemented; needs trained-model & user validation).
+- **M2 · Durable observability:** Persistent metadata, traces, and artifacts across restart (implemented; deployment verification pending).
+- **M3 · Validated internal experiment:** Independent reproduction on pinned trained checkpoint (implementation exists; external engineer sign-off pending).
+- **M4 · Finding and regression:** Evidence-linked finding review and approved regression test (automated path exists; live pilot evidence pending).
+- **M5 · Broader diagnostics:** Gray-box adapters, 16 live benchmark collectors, and research increments (early implementation).
+
+---
+
+## 10. Model Forensics & Assurance Roadmap (v0.3 → v0.6)
+
+### Strategic Positioning
+- **Category:** AI Model Forensics and Reliability Engineering (*"Find why your AI failed. Verify the cause. Prevent it from happening again."*)
+- **Initial Commercial Wedge:** Model regression root-cause investigation (diagnosing behavioral regressions across fine-tuned, quantized, or updated checkpoints and converting findings into regression gates).
+- **Evidence-Backed Causal Diagnosis Ladder:**
+  - `L0 — Observed` · `L1 — Reproduced` · `L2 — Localized` · `L3 — Intervention-tested` · `L4 — Independently verified` · `L5 — Regression protected`.
+
+### Phase 0: Complete v0.3 Pilot Validation (Immediate Blockers)
+- [x] Persist standalone forensics jobs (`backend/core/forensics_service.py`) in SQLite via `backend/core/storage.py` (`forensics_jobs` table) with TTL expiry (`test_forensics_persistence.py`).
+- [ ] Validate trained-checkpoint execution and Playwright browser tests (resolve the 5 skipped backend tests).
+- [ ] Execute [docs/v0.3/part16-reproduction.md](docs/v0.3/part16-reproduction.md) and [docs/v0.3/part20-pilot.md](docs/v0.3/part20-pilot.md) with an external ML engineer; record pilot baseline metrics.
+
+### Phase 1: v0.4 — Multi-Model Forensic Engine (P0)
+- [x] **Multi-model adapter & registry:** Shared `ModelAdapter` interface + dynamic `ModelRegistry` (`backend/core/model_registry.py`) supporting `GPT-2`, `Qwen`, `Llama`, `Gemma`, `Mistral`, and hosted APIs (lightweight native PyTorch module-path adapters, optional `TransformerLens`, CPU/GPU config, precision/VRAM & tokenizer checks).
+- [x] **Interactive Model Explorer UI:** Projection layer in `frontend/src/explorer.js` + DOM wiring in `frontend/src/explorer_dom.js`, `frontend/index.html`, and `frontend/src/app.js` (architecture view, token inspector, layer/neuron inspector, attention explorer, causal heatmaps, prediction evolution, separating L2 observational views from L3 interventions; `frontend/tests/explorer.test.mjs`).
+- [x] **Automated causal localization:** Layer-by-layer, token-by-token, `residual`/`attn`/`mlp` patching/ablation sweeps with matched sham controls and ranked effects (`TransformerForensicsAdapter.run_causal_sweep`).
+- [x] **Multi-token & statistical scoring:** Removed single-token restriction in `backend/core/forensics_adapter.py`; added multi-token sequence probability, logit/log-prob diff, KL/JS divergence, normalized restoration score, rank/entropy changes, 95% CIs, and Cohen's d (`backend/core/forensics_scoring.py`).
+- [x] **Dataset management & experiment templates:** Versioned datasets, splits, deterministic/stratified sampling, and reusable forensic templates (`backend/core/datasets.py`, `datasets` & `forensic_templates` SQLite tables in `backend/core/storage.py`, `/datasets` & `/forensics/templates` routes in `backend/api/app.py`, `backend/tests/test_datasets_and_templates.py`).
+
+### Phase 2: v0.5 — Advanced Diagnostics & Live Benchmarks (P1)
+- [x] **Logit lens & tuned lens (`MI3`):** Layer-wise top-k predictions, probability trajectories, entropy, stabilization layer (`backend/core/drift.py`).
+- [x] **Model version comparison & drift (`AD3`):** Base vs fine-tuned / checkpoint A vs B comparison with output flip rate, probability drift, linear CKA similarity, and tokenizer alignment warnings (`backend/core/drift.py`).
+- [x] **Advanced gray-box observability (`OB4`):** Expanded `backend/core/gray_box.py` to OTel GenAI-aligned signals (`logprobs`, `usage`/`cached_tokens`, `tool_calls`, `latency_ms`/`ttft_ms`/`inter_token_latency_ms`, `routing`).
+- [x] **Live benchmark collectors (16 benchmarks):** Added pluggable `SCORER_REGISTRY` & `METHOD_ALLOWED_SCORERS` for `MI1–MI4`, `BE1–BE3`, `OB1–OB4`, `AD1–AD3`, `DX1–DX2` in `backend/core/benchmarks.py` and lifted the `BE2`-only promotion limit in `backend/api/app.py`.
+- [x] **Reproducibility bundle export:** Export `investigation-XXXX/` packages (`manifest.json`, `model_identity.json`, `experiment_plan.yaml`, `traces/`, `interventions/`, `evidence_digests.json`, `reproduction.py`, `regression_tests/`) via `backend/core/bundles.py`.
+
+### Phase 3: v0.6 — Mechanistic Interpretability & Competitive Moat (P2)
+- [x] **SAE feature explorer (`MI2`):** Feature encoding/decoding, `L0` sparsity, reconstruction error (`MSE`/`RMSE`/cosine/`FVU`), co-activation Jaccard pairs, feature steering (`scale`/`clamp`/`add`), auto vs validated description search, and optional SAELens loader (`backend/core/sae.py`, `/forensics/sae/{analyze,steer,features/search}` in `backend/api/app.py`, `backend/tests/test_sae_explorer.py`).
+- [ ] **Circuit discovery & attribution graphs (`MI1`, `MI4`):** Interactive dependency graphs, pruning, circuit isolation/ablation, faithfulness and completeness testing.
+- [ ] **Moat capabilities:** Learned linear probes, automated hypothesis generation/testing, distributed worker execution, Python SDK, custom diagnostic extensions, and permissioned forensic knowledge base.
+
+---
+
+## 11. Session Handoff & Resume State (2026-12-13)
+
+> **For next chat:** Read this section first and resume directly from the **Next Up** queue below.
+
+### Local Environment & Test Commands
+- **Python env:** `.venv311` (created with `uv`, Python `3.11.9`, CUDA PyTorch `2.14.1+cu130` verified on `NVIDIA GeForce RTX 3060 Laptop GPU`, `transformers==5.27.1`).
+- **Cached checkpoint:** `openai-community/gpt2` pinned at `607a30d783dfa663caf39e06633721c8d4cfcd7e` is cached locally in HuggingFace hub cache.
+- **Backend tests:** `.venv311\Scripts\python.exe -m pytest -q backend/tests/` (latest full suite: **663 passed, 10 skipped**, including `test_trained_checkpoint_worker.py` on real GPT-2 weights, `test_datasets_and_templates.py`, and `test_sae_explorer.py`).
+- **Frontend & shared tests:** `bun test frontend/tests/ shared/tests/` (latest: **83 passed, 0 failed**).
+
+### Completed in Last Session
+- **Design decisions locked:** Native PyTorch `ModelAdapter` protocol (`TransformerLens` optional); `openai-community/gpt2` (`607a30d783dfa663caf39e06633721c8d4cfcd7e`) as pilot target.
+- **Phase 0:** SQLite `forensics_jobs` persistence + TTL expiry (`backend/core/storage.py`, `backend/core/forensics_service.py`, `backend/api/app.py`, `backend/tests/test_forensics_persistence.py`).
+- **Phase 1 (core):** `ModelAdapter` + `ModelRegistry` (`backend/core/model_registry.py`), multi-token + statistical scoring (`backend/core/forensics_scoring.py`), `TransformerForensicsAdapter` + `run_causal_sweep` (`backend/core/forensics_adapter.py`), Explorer UI projections (`frontend/src/explorer.js`, `frontend/tests/explorer.test.mjs`, `backend/tests/test_multi_model_forensics.py`).
+- **Phase 2 (core):** OTel GenAI `GrayBoxAdapter` signals (`backend/core/gray_box.py`), 16-benchmark pluggable `SCORER_REGISTRY` + promotion rules (`backend/core/benchmarks.py`, `backend/api/app.py`), `linear_cka` / `compare_model_versions` / `compute_logit_lens` (`backend/core/drift.py`), `export_reproducibility_bundle` (`backend/core/bundles.py`, `backend/tests/test_phase2_diagnostics.py`).
+- **Explorer DOM & API wiring (Phase 1 finish):** Exposed `POST /forensics/causal-sweep`, `POST /forensics/drift`, `POST /forensics/logit-lens`, and `GET /investigations/{id}/bundle` (`json`/`zip`) in `backend/api/app.py` (`backend/tests/test_phase1_phase2_api.py`); wired `frontend/src/explorer.js` projections into `#forensics-explorer-panel` via `frontend/src/explorer_dom.js`, `frontend/index.html`, and `frontend/src/app.js` (`frontend/tests/explorer.test.mjs`).
+- **Dataset management & experiment templates (Phase 1 complete):** Added `DatasetSpec`, `DatasetItem`, `DatasetSampleRequest`, `ForensicTemplateSpec`, `TemplateInstantiateRequest`, deterministic/stratified `sample_dataset`, and `instantiate_template` in `backend/core/datasets.py`; persisted `datasets` & `forensic_templates` tables in `backend/core/storage.py`; exposed `/datasets`, `/datasets/{id}/versions/{v}`, `/datasets/{id}/versions/{v}/sample`, `/forensics/templates`, `/forensics/templates/{id}/versions/{v}`, and `/forensics/templates/{id}/versions/{v}/instantiate` in `backend/api/app.py` (`backend/tests/test_datasets_and_templates.py`, 5 tests).
+- **SAE feature explorer (`MI2`, Phase 3 start):** Added `SaeWeights`, `encode_features`, `decode_features`, `analyze_sae_activations` (`L0` sparsity, reconstruction error, co-activation), `steer_sae_features`, `search_sae_features` (auto vs validated), and optional `load_sae_lens_weights` in `backend/core/sae.py`; exposed `/forensics/sae/analyze`, `/forensics/sae/steer`, and `/forensics/sae/features/search` in `backend/api/app.py` (`backend/tests/test_sae_explorer.py`, 4 tests).
+
+### Next Up (Ordered Resume Queue)
+1. **Phase 3 (`v0.6` Mechanistic Interpretability, cont.):** Circuit discovery & attribution graphs (`MI1`, `MI4`), learned linear probes, and automated hypothesis testing.
+2. **Remaining pilot/integration tasks:** Playwright browser tests (resolve remaining skipped tests), external ML engineer execution of `docs/v0.3/part16-reproduction.md` and `docs/v0.3/part20-pilot.md`, and isolated candidate-runtime wiring (Parts 13/14/16/19).

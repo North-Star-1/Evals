@@ -2,6 +2,7 @@ import { validateProjectSetup, parseContractDocument, validateContractSpec, diff
   canApproveContract, campaignView, createApiClient } from "./core.js";
 import { failureExplorerView, reproduceCommand, releaseReportView } from "./reports.js";
 import { forensicsWorkspaceView } from "./forensics.js";
+import { renderExplorerWorkspace } from "./explorer_dom.js";
 import { mountInvestigations } from "./investigations.js";
 import "./visuals.js";
 
@@ -426,6 +427,7 @@ function resetForensicsCapabilities() {
   forensicsCapability = null;
   $("forensics-capture").disabled = true;
   $("forensics-intervene").disabled = true;
+  if ($("forensics-sweep-btn")) $("forensics-sweep-btn").disabled = true;
   $("forensics-capabilities").textContent = "Check capabilities for the selected target and mode.";
 }
 $("forensics-target").addEventListener("change", resetForensicsCapabilities);
@@ -439,6 +441,18 @@ action("forensics-capabilities-form", "submit", async () => {
   $("forensics-capabilities").textContent = readable(capabilities);
   $("forensics-capture").disabled = !view.activationsAvailable || !["developer", "admin"].includes(role);
   $("forensics-intervene").disabled = !view.interventionEnabled || !["developer", "admin"].includes(role);
+  if ($("forensics-sweep-btn")) {
+    $("forensics-sweep-btn").disabled = !view.interventionEnabled || !["developer", "admin"].includes(role);
+  }
+  const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
+  renderExplorerWorkspace(document, {
+    registration: target ? {
+      model_id: target.model_id,
+      family: target.family || "unknown",
+      access_mode: $("forensics-mode").value,
+      backend: "pytorch",
+    } : null,
+  });
   $("forensics-status").textContent = view.activationsAvailable
     ? "Scoped activation capture available." : "Only the listed observable signals are available for this mode.";
 });
@@ -488,4 +502,36 @@ action("forensics-result-form", "submit", async () => {
     expires_at: data.expires_at, raw_omission_reason: data.raw_omission_reason,
     raw_tensors: data.capture?.raw_tensors ?? null,
   });
+  const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
+  renderExplorerWorkspace(document, {
+    registration: target ? { model_id: target.model_id, access_mode: $("forensics-mode").value } : null,
+    tokens: data.capture?.tokens ?? [],
+    captureSummaries: data.capture?.summaries ?? [],
+    attentionHeads: data.capture?.attention_heads ?? [],
+    layerPredictions: data.capture?.layer_predictions ?? [],
+  });
+});
+action("forensics-sweep-form", "submit", async () => {
+  if (!forensicsCapability) throw new Error("Check target capabilities first");
+  const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
+  if (!target) throw new Error("Select a configured target");
+  const component = $("forensics-sweep-component").value;
+  const sweepResult = await api.post("/forensics/causal-sweep", {
+    target_id: target.target_id,
+    mode: "white_box",
+    prompt: $("forensics-prompt").value,
+    patch_prompt: $("forensics-donor").value || null,
+    target_token: $("forensics-score-token").value,
+    layers: integerList("forensics-layers"),
+    token_indices: integerList("forensics-tokens"),
+    kind: $("forensics-kind").value,
+    components: [component],
+    seed: integerList("forensics-seeds")[0] ?? 0,
+  });
+  renderExplorerWorkspace(document, {
+    registration: { model_id: target.model_id, family: sweepResult.family, access_mode: "white_box" },
+    sweepResult,
+    component,
+  });
+  $("forensics-status").textContent = "Causal sweep completed.";
 });

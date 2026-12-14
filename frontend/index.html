@@ -513,6 +513,29 @@
         <label class="check"><input id="forensics-export" type="checkbox"> Include raw tensors for this read</label>
         <button class="btn secondary">Refresh result</button>
       </div></form>
+      <div id="forensics-explorer-panel" class="card stacked">
+        <div class="card-hd"><h3>Interactive model explorer</h3><span class="hint">L2 observational vs L3 intervention-tested</span></div>
+        <div class="card-bd">
+          <form id="forensics-sweep-form" class="inline-row">
+            <div class="field"><label for="forensics-sweep-component">Sweep component</label>
+              <select id="forensics-sweep-component"><option value="residual">Residual stream</option><option value="attn">Attention</option><option value="mlp">MLP</option></select>
+            </div>
+            <button id="forensics-sweep-btn" class="btn primary" disabled>Run causal sweep</button>
+          </form>
+          <div class="columns stacked">
+            <div><h4>Model architecture</h4><div id="explorer-arch"><p class="hint">Select a target to inspect architecture.</p></div></div>
+            <div><h4>Causal heatmap (L3)</h4><div id="explorer-heatmap-view"><p class="hint">Run a causal sweep to view L3 intervention effects.</p></div></div>
+          </div>
+          <div class="columns stacked">
+            <div><h4>Token inspector (L2)</h4><div id="explorer-tokens-view"><p class="hint">No tokens captured yet.</p></div></div>
+            <div><h4>Layer &amp; neuron inspector (L2)</h4><div id="explorer-layers-view"><p class="hint">Run activation capture to inspect layer summaries.</p></div></div>
+          </div>
+          <div class="columns stacked">
+            <div><h4>Attention explorer (L2)</h4><div id="explorer-attention-view"><p class="hint">Attention weights were not captured.</p></div></div>
+            <div><h4>Prediction evolution (L2)</h4><div id="explorer-prediction-evolution"><p class="hint">Layer-wise prediction trajectory is unavailable.</p></div></div>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 </body>

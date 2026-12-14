@@ -49,7 +49,7 @@ In the source checkout, configure `EVALS_TOKEN_SIGNING_SECRET` with at least
 python -m uvicorn backend.api.app:get_app --factory --host 127.0.0.1 --port 8000
 ```
 
-For the frontend, run `npm install` at the repository root and open
+For the frontend, run `bun install` at the repository root and open
 `http://127.0.0.1:8000/app/`. Connect using an authorized control-plane token.
 Frontend assets are served from the checkout.
 
@@ -65,7 +65,7 @@ cache the pinned checkpoint and tokenizer locally, and set
 checkpoint commit and authorized tenant UUID. Open **Deployment assurance**
 and choose **Load refund assurance sample** to use the refund fixture.
 
-See the [v0.3 implementation log](docs/v0.3/context.md#implementation-log)
+See the [v0.3 implementation log](context.md#9-v03-investigation-architecture--pilot-log-merged-from-docsv03contextmd)
 for separate worker, retained evidence, and collector setup.
 
 ## Separate investigation workers
@@ -160,20 +160,24 @@ running API invokes it at startup and every 60 seconds. Local standalone callers
 can invoke the same operation for maintenance. The current artifact store is
 in memory, and restarting the process discards its contents.
 
+## Forensics, datasets & mechanistic interpretability
+
+Beyond deployment assurance campaigns, the control plane exposes:
+- **Multi-model forensics & diagnostics:** `POST /forensics/causal-sweep`, `POST /forensics/drift` (output flip rate, probability drift, linear CKA), `POST /forensics/logit-lens`, and `GET /investigations/{id}/bundle` (`json`/`zip`).
+- **Versioned datasets & reusable templates:** `POST /datasets`, `GET /datasets`, `GET /datasets/{id}/versions/{v}`, `POST /datasets/{id}/versions/{v}/sample`, and `/forensics/templates` (`POST`, `GET`, `instantiate`).
+- **SAE feature explorer (`MI2`):** `POST /forensics/sae/analyze` (`L0` sparsity, reconstruction error, co-activation), `POST /forensics/sae/steer`, and `POST /forensics/sae/features/search`.
+
+See [context.md](context.md) for the full roadmap and [EVALS_PRD_v0.3.md](EVALS_PRD_v0.3.md) for product requirements.
+
 ## Full test suite
 
-From the repository root, install the package and workspace dependencies, then
-run all three suites:
+From the repository root, install dependencies with Bun and Python (`uv` / `.venv311`), then run all suites:
 
 ```powershell
-python -m pip install ".[server,test]"
-npm.cmd ci
-python -m pytest backend/tests -q
-npm.cmd test --workspace frontend
-npx.cmd --yes bun test shared/tests
+bun install
+.venv311\Scripts\python.exe -m pytest -q backend/tests/
+bun test frontend/tests/ shared/tests/
 ```
-
-The last command uses Bun through npm when Bun is not installed globally.
 Synthetic JSON fixtures under `data/tests/` belong in Git; local databases and
 other data remain ignored. Parts 1–8 fixtures were reconstructed from the existing
 test contracts because their original files were absent from the checkout and
@@ -189,8 +193,8 @@ evidence. The pilot tests exercise the local components with synthetic inputs.
 Install the distribution before running packaging acceptance:
 
 ```powershell
-python -m pytest -q backend/tests/test_pilot_acceptance.py backend/tests/test_retention_and_packaging.py
-npm test --workspace frontend
+.venv311\Scripts\python.exe -m pytest -q backend/tests/test_pilot_acceptance.py backend/tests/test_retention_and_packaging.py
+bun test frontend/tests/
 ```
 
 The pilot suite exercises simulator, faults, evidence, policy, CI, replay,
