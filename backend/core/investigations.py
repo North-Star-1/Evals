@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, model_serializer, model_validator
 
+from backend.core.forensics_adapter import TransformerForensicsAdapter
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
 from backend.core.gray_box import GrayBoxAdapter, unavailable
 from backend.schemas.entities import StrictModel
@@ -62,6 +63,14 @@ class ComparisonPlanSettings(StrictModel):
     adapter_version: Label | None = None
     model_config_version: Label | None = None
     generation_settings: dict[str, str | int | float | bool] | None = None
+    runtime_fingerprint: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")] | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_runtime(self, serialize):
+        result = serialize(self)
+        if self.runtime_fingerprint is None:
+            result.pop("runtime_fingerprint", None)
+        return result
 
     @model_validator(mode="after")
     def validate_pairs(self):
@@ -111,12 +120,26 @@ def compare(
     deadline = monotonic() + plan.resource_limit.max_runtime_seconds
     pairs = []
     revision_incomplete = False
+    checkpoint = None
+
+    def adapter_for_prompt(prompt):
+        nonlocal checkpoint
+        if checkpoint is not None:
+            checkpoint.set_inputs(prompt=prompt)
+            return checkpoint
+        adapter = target.adapter_factory(prompt=prompt)
+        if isinstance(adapter, TransformerForensicsAdapter):
+            checkpoint = adapter
+        return adapter
+
     for example in plan.inputs:
         for repetition, seed in enumerate(plan.seeds, start=1):
             pair = {"input_id": example.id, "group": example.group, "repetition": repetition, "seed": seed}
-            baseline = _observe(target, requested_revision, example, "baseline", seed, deadline, plan.requested_signals)
+            baseline = _observe(target, requested_revision, example, "baseline", seed, deadline, plan.requested_signals,
+                                adapter_for_prompt)
             record({**pair, **baseline})
-            changed = _observe(target, requested_revision, example, "changed", seed, deadline, plan.requested_signals)
+            changed = _observe(target, requested_revision, example, "changed", seed, deadline, plan.requested_signals,
+                               adapter_for_prompt)
             record({**pair, **changed})
             effect = None
             if baseline["score"] is not None and changed["score"] is not None:
@@ -164,6 +187,7 @@ def compare(
 def _observe(
     target: ForensicsTarget, requested_revision: str | None, example: ComparisonInput,
     condition: str, seed: int, deadline: float, requested_signals: list[str],
+    adapter_for_prompt,
 ) -> dict:
     observation = {
         "condition": condition, "collection_status": "failed", "score": None, "output": None,
@@ -180,7 +204,7 @@ def _observe(
         return {**observation, "missing_reason": "Runtime budget exhausted before inference."}
     try:
         prompt = example.baseline_prompt if condition == "baseline" else example.changed_prompt
-        adapter = target.adapter_factory(prompt=prompt)
+        adapter = adapter_for_prompt(prompt)
         if getattr(adapter, "model_id", None) != target.model_id:
             raise ValueError("Adapter model identity mismatch")
         try:

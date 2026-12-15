@@ -6,14 +6,18 @@ uses the existing simulator and verifier through the local assurance API.
 
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+from io import BytesIO
+import json
 from types import SimpleNamespace
 from uuid import UUID, uuid4
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
 
 from backend.api.app import create_app
 from backend.core.auth import Role, TokenService
+from backend.core.bundles import verify_bundle_archive
 from backend.core.evidence import SqliteArtifactStore
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
 from backend.schemas.entities import RiskContract
@@ -159,6 +163,10 @@ def test_reviewer_reopens_claim_evidence_and_preserves_the_reviewed_revision(wor
         revision = body(client.get(finding_url, headers=work.reviewer), 200)["revisions"][0]
         evidence = body(client.get(revision["evidence_url"], headers=work.reviewer), 200)
         claim = evidence["claims"][0]
+        assert claim["evidence_assessment"]["level"] == "L0"
+        assert run["evidence_assessment"]["level"] == "L0"
+        exported = body(client.get(f"/investigations/{run['investigation_id']}/bundle", headers=work.reviewer), 200)
+        assert exported["manifest"]["evidence_level"] == "L0"
         assert claim["run_id"] == run["run_id"]
         assert claim["plan_version"] == run["plan_version"]
         assert {item["condition"]: item["output"]["text"] for item in claim["measurements"]} == {
@@ -266,25 +274,76 @@ def test_expired_evidence_reopens_with_original_claim_digests(workspace, monkeyp
     with workspace() as work:
         evidence = body(work.client.get(revision["evidence_url"], headers=work.reviewer), 200)
         measurements = evidence["claims"][0]["measurements"]
+        assessment = evidence["claims"][0]["evidence_assessment"]
+        assert assessment["level"] is None
+        assert assessment["coverage"]["retained"] == 0
+        assert {item["status"] for item in assessment["missing"]} == {"expired"}
         assert {item["artifact_digest"] for item in measurements} == {
             item["artifact_digest"] for item in original["claims"][0]["observations"]
         }
         assert all(item["availability"] == "expired" for item in measurements)
         assert all(item.get("output") is None for item in measurements)
+        assert review(work, original["id"]).status_code == 409
         expired_review = body(review(work, original["id"], disposition="expired"), 201)
         history = body(work.client.get(f"/findings/{original['id']}", headers=work.reviewer), 200)
         assert history["revisions"][0]["reviews"] == [expired_review]
 
 
-def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_restart(workspace):
+def test_bundle_selects_completed_run_and_its_original_plan(workspace):
+    with workspace() as work:
+        _, first = start_finding(work)
+        investigation = first["investigation_id"]
+        plan = {**first["plan"], "seeds": [17]}
+        saved = save_plan(work.client, investigation, plan)
+        second = wait_for_run(work.client, body(submit_run(
+            work.client, investigation, saved["version"], key="second-bundle-plan",
+        ), 202)["status_url"])
+        path = f"/investigations/{investigation}/bundle"
+        assert work.client.get(path).status_code == 409
+        export = body(work.client.get(path, params={"run_id": first["run_id"]}), 200)
+        manifest = export["manifest"]
+        assert manifest["run_id"] == first["run_id"]
+        assert manifest["plan_version"] == first["plan_version"] != second["plan_version"]
+        assert manifest["model"]["model_id"] == first["target"]["model_id"]
+        assert manifest["model"]["requested_revision"] == first["target"]["requested_revision"]
+        assert work.client.get(path, params={"run_id": first["run_id"]}, headers=work.foreign).status_code == 404
+        response = work.client.get(path, params={"run_id": first["run_id"], "format": "zip"})
+        assert response.status_code == 200, response.text
+        digest = response.headers["X-Evals-Manifest-Digest"]
+        assert digest == export["manifest_digest"]
+        assert verify_bundle_archive(BytesIO(response.content), expected_manifest_digest=digest) == manifest
+        with ZipFile(BytesIO(response.content)) as archive:
+            files = {name: archive.read(name) for name in archive.namelist()}
+        assert json.loads(files["plan.json"])["seeds"] == [7]
+        assert json.loads(files["trace.json"])["trace_id"] == first["trace_id"]
+        for item in json.loads(files["artifact_manifests.json"]):
+            assert item["digest"] == manifest["files"][item["path"]]["sha256"]
+            assert files[item["path"]] == work.client.get(item["export_url"]).content
+        with pytest.raises(ValueError, match="manifest digest mismatch"):
+            verify_bundle_archive(BytesIO(response.content), expected_manifest_digest="sha256:" + "0" * 64)
+        for bad_files, reason in (({**files, "plan.json": files["plan.json"].replace(b"[7]", b"[8]")}, "digest"),
+                                  ({**files, "../plan.json": b"traversal"}, "Unsafe")):
+            tampered = BytesIO()
+            with ZipFile(tampered, "w") as archive:
+                for name, data in bad_files.items():
+                    archive.writestr(name, data)
+            with pytest.raises(ValueError, match=reason):
+                verify_bundle_archive(tampered, expected_manifest_digest=digest)
+
+
+@pytest.mark.parametrize("explicit_cases,review_retracted", [(False, False), (True, False), (True, True)])
+def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_restart(
+    workspace, explicit_cases, review_retracted,
+):
     with workspace() as work:
         client = work.client
         original, _ = start_finding(work)
         body(post(client, "/findings", original), 201)
         finding_url = f"/findings/{original['id']}"
         project_id = original["project_id"]
+        strata = ["control", "changed"] if explicit_cases else ["refund"]
         spec = {**VALID_VECTORS["valid_contract_spec"],
-                "sampling": {"planned_trials": 2, "strata": ["refund"]}}
+                "sampling": {"planned_trials": 2, "strata": strata}}
         draft_request = {"project_id": project_id, "format": "json", "spec": spec, "finding_revision": 1}
         before_review = post(client, finding_url + "/contracts", draft_request)
         assert before_review.status_code == 409, before_review.text
@@ -345,6 +404,8 @@ def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_
             }, headers={"Authorization": f"Bearer {lease['worker_token']}"}), 200)
             cases[trial_id] = evidence.artifact_digest, safe_retry
 
+        if review_retracted:
+            body(review(work, original["id"], disposition="disagree"), 201)
         decision = body(post(client, f"/campaigns/{campaign['id']}/decision"), 201)
         assert decision["status"] == "BLOCK"
 
@@ -356,6 +417,13 @@ def test_approved_regression_keeps_the_exact_source_and_both_case_results_after_
         assert report["finding_source"] == source
         assert report["contract_digest"] == active["contract_digest"]
         assert report["fixture_digest"] == active["fixture_digest"]
+        if explicit_cases and not review_retracted:
+            protected = report["regression_protection"]
+            assert protected["level"] == "L5"
+            assert cases[protected["control"]["trial_id"]][1] is True
+            assert cases[protected["changed"]["trial_id"]][1] is False
+        else:
+            assert "regression_protection" not in report
         for trial_id, (digest, passed) in cases.items():
             evidence = body(work.client.get(f"/trials/{trial_id}/explorer", headers=work.reviewer), 200)
             assert evidence["evidence"]["artifact_digest"] == digest

@@ -1,3 +1,5 @@
+import { evidenceLabel } from "./explorer.js";
+
 const $ = (id) => document.getElementById(id);
 const findingUrl = (id) => `/findings/${id}`;
 const revisionUrl = (finding) => `${findingUrl(finding.id)}/revisions/${finding.revision}`;
@@ -19,6 +21,9 @@ function button(text, onClick) {
 
 function retainedPairs(run) {
   if (!terminal(run)) return [];
+  if (run.diagnostic) return run.diagnostic.cells.filter((cell) => cell.availability === "available" && cell.status === "completed")
+    .map((cell) => [{ cell_id: cell.cell_id, artifact_digest: cell.artifact_digest, input_id: cell.input_id,
+      repetition: cell.repetition, seed: cell.seed, label: `${cell.component} · Layer ${cell.layer} · Token ${cell.token_index}` }]);
   const manifests = new Map((run.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
   const groups = new Map();
   for (const arm of run.observations) {
@@ -138,6 +143,11 @@ export function mountFindings(notice, showRun, openContract) {
       const article = node("article", "");
       article.className = "comparison-pair";
       article.append(node("h4", claim.statement), node("p", `Plan revision ${claim.plan_version} · Run ${claim.run_id}`));
+      article.append(node("p", evidenceLabel(claim.evidence_assessment)));
+      if (claim.evidence_assessment?.verification_level) {
+        article.append(node("p", evidenceLabel({ level: claim.evidence_assessment.verification_level })));
+      }
+      for (const reason of claim.evidence_assessment?.reasons ?? []) article.append(node("p", reason));
       const scope = claim.intervention;
       if (scope) {
         const control = scope.control_passed == null ? "unavailable" : scope.control_passed ? "passed" : "failed";
@@ -153,8 +163,10 @@ export function mountFindings(notice, showRun, openContract) {
       columns.className = "comparison-columns";
       for (const arm of claim.measurements) {
         const cell = node("div", "");
-        cell.append(node("h4", arm.condition), node("p", `Score ${arm.score ?? "unavailable"} · ${arm.availability}`),
-          node("p", arm.artifact_digest));
+        const diagnostic = arm.diagnostic_cell;
+        cell.append(node("h4", diagnostic ? `${diagnostic.component} · Layer ${diagnostic.layer} · Token ${diagnostic.token_index}` : arm.condition ?? "Diagnostic evidence"),
+          node("p", `${diagnostic ? diagnostic.input_id : `Score ${arm.score ?? "unavailable"}`} · ${arm.availability}`), node("p", arm.artifact_digest));
+        if (diagnostic?.scores) cell.append(node("pre", JSON.stringify(diagnostic.scores, null, 2)));
         if (arm.output) cell.append(node("pre", arm.output.text ?? JSON.stringify(arm.output, null, 2)));
         if (arm.missing_reason) cell.append(node("p", arm.missing_reason));
         columns.append(cell);
@@ -165,6 +177,7 @@ export function mountFindings(notice, showRun, openContract) {
       if (claim.run_url) {
         actions.append(button("Open cited run", () => showRun(finding.investigation_id, claim.run_id).catch(fail)));
       }
+      if (claim.discovery?.run_url) actions.append(button("Open discovery cell source", () => showRun(finding.investigation_id, claim.discovery.run_id).catch(fail)));
       if (claim.run_url && (canWrite() || canReview())) {
         actions.append(button("Rerun cited plan", (event) => perform(event.currentTarget, async () => {
           const run = await client.post(revisionUrl(finding) + "/reruns", { run_id: claim.run_id });
@@ -189,13 +202,14 @@ export function mountFindings(notice, showRun, openContract) {
     editing = from;
     $("finding-form").reset();
     $("finding-kind").value = from?.claim_kind ?? "observation";
-    $("finding-kind").disabled = from ? from.access_mode !== "white_box" : run.operation !== "intervention";
+    $("finding-kind").disabled = from ? from.access_mode !== "white_box"
+      : run.operation !== "intervention" && run.plan.mode !== "validation";
     $("finding-form-title").textContent = from ? "Append finding revision" : "Draft finding";
     $("finding-pair-field").hidden = Boolean(from);
     $("finding-claim-field").hidden = Boolean(from);
     $("finding-claim").required = !from;
     $("finding-pair").replaceChildren(...pairs.map((arms, index) =>
-      new Option(`${arms[0].input_id} · Repetition ${arms[0].repetition} · Seed ${arms[0].seed}`, index)));
+      new Option(arms[0].label ?? `${arms[0].input_id} · Repetition ${arms[0].repetition} · Seed ${arms[0].seed}`, index)));
     if (from) {
       $("finding-hypothesis").value = from.hypothesis;
       $("finding-interpretation").value = from.interpretation;
@@ -232,10 +246,12 @@ export function mountFindings(notice, showRun, openContract) {
       const id = editing?.id ?? crypto.randomUUID();
       const revision = editing ? revisions.at(-1).revision + 1 : 1;
       const project = editing?.project_id ?? investigation.project_id;
+      const measurements = pairs[Number($("finding-pair").value)];
       const claims = editing?.claims ?? [{
         id: crypto.randomUUID(), statement: $("finding-claim").value,
         run_id: run.run_id, plan_version: run.plan_version,
-        observations: pairs[Number($("finding-pair").value)],
+        ...(run.diagnostic ? { diagnostic_cells: measurements.map(({ cell_id, artifact_digest }) => ({ cell_id, artifact_digest })) }
+          : { observations: measurements }),
       }];
       await api.post("/findings", {
         id, revision, tenant_id: tenant, investigation_id: investigation.id,

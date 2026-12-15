@@ -3,6 +3,7 @@ import { validateProjectSetup, parseContractDocument, validateContractSpec, diff
 import { failureExplorerView, reproduceCommand, releaseReportView } from "./reports.js";
 import { forensicsWorkspaceView } from "./forensics.js";
 import { renderExplorerWorkspace } from "./explorer_dom.js";
+import { evidenceLabel } from "./explorer.js";
 import { mountInvestigations } from "./investigations.js";
 import "./visuals.js";
 
@@ -377,6 +378,9 @@ async function loadReport(id) {
     $("report-regression").hidden = !data.finding_source;
     $("report-cases").replaceChildren();
     if (data.finding_source) {
+      $("report-regression-level").hidden = !data.regression_protection;
+      $("report-regression-level").textContent = data.regression_protection
+        ? evidenceLabel(data.regression_protection) : "";
       const link = new URL(location.href);
       link.search = new URLSearchParams({
         finding: data.finding_source.finding_id, revision: String(data.finding_source.revision),
@@ -488,7 +492,41 @@ async function submitForensics(kind) {
   $("forensics-status").textContent = "Job queued in the forensics pool. Refresh result to inspect completion.";
   $("forensics-result").textContent = "Queued " + result.job_id;
 }
-action("forensics-capture-form", "submit", () => submitForensics("capture"));
+async function queueExplorerDiagnostic(question, plan) {
+  if (!forensicsCapability) throw new Error("Check target capabilities first");
+  const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
+  if (!target) throw new Error("Select a configured target");
+  const client = api;
+  const investigation = await client.post("/investigations", { target_id: target.target_id, question });
+  const path = `/investigations/${investigation.id}`;
+  const saved = await client.post(`${path}/plans`, plan);
+  const run = await client.post(`${path}/runs`, { plan_version: saved.version });
+  if (client !== api) return;
+  $("forensics-status").textContent = "Diagnostic queued.";
+  location.hash = "investigations";
+  await investigations.openRun(investigation.id, run.run_id);
+}
+
+action("forensics-capture-form", "submit", () => {
+  if ($("forensics-raw").checked || !$("forensics-score-token").value) return submitForensics("capture");
+  const positions = integerList("forensics-tokens");
+  const donor = $("forensics-donor").value || null;
+  const donorPositions = $("forensics-donor-tokens").value ? integerList("forensics-donor-tokens") : [];
+  if (donorPositions.length && donorPositions.length !== positions.length) {
+    throw new Error("Provide one donor token position per selected recipient token, or leave the mapping empty.");
+  }
+  return queueExplorerDiagnostic("Inspect the selected layers and token positions", {
+    operation: "diagnostic", protocol_version: "diagnostic-v2", mode: "inspection",
+    input_set_version: "explorer-prompt-v1", expected_direction: "no_change",
+    inputs: [{ id: "prompt", group_id: "prompt", prompt: $("forensics-prompt").value, donor_prompt: donor }],
+    selection: { kind: "inspect", layers: integerList("forensics-layers"), positions,
+      components: ["residual", "attn", "mlp"], donor_positions: Object.fromEntries(donorPositions.map((item, i) => [positions[i], item])) },
+    metric: { name: "next_token_probability", units: "probability", target_token: $("forensics-score-token").value },
+    repetitions: 1, seeds: [0],
+    resource_limit: { max_runtime_seconds: $("forensics-runtime").valueAsNumber,
+      max_activation_elements: $("forensics-elements").valueAsNumber },
+  });
+});
 action("forensics-intervention-form", "submit", () => submitForensics("intervention"));
 action("forensics-result-form", "submit", async () => {
   $("forensics-result").textContent = "Loading result…";
@@ -509,29 +547,46 @@ action("forensics-result-form", "submit", async () => {
     captureSummaries: data.capture?.summaries ?? [],
     attentionHeads: data.capture?.attention_heads ?? [],
     layerPredictions: data.capture?.layer_predictions ?? [],
+    evidenceAssessment: data.evidence_assessment,
   });
 });
+$("forensics-sweep-metric").addEventListener("change", () => {
+  const metric = $("forensics-sweep-metric").value;
+  const useFoil = metric === "candidate_margin" || metric === "sequence_contrast";
+  $("forensics-sweep-foil-field").hidden = !useFoil;
+  $("forensics-sweep-foil").required = useFoil;
+  $("forensics-sweep-reduction-field").hidden = metric !== "sequence_contrast";
+});
+
 action("forensics-sweep-form", "submit", async () => {
   if (!forensicsCapability) throw new Error("Check target capabilities first");
   const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
   if (!target) throw new Error("Select a configured target");
-  const component = $("forensics-sweep-component").value;
-  const sweepResult = await api.post("/forensics/causal-sweep", {
-    target_id: target.target_id,
-    mode: "white_box",
-    prompt: $("forensics-prompt").value,
-    patch_prompt: $("forensics-donor").value || null,
-    target_token: $("forensics-score-token").value,
-    layers: integerList("forensics-layers"),
-    token_indices: integerList("forensics-tokens"),
-    kind: $("forensics-kind").value,
-    components: [component],
-    seed: integerList("forensics-seeds")[0] ?? 0,
+  const seeds = integerList("forensics-seeds");
+  const positions = integerList("forensics-tokens");
+  const kind = $("forensics-kind").value;
+  const donorPositions = $("forensics-donor-tokens").value ? integerList("forensics-donor-tokens") : [];
+  if (kind === "patch" && donorPositions.length !== positions.length) {
+    throw new Error("Provide one donor token position per selected recipient token.");
+  }
+  const name = $("forensics-sweep-metric").value;
+  const targetToken = $("forensics-score-token").value;
+  if (!targetToken) throw new Error("Enter the target continuation, including any leading space.");
+  const metric = { name, target_token: targetToken, units: name === "next_token_probability" ? "probability" : "nats" };
+  if (name === "candidate_margin" || name === "sequence_contrast") metric.foil_token = $("forensics-sweep-foil").value;
+  if (name === "sequence_contrast") metric.reduction = $("forensics-sweep-reduction").value;
+  const components = Array.from($("forensics-sweep-component").selectedOptions, (option) => option.value);
+  await queueExplorerDiagnostic("Which selected locations change the candidate score?", {
+    operation: "diagnostic", ...(name === "next_token_probability" ? {} : { protocol_version: "diagnostic-v2", mode: "sweep" }),
+    input_set_version: "explorer-prompt-v1", expected_direction: $("forensics-sweep-direction").value,
+    inputs: [{ id: "prompt", group_id: "prompt", prompt: $("forensics-prompt").value,
+      donor_prompt: kind === "patch" ? $("forensics-donor").value : null }],
+    selection: { kind, layers: integerList("forensics-layers"), positions,
+      components,
+      donor_positions: kind === "patch" ? Object.fromEntries(donorPositions.map((value, index) => [positions[index], value])) : {} },
+    metric,
+    repetitions: seeds.length, seeds,
+    resource_limit: { max_runtime_seconds: $("forensics-runtime").valueAsNumber,
+      max_activation_elements: $("forensics-elements").valueAsNumber },
   });
-  renderExplorerWorkspace(document, {
-    registration: { model_id: target.model_id, family: sweepResult.family, access_mode: "white_box" },
-    sweepResult,
-    component,
-  });
-  $("forensics-status").textContent = "Causal sweep completed.";
 });

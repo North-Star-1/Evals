@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from typing import Any
 
 from backend.core.forensics import TokenAlignmentError, validate_revision
-from backend.core.forensics_scoring import compute_distribution_metrics, summarize_effect_sizes
+from backend.core.forensics_scoring import compute_distribution_metrics, summarize_discovery
 from backend.core.investigation_redaction import redact_investigation
-from backend.core.model_registry import ArchitectureSpec, detect_architecture
+from backend.core.model_registry import ApprovedCheckpoint, ArchitectureSpec, detect_architecture, resolve_approved_checkpoint
 
 
 class TransformerForensicsAdapter:
@@ -28,6 +29,9 @@ class TransformerForensicsAdapter:
         architecture: ArchitectureSpec | None = None,
         model: Any | None = None,
         tokenizer: Any | None = None,
+        checkpoint: ApprovedCheckpoint | None = None,
+        cache: Path | None = None,
+        runtime_fingerprint: str | None = None,
     ):
         validate_revision(revision)
         import torch
@@ -40,19 +44,26 @@ class TransformerForensicsAdapter:
         if model is None or tokenizer is None:
             from transformers import AutoModelForCausalLM, AutoTokenizer
 
+            source = self.model_id
+            if checkpoint is not None:
+                path, profile = resolve_approved_checkpoint(checkpoint, cache, self.adapter_version)
+                if profile["fingerprint"] != runtime_fingerprint:
+                    raise ValueError("Approved checkpoint runtime fingerprint changed")
+                source = str(path)
             self.tokenizer = AutoTokenizer.from_pretrained(
-                self.model_id,
+                source,
                 revision=revision,
                 local_files_only=True,
                 trust_remote_code=False,
             )
             self.model = (
                 AutoModelForCausalLM.from_pretrained(
-                    self.model_id,
+                    source,
                     revision=revision,
                     local_files_only=True,
                     trust_remote_code=False,
                     attn_implementation=self.inference_settings["attention"],
+                    **({"use_safetensors": True, "torch_dtype": torch.float32} if checkpoint is not None else {}),
                 )
                 .to(device)
                 .eval()
@@ -70,7 +81,14 @@ class TransformerForensicsAdapter:
         self.dtype = str(getattr(self.model, "dtype", "float32")).removeprefix("torch.")
         self.tokenizer_version = revision
         self.model_config_version = revision
+        self.runtime_fingerprint = runtime_fingerprint
         self.handles: list[Any] = []
+        if checkpoint is not None:
+            if max(self.tokenizer.get_vocab().values(), default=-1) >= self.model.get_input_embeddings().num_embeddings:
+                raise ValueError("The tokenizer vocabulary exceeds the pinned model's embedding table")
+            for layer in range(len(self._blocks())):
+                for component in ("residual", "attn", "mlp"):
+                    self._component_module(layer, component)
         self._original_hooks = self._hook_ids()
         self.set_inputs(prompt=prompt, patch_prompt=patch_prompt)
 
@@ -111,7 +129,10 @@ class TransformerForensicsAdapter:
         raise ValueError(f"Unsupported component '{component}'")
 
     def _hook_ids(self):
-        return tuple(tuple(getattr(block, "_forward_hooks", ())) for block in self._blocks())
+        architecture = self._get_arch()
+        return tuple(tuple(tuple(getattr(module, "_forward_hooks", ())) for module in (
+            block, getattr(block, architecture.attention_attr, None), getattr(block, architecture.mlp_attr, None),
+        )) for block in self._blocks())
 
     def set_inputs(self, *, prompt: str, patch_prompt: str | None = None):
         """Reuse weights only inside this job. Never carry hooks or tokens across inputs."""
@@ -128,6 +149,7 @@ class TransformerForensicsAdapter:
             tokens = self.model.generate(
                 self.tokens,
                 do_sample=False,
+                use_cache=False,
                 max_new_tokens=self.generation_settings["max_new_tokens"],
                 pad_token_id=self.tokenizer.eos_token_id,
             )
@@ -195,50 +217,177 @@ class TransformerForensicsAdapter:
             selection["donor"] = describe(self.patch_prompt, donor, donor_index)
         return selection
 
+    def describe_inputs(self):
+        def tokens_from(tensor):
+            special = set(getattr(self.tokenizer, "all_special_ids", []))
+            return [{"position": index, "id": token, "text": self.tokenizer.decode([token]),
+                     "special": token in special} for index, token in enumerate(tensor[0].tolist())]
+
+        recipient = tokens_from(self.tokens)
+        donor = None
+        if self.patch_prompt:
+            donor_tokens = self.tokenizer(self.patch_prompt, return_tensors="pt")["input_ids"]
+            if donor_tokens.shape[1] <= self._max_context():
+                donor = tokens_from(donor_tokens)
+        return {"recipient": recipient, "donor": donor,
+                "donor_unavailable_reason": "Donor tokens exceed the supported context." if self.patch_prompt and donor is None else None}
+
+    def describe_architecture(self):
+        architecture = self._get_arch()
+        configuration = self.model.config
+        blocks = self._blocks()
+        return {
+            "model_id": self.model_id, "revision": self.revision, "family": architecture.family,
+            "block_path": architecture.block_path, "layer_count": len(blocks), "hidden_width": self._hidden_size(),
+            "attention_heads": architecture.num_heads(configuration),
+            "key_value_heads": getattr(configuration, "num_key_value_heads", None),
+            "context_length": architecture.max_context(configuration), "supported_context_length": self._max_context(),
+            "dtype": self.dtype, "device": self.device,
+            "component_sites": {"residual": architecture.block_path, "attn": architecture.attention_attr,
+                                "mlp": architecture.mlp_attr},
+        }
+
+    def inspect_prediction(self, *, layer, position, candidate, top_k=5, tolerance=1e-5):
+        """Project one residual position through final normalization and the output head."""
+        self.validate_selection([layer], [position], 1_000_000)
+        blocks = self._blocks()
+        family = self._get_arch().family
+        backbone = getattr(self.model, "transformer" if family == "gpt2" else "model", None)
+        norm = getattr(backbone, "ln_f" if family == "gpt2" else "norm", None)
+        output_head = self.model.get_output_embeddings()
+        if not callable(norm) or not callable(output_head):
+            return {"unavailable_reason": "Final normalization or vocabulary projection is unavailable."}
+        token_ids = self.tokenizer.encode(candidate, add_special_tokens=False)
+        if len(token_ids) != 1:
+            return {"unavailable_reason": "Candidate rank requires one vocabulary token."}
+        candidate_id = token_ids[0]
+        selected = {}
+
+        def capture(index):
+            def record(module, inputs, output):
+                residual = output[0] if isinstance(output, tuple) else output
+                selected[index] = residual[0, position, :].detach().clone()
+            return record
+
+        final = len(blocks) - 1
+        try:
+            for index in sorted({layer, final}):
+                self.handles.append(blocks[index].register_forward_hook(capture(index)))
+            with self.torch.inference_mode():
+                direct = self.model(self.tokens, use_cache=False).logits[0, position].float()
+                projected = {index: output_head(norm(vector.unsqueeze(0)))[0].float()
+                             for index, vector in selected.items()}
+                direct_p = direct.softmax(-1)
+                projected_p = projected[final].softmax(-1)
+                maximum_error = float((direct_p - projected_p).abs().max().item())
+                parity = int(projected_p.argmax()) == int(direct_p.argmax()) and maximum_error <= tolerance
+                if not parity:
+                    return {"unavailable_reason": "Final residual projection differs from direct inference.",
+                            "maximum_probability_error": maximum_error, "tolerance": tolerance}
+                probabilities = projected[layer].softmax(-1)
+                logits_log_prob = projected[layer].log_softmax(-1)
+                top = probabilities.topk(min(top_k, probabilities.shape[0]))
+                return {"layer": layer, "position": position, "candidate_id": candidate_id,
+                        "candidate_probability": float(probabilities[candidate_id]),
+                        "candidate_rank": int((probabilities > probabilities[candidate_id]).sum().item()) + 1,
+                        "entropy": float(-(probabilities * logits_log_prob).sum()),
+                        "top_k": [{"id": index, "text": self.tokenizer.decode([index]), "probability": score}
+                                  for index, score in zip(top.indices.tolist(), top.values.tolist())],
+                        "final_parity": {"valid": parity, "maximum_probability_error": maximum_error,
+                                         "tolerance": tolerance, "top_token_id": int(direct_p.argmax())}}
+        finally:
+            self.clear_hooks()
+
+    def inspect_attention(self, *, layer, position):
+        self.validate_selection([layer], [position], 1_000_000)
+        length = self.tokens.shape[1]
+        if length > 128:
+            return {"unavailable_reason": "Attention inspection is limited to 128 prompt tokens."}
+        captured = {}
+
+        def capture(module, inputs, output):
+            if isinstance(output, tuple) and len(output) >= 2 and self.torch.is_tensor(output[1]):
+                captured["rows"] = output[1][0, :, position, :].detach().float().cpu()
+
+        try:
+            self.handles.append(self._component_module(layer, "attn").register_forward_hook(capture))
+            with self.torch.inference_mode():
+                self.model(self.tokens, use_cache=False)
+        finally:
+            self.clear_hooks()
+        rows = captured.get("rows")
+        if rows is None:
+            return {"unavailable_reason": "The checkpoint did not return attention weights."}
+        if (rows.shape[-1] != length or not self.torch.isfinite(rows).all()
+                or not self.torch.allclose(rows.sum(-1), self.torch.ones(rows.shape[0]), atol=1e-5, rtol=0)
+                or (position + 1 < length and rows[:, position + 1:].abs().max() > 1e-7)):
+            return {"unavailable_reason": "Attention rows did not pass normalization and causal-mask checks."}
+        return {"layer": layer, "query_position": position,
+                "module": self._get_arch().attention_attr, "normalization": "softmax",
+                "masked_key_positions": list(range(position + 1, length)),
+                "heads": [{"head": index, "weights": weights} for index, weights in enumerate(rows.tolist())]}
+
     def _score_tokens(self, encoded: list[int]) -> dict[str, Any]:
         """Score single-token or multi-token target continuation under current hooks."""
         with self.torch.inference_mode():
             if len(encoded) == 1:
                 logits = self.model(self.tokens, use_cache=False).logits[0, -1].float()
-                probs = logits.softmax(dim=-1)
-                score = float(probs[encoded[0]].item())
+                log_probability = float(logits.log_softmax(dim=-1)[encoded[0]].item())
+                score = math.exp(log_probability)
                 return {
                     "score": score,
-                    "log_prob": math.log(max(score, 1e-12)),
+                    "log_prob": log_probability,
                     "per_token_probs": [score],
+                    "per_token_log_probs": [log_probability],
                     "logits": logits.detach().cpu().tolist(),
                 }
 
             # Multi-token sequence probability: teacher-forced product of conditional probabilities.
-            target_tensor = self.torch.tensor([encoded], dtype=self.tokens.dtype, device=self.device)
+            if self.tokens.shape[1] + len(encoded) - 1 > self._max_context():
+                raise ValueError("Continuation exceeds the supported model context")
+            target_tensor = self.torch.tensor([encoded[:-1]], dtype=self.tokens.dtype, device=self.device)
             full_tokens = self.torch.cat([self.tokens, target_tensor], dim=1)
             logits_seq = self.model(full_tokens, use_cache=False).logits[0].float()
             prompt_len = self.tokens.shape[1]
             per_token_probs: list[float] = []
+            per_token_log_probs: list[float] = []
             total_log_prob = 0.0
             first_logits = logits_seq[prompt_len - 1]
             for offset, tok_id in enumerate(encoded):
                 step_logits = logits_seq[prompt_len - 1 + offset]
-                step_prob = float(step_logits.softmax(dim=-1)[tok_id].item())
-                per_token_probs.append(step_prob)
-                total_log_prob += math.log(max(step_prob, 1e-12))
+                step_log_prob = float(step_logits.log_softmax(dim=-1)[tok_id].item())
+                per_token_probs.append(math.exp(step_log_prob))
+                per_token_log_probs.append(step_log_prob)
+                total_log_prob += step_log_prob
             return {
                 "score": math.exp(total_log_prob),
                 "log_prob": total_log_prob,
                 "mean_log_prob": total_log_prob / len(encoded),
                 "per_token_probs": per_token_probs,
+                "per_token_log_probs": per_token_log_probs,
                 "logits": first_logits.detach().cpu().tolist(),
             }
 
-    def executor(self, *, target_token: str, foil_token: str | None = None):
+    def executor(self, *, target_token: str, foil_token: str | None = None,
+                 metric: str | None = None, reduction: str | None = None):
         encoded = self.tokenizer.encode(target_token, add_special_tokens=False)
         if not encoded:
             raise ValueError("Intervention score target must encode to at least one token")
-        foil_id = None
-        if foil_token:
-            foil_enc = self.tokenizer.encode(foil_token, add_special_tokens=False)
-            if foil_enc:
-                foil_id = foil_enc[0]
+        foil = self.tokenizer.encode(foil_token, add_special_tokens=False) if foil_token else []
+        if metric in {"next_token_probability", "candidate_margin"} and len(encoded) != 1:
+            raise ValueError("The selected metric requires a single target token")
+        if foil_token and metric != "sequence_contrast" and len(foil) != 1:
+            raise ValueError("The selected foil must encode to exactly one token")
+        if metric == "candidate_margin" and (len(foil) != 1 or encoded == foil):
+            raise ValueError("Candidate margin requires distinct single-token candidates")
+        if metric == "sequence_contrast" and (not foil or encoded == foil or reduction not in {"sum", "mean"}):
+            raise ValueError("Sequence contrast requires distinct continuations and a declared reduction")
+        if metric is not None:
+            for text, token_ids in ((target_token, encoded), (foil_token, foil)):
+                if text and self.tokenizer.encode(self.prompt + text, add_special_tokens=False) != (
+                    self.tokens[0].tolist() + token_ids
+                ):
+                    raise TokenAlignmentError("Candidate tokenization changes at the prompt boundary")
 
         def execute(*, seed, intervention):
             self.torch.manual_seed(seed)
@@ -288,13 +437,27 @@ class TransformerForensicsAdapter:
                     "score": scored["score"],
                     "log_prob": scored["log_prob"],
                     "per_token_probs": scored["per_token_probs"],
+                    "per_token_log_probs": scored["per_token_log_probs"],
                     "token_count": len(encoded),
                 }
                 if "mean_log_prob" in scored:
                     result["mean_log_prob"] = scored["mean_log_prob"]
-                if foil_id is not None:
+                if foil:
                     result["target_token_id"] = encoded[0]
-                    result["foil_token_id"] = foil_id
+                    result["foil_token_id"] = foil[0]
+                if metric == "candidate_margin":
+                    result["score"] = scored["logits"][encoded[0]] - scored["logits"][foil[0]]
+                elif metric == "sequence_log_probability":
+                    result["score"] = scored["log_prob"]
+                elif metric == "sequence_contrast":
+                    foil_scored = self._score_tokens(foil)
+                    foil_score = foil_scored["log_prob"]
+                    target_score = scored["log_prob"]
+                    if reduction == "mean":
+                        target_score /= len(encoded)
+                        foil_score /= len(foil)
+                    result.update(score=target_score - foil_score, target_score=target_score, foil_score=foil_score,
+                                  foil_token_count=len(foil), foil_per_token_log_probs=foil_scored["per_token_log_probs"])
                 result["_logits"] = scored["logits"]
                 return result
             finally:
@@ -329,8 +492,6 @@ class TransformerForensicsAdapter:
 
         heatmap: dict[str, list[list[float]]] = {}
         ranked_effects: list[dict[str, Any]] = []
-        all_intervened_scores: list[float] = []
-        all_baseline_scores: list[float] = []
 
         for component in components:
             matrix: list[list[float]] = []
@@ -355,14 +516,15 @@ class TransformerForensicsAdapter:
                     )
                     delta = out["score"] - baseline["score"]
                     row.append(delta)
-                    all_baseline_scores.append(baseline["score"])
-                    all_intervened_scores.append(out["score"])
                     ranked_effects.append(
                         {
+                            "input_id": "discovery-input", "group_id": "discovery-input", "seed": seed,
                             "component": component,
                             "layer": layer,
                             "token_index": pos,
                             "score": out["score"],
+                            "baseline_score": baseline["score"],
+                            "control_status": "shared_sham_only",
                             "delta": delta,
                             "log_prob_diff": dist["log_prob_diff"],
                             "kl_divergence": dist["kl_divergence"],
@@ -374,13 +536,15 @@ class TransformerForensicsAdapter:
             heatmap[component] = matrix
 
         ranked_effects.sort(key=lambda item: abs(item["delta"]), reverse=True)
-        stats = summarize_effect_sizes(all_baseline_scores, all_intervened_scores)
+        stats = summarize_discovery(ranked_effects)
         return {
             "model_id": self.model_id,
             "family": self.arch.family,
             "kind": kind,
             "baseline_score": baseline["score"],
             "sham_score": sham_result["score"],
+            "shared_sham": {"component": "residual", "layer": layers[0], "token_index": token_indices[0],
+                            "score": sham_result["score"]},
             "layers": list(layers),
             "token_indices": list(token_indices),
             "heatmap": heatmap,

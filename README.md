@@ -2,6 +2,13 @@
 
 Evidence-based release assurance for tool-using agents.
 
+## v0.4 model forensics roadmap
+
+Start with the [approved product requirements](EVALS_PRD_v0.4.md) and the
+[20-part execution guide](docs/v0.4/context.md). The [implementation audit](docs/v0.4/implementation-audit.md)
+records the tested baseline. Track future work in the [delivery checklist](tasks/todo.md)
+and record independent v0.3 validation using the [pilot kit](docs/v0.3/pilot-kit.md).
+
 ## Install the CLI and simulator
 
 Requires Python 3.10 or later. From this checkout:

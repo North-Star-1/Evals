@@ -481,6 +481,25 @@ class ControlPlaneStore:
 
         return self._write_idempotent(tenant, key, ["pilot", investigation, actor, event], 200, write)[0]
 
+    def save_follow_up_draft(self, tenant, investigation, key, draft):
+        def write():
+            record = self._investigation(tenant, investigation)
+            if record is None:
+                raise KeyError("Investigation not found")
+            drafts = record.setdefault("diagnostic_drafts", [])
+            existing = next((item for item in drafts if item["discovery"] == draft["discovery"]
+                             and item["token_role"] == draft["token_role"]), None)
+            if existing:
+                return existing
+            if len(drafts) >= 384:
+                raise ValueError("The investigation has reached its follow-up draft limit")
+            drafts.append(draft)
+            self._conn.execute("UPDATE investigations SET data_json=? WHERE tenant_id=? AND id=?",
+                               (json.dumps(record), tenant, investigation))
+            return draft
+
+        return self._write_idempotent(tenant, key, ["follow-up-draft", investigation, draft], 201, write)[0]
+
     def save_investigation_plan(
         self, tenant: str, investigation: str, key: str, plan: dict,
         freeze: Callable[[dict, dict], dict], *, retention_days: int,
@@ -658,7 +677,7 @@ class ControlPlaneStore:
             ).fetchall()
         return [{**{key: spec[key] for key in ("id", "version", "name", "access_mode", "supported_models",
                                                "required_signals", "scorer_version", "limitations")},
-                 "status": "supported" if row["promotion_json"] else "draft"}
+                 **self._benchmark_verification(row["promotion_json"])}
                 for row in rows for spec in [json.loads(row["spec_json"])]]
 
     def get_benchmark(self, tenant: str, benchmark: str, version: int) -> dict | None:
@@ -669,10 +688,18 @@ class ControlPlaneStore:
             ).fetchone()
         if row is None:
             return None
-        result = {**json.loads(row["spec_json"]), "status": "draft"}
+        result = {**json.loads(row["spec_json"]), **self._benchmark_verification(row["promotion_json"])}
         if row["promotion_json"]:
-            result.update(status="supported", promotion=json.loads(row["promotion_json"]))
+            result["promotion"] = json.loads(row["promotion_json"])
         return result
+
+    @staticmethod
+    def _benchmark_verification(promotion_json: str | None) -> dict:
+        if not promotion_json:
+            return {"status": "draft"}
+        if json.loads(promotion_json).get("validator"):
+            return {"status": "supported", "verification_status": "verified"}
+        return {"status": "unverified", "verification_status": "legacy_unverified"}
 
     def promote_benchmark(
         self, tenant: str, benchmark: str, version: int, key: str, payload: dict,
@@ -682,22 +709,26 @@ class ControlPlaneStore:
             spec = self.get_benchmark(tenant, benchmark, version)
             if spec is None:
                 raise KeyError("Benchmark version not found")
-            if spec["status"] != "draft":
+            if spec["status"] == "supported":
                 raise ValueError("Benchmark version is already promoted")
             runs = []
             for run_id in (payload["reference_run_id"], payload["reproduction_run_id"]):
                 row = self._conn.execute(
-                    "SELECT status, data_json FROM investigation_runs WHERE tenant_id=? AND id=?", (tenant, run_id),
+                    "SELECT r.status, r.data_json, p.data_json AS plan FROM investigation_runs r"
+                    " JOIN investigation_plans p USING (tenant_id, investigation_id)"
+                    " WHERE r.tenant_id=? AND r.id=? AND p.version=r.plan_version", (tenant, run_id),
                 ).fetchone()
                 if row is None:
                     raise KeyError("Reference or reproduction run not found")
-                runs.append({**json.loads(row["data_json"]), "status": row["status"]})
+                runs.append({**json.loads(row["data_json"]), "status": row["status"], "plan": json.loads(row["plan"])})
             promotion = verify(*runs)
+            if "promotion" in spec:
+                promotion = {**promotion, "previous_promotion": spec["promotion"]}
             self._conn.execute(
                 "UPDATE benchmark_versions SET promotion_json=? WHERE tenant_id=? AND benchmark_id=? AND version=?",
                 (json.dumps(promotion), tenant, benchmark, version),
             )
-            return {**spec, "status": "supported", "promotion": promotion}
+            return {**spec, "status": "supported", "verification_status": "verified", "promotion": promotion}
 
         return self._write_idempotent(tenant, key, ["promote-benchmark", benchmark, version, payload], 200, write)[0]
 
@@ -748,7 +779,7 @@ class ControlPlaneStore:
                 return None
             runs = self._conn.execute(
                 """
-                SELECT id AS run_id, plan_version, created_at, status,
+                SELECT id AS run_id, plan_version, created_at, status, source_run_id,
                        json_extract(data_json, '$.outcome') AS outcome
                 FROM investigation_runs WHERE tenant_id=? AND investigation_id=?
                 ORDER BY created_at DESC, rowid DESC
@@ -902,26 +933,55 @@ class ControlPlaneStore:
                 if data["attempts"][-1]["attempt_id"] == attempt_id:
                     self._interrupt_run(scope, data, now)
 
-    def _interrupt_run(self, scope: tuple[str, str, str], data: dict, now: datetime) -> None:
+    def cancel_diagnostic_run(self, scope: tuple[str, str, str], actor: str, key: str, *, now: datetime) -> dict:
+        def write():
+            row = self._conn.execute(
+                "SELECT status, data_json FROM investigation_runs WHERE tenant_id=? AND investigation_id=? AND id=?",
+                scope,
+            ).fetchone()
+            if row is None:
+                raise KeyError("Investigation run not found")
+            data = json.loads(row["data_json"])
+            if data.get("operation") != "diagnostic":
+                raise ValueError("Cancellation is available for diagnostic runs")
+            status = row["status"]
+            if status in {"queued", "running"}:
+                data["cancelled_by"] = actor
+                status = "cancelled"
+                self._interrupt_run(scope, data, now, status=status)
+            return {"run_id": scope[2], "status": status, "status_url": data["status_url"]}
+
+        return self._write_idempotent(scope[0], key, ["cancel-diagnostic", scope[1:], actor], 200, write)[0]
+
+    def investigation_attempt_cancelled(self, scope: tuple[str, str, str]) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT status FROM investigation_runs WHERE tenant_id=? AND investigation_id=? AND id=?", scope,
+            ).fetchone()
+        return row is not None and row["status"] == "cancelled"
+
+    def _interrupt_run(self, scope: tuple[str, str, str], data: dict, now: datetime, *, status="interrupted") -> None:
         timestamp = now.isoformat()
         if data.get("attempts"):
-            data["attempts"][-1].update(status="interrupted", finished_at=timestamp, completion="unknown")
+            data["attempts"][-1].update(status=status, finished_at=timestamp, completion="unknown")
             data["attempts"][-1]["consumed_runtime_seconds"] = max(
                 0, (now - datetime.fromisoformat(data["attempts"][-1]["started_at"])).total_seconds(),
             )
         for span in data.get("_trace", {}).get("spans", []):
             if span["operation"] == "worker" and span.get("ended_at") is None:
-                span.update(ended_at=timestamp, status="interrupted", duration_ms=(
+                span.update(ended_at=timestamp, status=status, duration_ms=(
                     now - datetime.fromisoformat(span["started_at"])
                 ).total_seconds() * 1000)
-        data.update(outcome="inconclusive", finished_at=timestamp,
-                    error="Worker stopped or its lease expired. In-flight model call completion is unknown.")
+        data.update(outcome="inconclusive", finished_at=timestamp, error=(
+            "Diagnostic execution was cancelled." if status == "cancelled" else
+            "Worker stopped or its lease expired. In-flight model call completion is unknown."
+        ))
         if benchmark := data.get("benchmark"):
             data["benchmark_result"] = {
                 "status": "evaluator_failure", "eligible_pairs": 0, "excluded_pairs": benchmark["planned_pairs"],
                 "baseline_accuracy": None, "changed_accuracy": None, "score_delta": None, "evidence_refs": [],
             }
-        self._save_run(scope, "interrupted", data)
+        self._save_run(scope, status, data)
 
     def record_investigation_process(self, scope, attempt_id, usage, *, reason=None):
         """Attach supervisor measurements to exactly its accepted attempt."""
@@ -1059,6 +1119,21 @@ class ControlPlaneStore:
                 " FROM forensics_jobs"
             ).fetchone()
         return int(row["total"]), int(row["active"])
+
+    def interrupt_standalone_job(self, identifier: str, owner: str, *, expires_at: float) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._conn.execute(
+                "SELECT data_json FROM forensics_jobs WHERE job_id=? AND status IN ('queued','running')", (identifier,),
+            ).fetchone()
+            if row is None:
+                return
+            data = json.loads(row[0])
+            if data.get("_owner", {}).get("id") != owner:
+                return
+            data.update(stop_reason="worker_stopped", error="The standalone worker stopped. Completion is unknown.")
+            self._conn.execute("UPDATE forensics_jobs SET status='interrupted', expires_at=?, data_json=? WHERE job_id=?",
+                               (expires_at, json.dumps(data), identifier))
 
     def purge_expired_forensics_jobs(self, *, now: float) -> int:
         """Delete expired forensics jobs and return the number of deleted rows."""

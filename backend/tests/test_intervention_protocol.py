@@ -171,6 +171,7 @@ def test_reviewer_reconstructs_scoped_claim_from_matched_artifacts(open_workspac
         plan = save_plan(client, investigation, internal_plan)
         run = execute(client, investigation, plan["version"])
         digests = {ref["id"]: ref["digest"] for ref in run["artifacts"]}
+        assert run["evidence_assessment"]["level"] == ("L0" if failed_sham else "L3")
         citations = [{
             **{key: arm[key] for key in ("input_id", "repetition", "seed", "condition")},
             "artifact_digest": digests[arm["artifact_id"]],
@@ -214,6 +215,8 @@ def test_reviewer_reconstructs_scoped_claim_from_matched_artifacts(open_workspac
 
     with open_workspace(role=Role.REVIEWER) as (client, _):
         claim, = client.get(url).json()["claims"]
+        assert claim["evidence_assessment"]["level"] == "L3"
+        assert claim["evidence_assessment"]["coverage"] == {"selected": 3, "retained": 3, "tested_pairs": 1}
         scope = claim["intervention"]
         assert (scope["revision"], scope["input_id"], scope["seed"]) == (REVISION, "repeat", 7)
         assert scope["layer"] == 3 and scope["token_alignment"] == internal_plan["inputs"][0]["token_alignment"]

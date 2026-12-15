@@ -8,7 +8,7 @@ from uuid import UUID
 from pydantic import Field, field_validator
 
 from backend.core.investigation_traces import inspect_run_trace
-from backend.core.benchmarks import within_tolerance
+from backend.core.benchmarks import validate_run_protocol, within_tolerance
 from backend.schemas.entities import StrictModel
 
 
@@ -52,6 +52,7 @@ def costs(runs, rate):
 
 def compare(source, rerun, available):
     if (not source or not rerun or source["status"] != "succeeded" or rerun["status"] != "succeeded"
+            or rerun.get("source_run_id") != source["run_id"] or source["target"] != rerun["target"]
             or source["plan_version"] != rerun["plan_version"]
             or not source.get("submitted_by") or not rerun.get("submitted_by")
             or source["submitted_by"] == rerun["submitted_by"]):
@@ -65,6 +66,8 @@ def compare(source, rerun, available):
             if arm.get("score") is None or not ref or not available(ref):
                 return "unavailable"
             key = (arm["input_id"], arm["repetition"], arm["seed"], arm["condition"])
+            if key in values:
+                return "unavailable"
             values[key] = arm["score"]
         scores.append(values)
     original, repeated = scores
@@ -82,10 +85,17 @@ def compare(source, rerun, available):
         ):
             return "unavailable"
         if spec := source.get("benchmark"):
-            left, right = source["benchmark_result"], rerun.get("benchmark_result")
-            if not right or left["excluded_pairs"] or right["excluded_pairs"]:
+            try:
+                validate_run_protocol(spec, source["operation"])
+            except ValueError:
                 return "unavailable"
-            passed = within_tolerance(left, right, spec["absolute_tolerance"])
+            left, right = source.get("benchmark_result"), rerun.get("benchmark_result")
+            if spec != rerun.get("benchmark") or not left or not right or left["excluded_pairs"] or right["excluded_pairs"]:
+                return "unavailable"
+            tolerance = spec["absolute_tolerance"]
+            passed = within_tolerance(left, right, tolerance) and all(
+                abs(value - repeated[key]) <= tolerance for key, value in original.items()
+            )
         else:
             passed = original == repeated
     return "reproduced" if passed else "different"

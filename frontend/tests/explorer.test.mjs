@@ -11,11 +11,19 @@ import {
 import { renderExplorerWorkspace } from '../src/explorer_dom.js';
 
 describe('Interactive Model Explorer projections', () => {
-  test('separates L2 observational layer view from L3 intervention causal heatmap', () => {
+  test('normalizes the legacy capture dictionary and preserves unavailable and signed values', () => {
+    expect(buildLayerInspectorView({ 'layer.3': { element_count: 768, mean: 0, min: -2 } }).layers).toEqual([
+      { layer: 'layer.3', component: null, position: null, count: 768, mean: 0, min: -2,
+        max: null, norm: null, units: 'activation', artifactUrl: null },
+    ]);
+  });
+
+  test('uses a server assessment for layers and leaves an unverified heatmap unclassified', () => {
     const layerView = buildLayerInspectorView(
       [{ layer: 'layer.0', count: 16, mean: 0.1, min: -1.0, max: 1.2 }],
       0,
       [0.2, -2.5, 0.9],
+      { level: 'L2' },
     );
     expect(layerView.evidenceLevel).toBe(EVIDENCE_LEVELS.L2_OBSERVATIONAL);
     expect(layerView.topNeurons[0].index).toBe(1);
@@ -39,7 +47,7 @@ describe('Interactive Model Explorer projections', () => {
       statistics: { n: 4, mean_diff: 0.13, cohens_d: 1.2 },
     });
     expect(causalView.available).toBe(true);
-    expect(causalView.evidenceLevel).toBe(EVIDENCE_LEVELS.L3_INTERVENTION);
+    expect(causalView.evidenceLevel).toBe('Retained evidence unavailable');
     expect(causalView.maxAbsDelta).toBeCloseTo(0.35, 6);
     expect(causalView.topEffects[0].layer).toBe(0);
   });
@@ -82,7 +90,7 @@ describe('Interactive Model Explorer projections', () => {
     expect(pred.steps[1].topToken).toBe('Paris');
   });
 
-  test('wires projections into live DOM panels with L2/L3 badges', () => {
+  test('renders the assessments attached to the capture and sweep', () => {
     const elements = new Map();
     const makeEl = (tag) => {
       const node = {
@@ -114,6 +122,7 @@ describe('Interactive Model Explorer projections', () => {
     renderExplorerWorkspace(mockDoc, {
       registration: { model_id: 'openai-community/gpt2', family: 'gpt2', access_mode: 'white_box' },
       tokens: [{ id: 1, text: 'Paris' }],
+      evidenceAssessment: { level: 'L2' },
       captureSummaries: [{ layer: 'layer.0', count: 4, mean: 0.1, min: -0.2, max: 0.4 }],
       attentionHeads: [{ head: 0, weights: [[1.0]] }],
       layerPredictions: [{ layer: 0, top_token: 'Paris', probability: 0.9, entropy: 0.2 }],
@@ -121,6 +130,7 @@ describe('Interactive Model Explorer projections', () => {
         model_id: 'openai-community/gpt2',
         family: 'gpt2',
         kind: 'ablate',
+        evidence_assessment: { level: null, reasons: ['No retained measurement could be verified.'] },
         layers: [0],
         token_indices: [0],
         baseline_score: 0.3,
@@ -134,7 +144,7 @@ describe('Interactive Model Explorer projections', () => {
     expect(elements.get('forensics-explorer-panel').hidden).toBe(false);
     expect(elements.get('explorer-arch').children[0].textContent).toContain('openai-community/gpt2');
     expect(elements.get('explorer-tokens-view').children[0].textContent).toBe(EVIDENCE_LEVELS.L2_OBSERVATIONAL);
-    expect(elements.get('explorer-heatmap-view').children[0].textContent).toBe(EVIDENCE_LEVELS.L3_INTERVENTION);
+    expect(elements.get('explorer-heatmap-view').children[0].textContent).toBe('Retained evidence unavailable');
     expect(elements.get('explorer-heatmap-view').children.some((n) => n.tagName === 'TABLE')).toBe(true);
     expect(elements.get('explorer-prediction-evolution').children[1].textContent).toContain('Paris');
   });

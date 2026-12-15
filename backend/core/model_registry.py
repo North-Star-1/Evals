@@ -2,7 +2,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Protocol, runtime_checkable
+from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
+import json
+from pathlib import Path
+from typing import Annotated, Any, Callable, Literal, Protocol, runtime_checkable
+from uuid import UUID
+
+from pydantic import Field, TypeAdapter, model_validator
+
+from backend.core.idempotency import compute_request_hash
+from backend.schemas.entities import StrictModel
 
 
 DTYPE_BYTES: dict[str, int] = {
@@ -112,6 +122,100 @@ DEFAULT_ARCHITECTURES: dict[str, ArchitectureSpec] = {
         max_context_attr="max_position_embeddings",
     ),
 }
+
+
+CheckpointRevision = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+CheckpointDigest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+Operation = Literal["behavioral", "capture", "intervention"]
+_CHECKPOINT_FILES = {
+    "config.json", "generation_config.json", "model.safetensors", "tokenizer.json",
+    "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json", "merges.txt", "vocab.json",
+}
+_REQUIRED_FILES = {"config.json", "tokenizer.json", "model.safetensors"}
+
+
+class CheckpointCaps(StrictModel):
+    max_forward_passes: Annotated[int, Field(strict=True, ge=1, le=100_000)] = 2048
+    max_activation_elements: Annotated[int, Field(strict=True, ge=1, le=1_000_000)] = 1_000_000
+    max_memory_mb: Annotated[int, Field(strict=True, ge=32, le=262144)] = 8192
+
+
+class ApprovedCheckpoint(StrictModel):
+    target_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    tenant_id: UUID
+    model_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")]
+    revision: CheckpointRevision
+    tokenizer_revision: CheckpointRevision
+    adapter: str = "transformer"
+    operations: frozenset[Operation] = Field(min_length=1)
+    rights: frozenset[Literal["observe", "instrument", "intervene", "export_tensors"]]
+    device: Literal["cpu", "cuda"] = "cpu"
+    files: dict[str, CheckpointDigest]
+    caps: CheckpointCaps = Field(default_factory=CheckpointCaps)
+
+    @model_validator(mode="after")
+    def validate_files(self):
+        if not _REQUIRED_FILES <= self.files.keys() <= _CHECKPOINT_FILES:
+            raise ValueError("Checkpoint manifest must pin config.json, tokenizer.json and model.safetensors")
+        return self
+
+
+def read_approved_checkpoints(path: str) -> list[ApprovedCheckpoint]:
+    entries = TypeAdapter(list[ApprovedCheckpoint]).validate_json(Path(path).read_bytes())
+    if len({entry.target_id for entry in entries}) != len(entries):
+        raise ValueError("Duplicate target ID in model registry")
+    return entries
+
+
+def file_digest(path: Path) -> str:
+    digest = sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return "sha256:" + digest.hexdigest()
+
+
+def resolve_approved_checkpoint(entry: ApprovedCheckpoint, cache: Path, adapter_version: str) -> tuple[Path, dict]:
+    if entry.adapter != "transformer":
+        raise ValueError("The configured adapter is unsupported")
+    if entry.tokenizer_revision != entry.revision:
+        raise ValueError("Tokenizer revision differs from the pinned checkpoint")
+    if entry.device != "cpu":
+        raise ValueError("CUDA has no verified execution profile")
+    root = cache.resolve() / ("models--" + entry.model_id.replace("/", "--"))
+    snapshot = root / "snapshots" / entry.revision
+    if not snapshot.is_dir():
+        raise ValueError("The pinned checkpoint is absent from the local cache")
+    existing = {path.name for path in snapshot.iterdir() if path.name in _CHECKPOINT_FILES}
+    if existing != entry.files.keys():
+        raise ValueError("The pinned checkpoint manifest does not match the cached files")
+    for name, digest in entry.files.items():
+        path = snapshot / name
+        if not path.resolve().is_relative_to(cache.resolve()) or not path.is_file() or file_digest(path) != digest:
+            raise ValueError(f"The cached checkpoint digest differs for {name}")
+    configuration = json.loads((snapshot / "config.json").read_bytes())
+    family = configuration.get("model_type")
+    if family not in DEFAULT_ARCHITECTURES:
+        raise ValueError("The pinned checkpoint has an unsupported architecture")
+    site = DEFAULT_ARCHITECTURES[family]
+    dimensions = {field: configuration.get(key) for field, key in {
+        "hidden_size": site.hidden_size_attr, "context_length": site.max_context_attr,
+        "layers": site.num_layers_attr, "attention_heads": site.num_heads_attr, "vocab_size": "vocab_size",
+    }.items()}
+    if any(type(value) is not int or value <= 0 for value in dimensions.values()):
+        raise ValueError("The pinned checkpoint config lacks valid architecture dimensions")
+    try:
+        libraries = {name: version(name) for name in ("torch", "transformers", "tokenizers", "safetensors")}
+    except PackageNotFoundError as exc:
+        raise ValueError("The approved transformer runtime is not installed") from exc
+    profile = {"device": "cpu", "dtype": "float32", "adapter_version": adapter_version,
+               "dependencies": libraries, "architecture": {"family": family, **dimensions},
+               "caps": entry.caps.model_dump(),
+               "inference_settings": {"attention": "eager", "use_cache": False, "training": False}}
+    scope = entry.model_dump(mode="json", exclude={"rights", "operations"})
+    scope.update(rights=sorted(entry.rights), operations=sorted(entry.operations))
+    profile["fingerprint"] = compute_request_hash({**profile, "registration": scope})
+    return snapshot, profile
 
 _FAMILY_ALIASES: dict[str, str] = {
     "qwen": "qwen2",

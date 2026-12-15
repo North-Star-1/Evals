@@ -1,5 +1,10 @@
 # EVALS — Project Context & 20-Part Implementation Plan
 
+For the approved v0.4 roadmap, use the [v0.4 PRD](EVALS_PRD_v0.4.md),
+[20-part execution guide](docs/v0.4/context.md) and [acceptance cases](docs/v0.4/acceptance-tests.md).
+The historical implementation notes below describe earlier milestones.
+The [audit](docs/v0.4/implementation-audit.md) distinguishes tested behavior from pending validation.
+
 ## 1. Project Overview
 EVALS is an evidence-based release assurance platform for AI systems, backed by model forensics.
 - **Product B — Deployment Assurance (Primary / P0):** Executes release candidates under controlled adversarial and operational stress, validates side effects against business invariants via an out-of-agent ledger, diagnoses reproducible failures, and issues policy-bound CI decisions (`PASS`, `BLOCK`, `INSUFFICIENT EVIDENCE`).

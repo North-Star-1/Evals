@@ -198,7 +198,8 @@ def test_investigation_bundle_export_json_and_zip(tmp_path):
     bundle_meta = json_bundle.json()
     assert bundle_meta["investigation_id"] == inv_id
     assert "model_identity.json" in bundle_meta["bundle_files"]
-    assert "reproduction.py" in bundle_meta["bundle_files"]
+    assert bundle_meta["manifest"]["status"] == "incomplete"
+    assert bundle_meta["manifest"]["replay"]["eligible"] is False
 
     zip_bundle = client.get(
         f"/investigations/{inv_id}/bundle?format=zip",
@@ -208,8 +209,7 @@ def test_investigation_bundle_export_json_and_zip(tmp_path):
     assert zip_bundle.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(zip_bundle.content)) as zf:
         names = set(zf.namelist())
-        assert f"investigation-{inv_id}/manifest.json" in names
-        assert f"investigation-{inv_id}/reproduction.py" in names
+        assert names == {"manifest.json", "model_identity.json", "investigation.json"}
 
     # Cross-tenant returns 404
     cross = client.get(

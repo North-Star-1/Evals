@@ -6,6 +6,7 @@ check against the locally cached trained checkpoint documented in DEMO.md.
 """
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -20,8 +21,9 @@ from fastapi.testclient import TestClient
 from backend.api.app import configured_forensics, create_app
 from backend.core.auth import Role, TokenService
 from backend.core.forensics import TokenAlignmentError
-from backend.core.forensics_adapter import Gpt2ForensicsAdapter
+from backend.core.forensics_adapter import Gpt2ForensicsAdapter, TransformerForensicsAdapter
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
+from backend.core.model_registry import file_digest
 from backend.tests.test_investigations_api import save_plan, submit_run
 
 
@@ -419,29 +421,45 @@ def test_torch_adapter_preserves_sham_and_uses_the_explicit_donor_index():
     assert not adapter.handles and not adapter.model.layer._forward_hooks
 
 
-@pytest.mark.skipif(
-    os.environ.get("EVALS_TEST_TRAINED_GPT2") != "1",
-    reason="Enable with EVALS_TEST_TRAINED_GPT2=1 and a cached trained checkpoint",
-)
-def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypatch, internal_plan):
+@pytest.mark.parametrize("model,revision,width,enable", [
+    ("openai-community/gpt2", TRAINED_REVISION, 768, "EVALS_TEST_TRAINED_GPT2"),
+    ("Qwen/Qwen2.5-0.5B", "060db6499f32faf8b98477b0a26969ef7d8b9987", 896, "EVALS_TEST_TRAINED_QWEN"),
+], ids=["gpt2", "qwen"])
+def test_pinned_trained_reproduction_in_separate_worker(tmp_path, monkeypatch, internal_plan, model, revision, width, enable):
+    if os.getenv(enable) != "1":
+        pytest.skip(f"Enable with {enable}=1 and a cached trained checkpoint")
     hub = pytest.importorskip("huggingface_hub")
     pytest.importorskip("torch")
     pytest.importorskip("transformers")
-    model = "openai-community/gpt2"
     for filename in ("config.json", "model.safetensors", "tokenizer.json"):
-        path = hub.try_to_load_from_cache(model, filename, revision=TRAINED_REVISION)
+        path = hub.try_to_load_from_cache(model, filename, revision=revision, cache_dir=os.environ.get("HF_HUB_CACHE"))
         if not isinstance(path, str) or not Path(path).is_file():
-            pytest.skip(f"Pinned trained GPT-2 file is missing from the local cache: {filename}")
+            pytest.fail(f"Pinned trained checkpoint file is missing from the local cache: {filename}")
 
     tenant = uuid4()
     database = tmp_path / "trained.db"
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("EVALS_DB_PATH", str(database))
     monkeypatch.setenv("EVALS_INVESTIGATION_ARTIFACT_STORE", "sqlite")
-    monkeypatch.setenv("EVALS_FORENSICS_MODEL_REVISION", TRAINED_REVISION)
-    monkeypatch.setenv("EVALS_FORENSICS_TENANT_ID", str(tenant))
-    monkeypatch.setenv("EVALS_FORENSICS_RIGHTS", ",".join(RIGHTS))
-    monkeypatch.setenv("EVALS_FORENSICS_DEVICE", "cpu")
+    target_id = "gpt2" if model == "openai-community/gpt2" else "qwen-small"
+    adapter_type = Gpt2ForensicsAdapter if target_id == "gpt2" else TransformerForensicsAdapter
+    if target_id == "gpt2":
+        monkeypatch.setenv("EVALS_FORENSICS_MODEL_REVISION", revision)
+        monkeypatch.setenv("EVALS_FORENSICS_TENANT_ID", str(tenant))
+        monkeypatch.setenv("EVALS_FORENSICS_RIGHTS", ",".join(RIGHTS))
+        monkeypatch.setenv("EVALS_FORENSICS_DEVICE", "cpu")
+    else:
+        config = Path(hub.try_to_load_from_cache(model, "config.json", revision=revision,
+                                                 cache_dir=os.environ.get("HF_HUB_CACHE")))
+        names = ("config.json", "generation_config.json", "merges.txt", "model.safetensors",
+                 "tokenizer_config.json", "tokenizer.json", "vocab.json")
+        manifest = tmp_path / "qwen-registry.json"
+        manifest.write_text(json.dumps([{
+            "target_id": target_id, "tenant_id": str(tenant), "model_id": model, "revision": revision,
+            "tokenizer_revision": revision, "operations": ["behavioral", "capture", "intervention"], "rights": RIGHTS,
+            "files": {name: file_digest(config.with_name(name)) for name in names},
+        }]), encoding="utf-8")
+        monkeypatch.setenv("EVALS_MODEL_REGISTRY_PATH", str(manifest))
     tokens = TokenService(signing_secret="trained-m3-test-only-secret")
     internal_plan.update(seeds=[7], repetitions=1, resource_limit={
         "max_runtime_seconds": 120, "max_activation_elements": 8192,
@@ -460,7 +478,7 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
     with subprocess.Popen([sys.executable, "-m", "backend.core.investigation_worker"]) as worker:
         try:
             with engineer() as client:
-                investigation = new_investigation(client, target_id="gpt2")
+                investigation = new_investigation(client, target_id=target_id)
                 saved = save_plan(client, investigation, internal_plan)
                 accepted = submit_run(client, investigation, saved["version"], key="trained-original")
                 assert accepted.status_code == 202, accepted.text
@@ -481,21 +499,27 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
                     }],
                 })
                 accepted = submit_run(client, investigation, invalid["version"], key="trained-unusable-alignment")
-                assert accepted.status_code == 202, accepted.text
-                unusable = terminal_run(client, accepted.json()["status_url"], timeout=130)
-                assert unusable["outcome"] == "inconclusive"
-                assert unusable["scored_pairs"] == 0
-                assert any("align" in (arm["missing_reason"] or "").lower() for arm in unusable["observations"])
+                if target_id == "gpt2":
+                    assert accepted.status_code == 202, accepted.text
+                    unusable = terminal_run(client, accepted.json()["status_url"], timeout=130)
+                    assert unusable["outcome"] == "inconclusive"
+                    assert unusable["scored_pairs"] == 0
+                    assert any("align" in (arm["missing_reason"] or "").lower() for arm in unusable["observations"])
+                else:
+                    assert accepted.status_code == 409 and "Donor token is outside" in accepted.text
 
                 limited = save_plan(client, investigation, {
                     **internal_plan, "inputs": [example],
                     "resource_limit": {**internal_plan["resource_limit"], "max_activation_elements": 1},
                 })
                 accepted = submit_run(client, investigation, limited["version"], key="trained-max-elements")
-                assert accepted.status_code == 202, accepted.text
-                over_budget = terminal_run(client, accepted.json()["status_url"], timeout=130)
-                assert over_budget["status"] == "failed"
-                assert over_budget["scored_pairs"] == 0
+                if target_id == "gpt2":
+                    assert accepted.status_code == 202, accepted.text
+                    over_budget = terminal_run(client, accepted.json()["status_url"], timeout=130)
+                    assert over_budget["status"] == "failed"
+                    assert over_budget["scored_pairs"] == 0
+                else:
+                    assert accepted.status_code == 409 and "activation elements" in accepted.text
 
             with engineer() as client:
                 accepted = submit_run(
@@ -514,8 +538,8 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
                 worker.wait(timeout=5)
 
     assert original["target"]["model_id"] == model
-    assert original["target"]["requested_revision"] == TRAINED_REVISION
-    assert {row["observed_revision"] for row in repeated["observations"]} == {TRAINED_REVISION}
+    assert original["target"]["requested_revision"] == revision
+    assert {row["observed_revision"] for row in repeated["observations"]} == {revision}
     expected, actual = arm_scores(original), arm_scores(repeated)
     assert len(expected) == 6 and expected.keys() == actual.keys()
     assert all(0 <= score <= 1 for score in expected.values())
@@ -523,7 +547,7 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
     for run in (original, repeated):
         execution = run["execution"]
         assert execution["model_id"] == model
-        assert execution["model_revision"] == TRAINED_REVISION
+        assert execution["model_revision"] == revision
         assert execution["inference_settings"] == {
             "score": internal_plan["metric"]["name"], "seeds": [7],
             "attention": "eager", "use_cache": False, "training": False,
@@ -535,8 +559,8 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
             metadata = execution["inputs"][example["id"]]
             assert metadata["device"] == "cpu"
             assert metadata["dtype"] == "float32"
-            assert metadata["adapter_version"] == Gpt2ForensicsAdapter.adapter_version
-            assert metadata["tokenizer_version"] == metadata["model_config_version"] == TRAINED_REVISION
+            assert metadata["adapter_version"] == adapter_type.adapter_version
+            assert metadata["tokenizer_version"] == metadata["model_config_version"] == revision
             baseline, = [arm for arm in run["observations"]
                          if arm["input_id"] == example["id"] and arm["condition"] == "baseline"]
             assert baseline["layer"] == internal_plan["intervention"]["layer"]
@@ -551,7 +575,7 @@ def test_pinned_trained_gpt2_reproduction_in_separate_worker(tmp_path, monkeypat
             assert set(summaries) == {"layer.3"}
             summary = summaries["layer.3"]
             assert set(summary) == {"element_count", "mean", "min", "max"}
-            assert summary["element_count"] == 768  # One token in GPT-2 small.
+            assert summary["element_count"] == width
             assert summary["min"] <= summary["mean"] <= summary["max"]
         assert all(abs(pair["sham_effect"]) <= TOLERANCE for pair in run["pairs"])
     assert repeated["reproduction"]["within_tolerance"] is True

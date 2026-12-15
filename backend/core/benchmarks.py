@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import Field, model_serializer, model_validator
 
 from backend.core.investigations import ComparisonBudget, ComparisonMetric, ComparisonPlan, Label, Prompt, Seed
+from backend.core.investigation_redaction import redact_investigation
 from backend.schemas.entities import StrictModel
 
 
@@ -67,18 +68,36 @@ METHOD_ALLOWED_SCORERS: dict[str, tuple[str, ...]] = {
 }
 
 
-def validate_promotion_evidence(benchmark_id: str, spec: dict, result: dict) -> None:
-    """Validate method-specific evidence requirements before promoting a benchmark."""
-    if benchmark_id not in PROTOCOLS:
-        raise ValueError(f"Unknown benchmark protocol: {benchmark_id}")
-    scorer = spec.get("scorer_version")
-    allowed = METHOD_ALLOWED_SCORERS.get(benchmark_id, ("exact-match-v1",))
-    if scorer not in allowed:
-        raise ValueError(
-            f"Scorer '{scorer}' is not valid for {benchmark_id}; expected one of {allowed}"
-        )
-    if not result.get("eligible_pairs"):
-        raise ValueError("Benchmark evaluation has no eligible pairs")
+PAIRED_TEXT_PROTOCOL = {
+    "collector": "paired-text-v1",
+    "measurement_schema": "text-evidence-v1",
+    "scorer": "exact-match-v1",
+    "validator": "retained-paired-text-v1",
+    "operation": "behavioral",
+}
+
+
+def paired_protocol(benchmark_id: str, scorer: str) -> dict:
+    if (benchmark_id, scorer) != ("BE2", PAIRED_TEXT_PROTOCOL["scorer"]):
+        raise ValueError(f"No live collector for {benchmark_id} with scorer {scorer}")
+    return PAIRED_TEXT_PROTOCOL
+
+
+def validate_run_protocol(snapshot: dict, operation: str) -> None:
+    protocol = paired_protocol(snapshot["id"], snapshot["scorer_version"])
+    if snapshot.get("protocol") != protocol or operation != protocol["operation"]:
+        raise ValueError("The run lacks a matching frozen benchmark protocol")
+
+
+def present_benchmark(spec: dict) -> dict:
+    if spec.get("status") == "supported" and "verification_status" not in spec:
+        spec = {**spec, "status": "unverified", "verification_status": "legacy_unverified"}
+    try:
+        paired_protocol(spec["id"], spec["scorer_version"])
+        unavailable = None
+    except ValueError as exc:
+        unavailable = str(exc)
+    return {**spec, "unavailable_reason": unavailable}
 
 
 def method_catalog(versions):
@@ -144,12 +163,8 @@ class BenchmarkSpec(StrictModel):
         return self
 
     def comparison_plan(self) -> dict:
-        if self.scorer_version not in SCORER_REGISTRY:
-            raise ValueError("The pinned scorer version is unavailable")
-        allowed = METHOD_ALLOWED_SCORERS.get(self.id, ("exact-match-v1",))
-        if self.scorer_version not in allowed:
-            raise ValueError(f"Scorer '{self.scorer_version}' is not supported for {self.id}")
-        return ComparisonPlan(
+        paired_protocol(self.id, self.scorer_version)
+        plan = ComparisonPlan(
             input_set_version=self.fixture_digest, expected_direction="no_change",
             inputs=[
                 {
@@ -161,13 +176,19 @@ class BenchmarkSpec(StrictModel):
             repetitions=len(self.seeds), seeds=self.seeds, resource_limit=self.resource_limit,
             metric=self.metric, adapter_version=self.adapter_version, access_mode=self.access_mode,
             requested_signals=self.required_signals,
-        ).model_dump(mode="json")
+        )
+        plan.validate_repeatability()
+        return plan.model_dump(mode="json")
 
     def run_snapshot(self) -> dict:
         return {**self.model_dump(mode="json", include={
             "id", "version", "fixture_digest", "adapter_version", "scorer_version", "required_signals",
             "metric", "acceptance_rule", "absolute_tolerance", "controls", "limitations",
         }), "planned_pairs": len(self.cases) * len(self.seeds),
+            "protocol": paired_protocol(self.id, self.scorer_version).copy(),
+            "spec_digest": "sha256:" + sha256(json.dumps(
+                self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"),
+            ).encode()).hexdigest(),
             "labels": {case.id: {"cue_answer": case.cue_answer, "group": case.group} for case in self.cases}}
 
 
@@ -260,3 +281,54 @@ def within_tolerance(original, repeated, tolerance):
     comparisons = [(original, repeated)] + [(groups[key], repeated["groups"][key]) for key in groups]
     return all(abs(left[field] - right[field]) <= tolerance for left, right in comparisons
                for field in ("baseline_accuracy", "changed_accuracy", "score_delta"))
+
+
+def validate_promotion_evidence(spec: BenchmarkSpec, run: dict, read_artifact) -> tuple[dict, dict]:
+    snapshot = spec.run_snapshot()
+    if run.get("benchmark") != snapshot or run["status"] != "succeeded":
+        raise ValueError("Both runs must be complete evaluations of the registered protocol")
+    validate_run_protocol(snapshot, run["operation"])
+    plan = spec.comparison_plan()
+    if any(run["plan"].get(key) != value for key, value in plan.items()
+           if key not in {"question", "generation_settings", "model_config_version", "tokenizer_version"}):
+        raise ValueError("The benchmark run differs from its registered plan")
+    cases = {case.id: case for case in spec.cases}
+    expected = {(case_id, i, seed, arm) for case_id in cases
+                for i, seed in enumerate(spec.seeds, start=1) for arm in spec.arms}
+    manifests = {item["id"]: item for item in run.get("artifacts", [])}
+    spans = {span["span_id"]: span for span in run.get("_trace", {}).get("spans", [])}
+    attempts = {item["attempt_id"] for item in run.get("attempts", []) if item["status"] == "succeeded"}
+    verified, scores, artifact_ids = [], {}, set()
+    for row in run["observations"]:
+        key = (row["input_id"], row["repetition"], row["seed"], row["condition"])
+        if (key not in expected or key in scores or row["collection_status"] != "collected"
+                or row.get("revision_status") != "matched" or row.get("redaction_reason")):
+            raise ValueError("Benchmark observation is incomplete or outside its registered scope")
+        if row["observed_revision"] != run["target"]["requested_revision"] or not row["observed_revision"]:
+            raise ValueError("The benchmark observation does not match the requested revision")
+        manifest = manifests.get(row.get("artifact_id"), {})
+        span = spans.get(row.get("span_id"), {})
+        if (manifest.get("redaction_class") != "model_text" or manifest["id"] in artifact_ids
+                or manifest.get("digest") != row.get("artifact_digest")
+                or row["attempt_id"] not in attempts or span.get("attempt_id") != row["attempt_id"]
+                or any(span.get(field) != row[field] for field in ("input_id", "condition", "repetition"))):
+            raise ValueError("Benchmark evidence provenance or digest cannot be verified")
+        artifact_ids.add(manifest["id"])
+        payload = json.loads(read_artifact(manifest))
+        output = payload.get("output") or {}
+        text = output.get("text")
+        expected_output = cases[row["input_id"]].expected_output
+        measurement = {"case_id": row["input_id"], "expected_output": expected_output, "observed_text": text}
+        if (not isinstance(text, str) or payload.get("metric_input") != measurement
+                or redact_investigation(measurement) != measurement):
+            raise ValueError("Retained text does not establish the registered benchmark measurement")
+        scores[key] = int(text.strip() == expected_output.strip())
+        verified.append({**row, "metric_input": measurement, "signals": payload.get("signals", {})})
+    if scores.keys() != expected:
+        raise ValueError("Both runs must retain every registered benchmark arm")
+    pairs = [{"input_id": case_id, "repetition": i, "revision_drift": False}
+             for case_id in cases for i in range(1, len(spec.seeds) + 1)]
+    result = score_paired_run(snapshot, verified, pairs)
+    if result["excluded_pairs"] or result != run.get("benchmark_result"):
+        raise ValueError("Benchmark result does not match the complete retained measurements")
+    return result, scores

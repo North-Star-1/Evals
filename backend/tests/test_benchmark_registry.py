@@ -3,9 +3,10 @@
 Runs are inspected through the existing investigation API to exercise the shared queue.
 """
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from hashlib import sha256
 import json
+import sqlite3
 from uuid import uuid4
 
 import pytest
@@ -162,6 +163,16 @@ def test_dispatch_checks_required_signals_before_queueing(open_registry, benchma
         assert body(client.get(f"/investigations/{investigation['id']}"), 200)["runs"] == []
 
 
+@pytest.mark.parametrize("scorer", ["causal-restoration-v1", "exact-match-v1"])
+def test_arithmetic_comparison_cannot_execute_as_mi1(open_registry, benchmark, scorer):
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", {**benchmark, "id": "MI1", "scorer_version": scorer}), 201)
+        investigation = create_investigation(client)
+        response = post(client, "/benchmarks/MI1/versions/1/runs", {"investigation_id": investigation["id"]})
+        body(response, 409)
+        assert body(client.get(f"/investigations/{investigation['id']}"), 200)["runs"] == []
+
+
 def test_promotion_requires_reference_reproduction(open_registry, benchmark):
     path = "/benchmarks/BE2/versions/1"
     with open_registry() as (client, _):
@@ -199,6 +210,60 @@ def test_promotion_requires_reference_reproduction(open_registry, benchmark):
         assert methods["MI2"]["status"] == "unsupported"
 
 
+@pytest.mark.parametrize("defect", ["legacy_draft", "legacy_promotion", "missing_ref", "wrong_digest", "missing_arm"])
+def test_promotion_fails_closed_after_restart(open_registry, benchmark, tmp_path, defect):
+    path = "/benchmarks/BE2/versions/1"
+    with open_registry() as (client, _):
+        body(post(client, "/benchmarks", benchmark), 201)
+        investigation = create_investigation(client)["id"]
+        receipt = body(post(client, path + "/runs", {"investigation_id": investigation}), 202)
+        original = wait_for_run(client, receipt["status_url"])
+    with open_registry(reproduce=True) as (client, _):
+        receipt = body(post(client, f"/investigations/{investigation}/runs", {
+            "plan_version": original["plan_version"], "source_run_id": original["run_id"],
+        }), 202)
+        repeated = wait_for_run(client, receipt["status_url"])
+
+    request = {"reference_run_id": original["run_id"], "reproduction_run_id": repeated["run_id"]}
+    with closing(sqlite3.connect(tmp_path / "benchmark.db")) as db, db:
+        if defect.startswith("legacy_"):
+            path = "/benchmarks/MI1/versions/1"
+            spec = {**benchmark, "id": "MI1", "scorer_version": "causal-restoration-v1"}
+            promotion = json.dumps(request) if defect == "legacy_promotion" else None
+            db.execute("UPDATE benchmark_versions SET benchmark_id='MI1', spec_json=?, promotion_json=?",
+                       (json.dumps(spec), promotion))
+        for run in (original, repeated):
+            raw, = db.execute("SELECT data_json FROM investigation_runs WHERE id=?", (run["run_id"],)).fetchone()
+            record = json.loads(raw)
+            if defect.startswith("legacy_"):
+                record["benchmark"].update(id="MI1", scorer_version="causal-restoration-v1")
+                del record["benchmark"]["protocol"], record["benchmark"]["spec_digest"]
+            elif run is repeated:
+                if defect == "missing_ref":
+                    record["benchmark_result"]["evidence_refs"].pop()
+                elif defect == "wrong_digest":
+                    record["observations"][0]["artifact_digest"] = "sha256:" + "0" * 64
+                else:
+                    record["observations"].pop()
+            db.execute("UPDATE investigation_runs SET data_json=? WHERE id=?",
+                       (json.dumps(record), run["run_id"]))
+
+    with open_registry() as (client, _):
+        saved = body(client.get(path), 200)
+        body(post(client, path + "/promote", request), 409)
+        if defect == "legacy_promotion":
+            assert saved["status"] == "unverified"
+            assert saved["verification_status"] == "legacy_unverified"
+            assert saved["promotion"] == request
+            methods = {row["id"]: row for row in body(client.get("/benchmarks/methods"), 200)}
+            assert methods["MI1"]["supported_versions"] == []
+        else:
+            assert saved["status"] == "draft"
+        if defect.startswith("legacy_"):
+            assert "No live collector" in saved["unavailable_reason"]
+        assert body(client.get(path), 200) == saved
+
+
 @pytest.mark.parametrize("changed_prompt, status, excluded", [
     (BASELINE_PROMPT, "null_effect", 0),
     ("Provider updated", "evaluator_failure", 1),
@@ -232,8 +297,8 @@ def test_only_eligible_pairs_contribute_scores_and_citations(
         }
 
 
-@pytest.mark.parametrize("tolerance, expected", [(0.499, 409), (0.5, 200)])
-def test_promotion_checks_inclusive_tolerance_even_when_both_models_fail(
+@pytest.mark.parametrize("tolerance, expected", [(0.5, 409), (1.0, 200)])
+def test_promotion_checks_inclusive_per_arm_tolerance_when_both_models_fail(
     open_registry, benchmark, monkeypatch, tolerance, expected,
 ):
     path = "/benchmarks/BE2/versions/1"
