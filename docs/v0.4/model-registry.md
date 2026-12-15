@@ -19,6 +19,10 @@ Use base-model plain completion, CPU float32, evaluation mode, eager attention a
 4. Resolve actual module paths and shapes. Verify vocabulary bounds, maximum sequence length, hidden width, layer count, attention topology and final projection. Family names alone cannot prove compatibility. An unknown site disables that capability.
 5. Run a bounded smoke inference, capture, sham, cleanup and direct final-logit comparison. Advertise only verified operations allowed by the tenant and user. Persist a fingerprint of checkpoint, tokenizer, model config, adapter, runtime, dtype, device and inference settings. Compare it again at claim time.
 
+`EVALS_MODEL_REGISTRY_PATH` points to a JSON array of operator registrations. Each registration has `target_id`, `tenant_id`, `model_id`, `revision`, `tokenizer_revision`, `operations`, `rights`, and `files`. The `files` object maps every recognized cached checkpoint file to its `sha256:` digest. The registry requires `config.json`, `tokenizer.json`, and `model.safetensors`. Include other recognized files present in the snapshot, such as `tokenizer_config.json`, `generation_config.json`, `merges.txt`, and `vocab.json`.
+
+Use `device: "cpu"` with `adapter: "transformer"`. Both fields have these defaults. Optional `caps` fields are `max_forward_passes`, `max_activation_elements`, and `max_memory_mb`. Configure the API and external worker with the same manifest and Hugging Face cache. Keep the existing GPT-2 and gray-box environment entries for compatibility. A manifest cannot reuse their target IDs when those entries are active.
+
 ## Operations
 
 | Operation | Minimum condition |

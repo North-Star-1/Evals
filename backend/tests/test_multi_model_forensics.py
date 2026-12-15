@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 
 from backend.core.forensics_adapter import Gpt2ForensicsAdapter, TransformerForensicsAdapter
-from backend.core.forensics_scoring import compute_distribution_metrics, summarize_effect_sizes
+from backend.core.forensics_scoring import compute_distribution_metrics, restoration_ratio, summarize_validation
 from backend.core.model_registry import ModelRegistry, detect_architecture, estimate_vram_mb
 
 
@@ -143,9 +143,34 @@ def test_distribution_metrics_and_effect_sizes():
     assert metrics["js_divergence"] >= 0
     assert metrics["restoration_score"] is not None
 
-    stats = summarize_effect_sizes([0.2, 0.25, 0.3], [0.6, 0.65, 0.7])
-    assert stats["mean_diff"] == pytest.approx(0.4)
-    assert stats["ci_95_low"] <= stats["mean_diff"] <= stats["ci_95_high"]
+    assert restoration_ratio(0.75, 0.25, 0.125) == -0.25
+    assert restoration_ratio(0.75, 0.25, 0.25) == 0
+    assert restoration_ratio(0.75, 0.25, 0.875) == 1.25
+    assert restoration_ratio(0.0005, 0.0, 0.25) is None
+
+
+def test_validation_bootstraps_groups_and_preserves_unusable_controls():
+    rows = [{
+        "group_id": f"group-{index:02}", "input_id": f"input-{index:02}", "seed": 7, "repetition": 1,
+        "site_id": "residual-layer-3-country", "scores": {
+            "clean": 0.9, "changed": 0.2, "sham": 0.2, "patched": 0.4 + index / 100, "random_control": 0.3,
+        },
+    } for index in range(10)]
+    settings = {"site_id": "residual-layer-3-country", "sham_tolerance": 0.001}
+    measured = summarize_validation(rows, **settings)
+    assert measured["eligible_groups"] == 10 and measured["outcome"] == "supported"
+    assert measured["ci_95_low"] < measured["mean_matched_effect"] < measured["ci_95_high"]
+    repeated = summarize_validation(rows + [{**rows[0], "repetition": 2}], **settings)
+    assert repeated["planned_repetitions"] == 11 and repeated["planned_seed_units"] == 10
+    assert (repeated["ci_95_low"], repeated["ci_95_high"]) == (measured["ci_95_low"], measured["ci_95_high"])
+    assert repeated["measurements"][1]["exclusion_reason"] == "repeated_seed"
+    altered = {**rows[0], "scores": {**rows[0]["scores"], "sham": 0.4}}
+    excluded = summarize_validation([altered, *rows[1:]], **settings)
+    assert excluded["eligible_groups"] == 9 and excluded["ci_95_low"] is None
+    assert excluded["measurements"][0]["exclusion_reason"] == "sham_outside_tolerance"
+    assert excluded["measurements"][0]["scores"]["sham"] == 0.4
+    opposite = summarize_validation(rows, **settings, direction="decrease")
+    assert opposite["outcome"] == "contradicted" and len(opposite["counterexamples"]) == 10
 
 
 @pytest.mark.parametrize("family", ["gpt2", "qwen2", "llama", "gemma", "mistral"])
@@ -177,14 +202,17 @@ def test_multi_architecture_adapter_multitoken_and_sweep(family: str):
         sweep = adapter.run_causal_sweep(
             target_token="ab",
             layers=[0, 1],
-            token_indices=[0, 1],
+            token_indices=[0, 1, 2, 3],
             kind="patch",
             components=("residual", "attn", "mlp"),
         )
         assert len(sweep["heatmap"]["residual"]) == 2
-        assert len(sweep["heatmap"]["attn"][0]) == 2
-        assert len(sweep["ranked_effects"]) == 12
-        assert sweep["statistics"]["n"] == 12
+        assert len(sweep["heatmap"]["attn"][0]) == 4
+        assert len(sweep["ranked_effects"]) == 24
+        assert sweep["statistics"]["discovery_cells"] == 24
+        assert sweep["statistics"]["independent_groups"] == 1
+        assert sweep["statistics"]["ci_95_low"] is None
+        assert sweep["statistics"]["ci_95_high"] is None
     finally:
         adapter.clear_hooks()
 

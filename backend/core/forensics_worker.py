@@ -4,7 +4,7 @@ from multiprocessing import get_context
 from time import monotonic
 
 from backend.core.forensics import capture_activations, run_internal_intervention
-from backend.core.forensics_adapter import Gpt2ForensicsAdapter
+from backend.core.forensics_adapter import TransformerForensicsAdapter
 
 
 def execute_job(*, factory, plan, capabilities, kind, prompt, patch_prompt, target_token, seeds, intervention):
@@ -30,13 +30,14 @@ def execute_job(*, factory, plan, capabilities, kind, prompt, patch_prompt, targ
         adapter.clear_hooks()
 
     update = {kind: result.model_dump(mode="json"), "status": "completed"}
-    if isinstance(adapter, Gpt2ForensicsAdapter):
+    if isinstance(adapter, TransformerForensicsAdapter):
         update["execution"] = {
             "model_id": adapter.model_id, "model_revision": adapter.revision,
             "device": adapter.device, "dtype": adapter.dtype, "adapter_version": adapter.adapter_version,
             "tokenizer_version": adapter.tokenizer_version, "model_config_version": adapter.model_config_version,
             "inference_settings": {**adapter.inference_settings, "seeds": seeds},
             "hook_cleanup": adapter.verify_cleanup(),
+            **({"runtime_fingerprint": adapter.runtime_fingerprint} if adapter.runtime_fingerprint else {}),
         }
     return update
 

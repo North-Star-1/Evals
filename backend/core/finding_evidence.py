@@ -1,6 +1,7 @@
 """Resolve immutable finding citations against retained investigation evidence."""
 
 import json
+from math import isfinite
 from typing import Callable
 
 from backend.schemas.entities import Finding, FindingClaim
@@ -8,6 +9,158 @@ from backend.schemas.entities import Finding, FindingClaim
 
 class FindingEvidenceError(ValueError):
     """A citation does not identify the declared measurement."""
+
+
+def resolve_diagnostic_claim(finding, claim, run, read_artifact, *, validating=False):
+    response = {"id": claim.id, "statement": claim.statement, "run_id": str(claim.run_id),
+                "plan_version": claim.plan_version, "measurements": []}
+    if not run:
+        if validating:
+            raise FindingEvidenceError("Cited diagnostic run does not belong to the investigation")
+        response["evidence_assessment"] = assess_evidence(None, claim_kind=finding.claim_kind)
+        return response
+    target = run["target"]
+    if (run.get("operation") != "diagnostic" or run["plan_version"] != claim.plan_version
+            or target["requested_revision"] != finding.target_version or finding.access_mode != target["access_mode"]
+            or run["status"] in {"queued", "running"}):
+        raise FindingEvidenceError("Cited diagnostic does not match the checkpoint and frozen plan")
+    manifests = {item["id"]: item for item in run.get("artifacts", [])}
+    cells = {row["cell_id"]: row for row in run["diagnostic"]["results"]}
+    response.update(run_url=run["status_url"], trace_url=run.get("trace_url"), target=target,
+                    discovery=run["plan"].get("discovery"))
+    for citation in claim.diagnostic_cells:
+        cell = cells.get(citation.cell_id, {})
+        ref = manifests.get(cell.get("artifact_id"), {})
+        if ref.get("digest") != citation.artifact_digest or cell.get("artifact_digest") != citation.artifact_digest:
+            state, raw = "missing" if not ref else "digest_mismatch", None
+        else:
+            state, raw = read_artifact(ref)
+        if validating and state != "available":
+            raise FindingEvidenceError("Cited diagnostic evidence is unavailable")
+        response["measurements"].append({**citation.model_dump(mode="json"), "availability": state,
+                                         "diagnostic_cell": json.loads(raw) if raw else None})
+    valid = {row["cell_id"] for row in response["measurements"] if row["availability"] == "available"}
+    assessment = assess_evidence(run, read_artifact, cell_ids=valid, claim_kind=finding.claim_kind)
+    response["evidence_assessment"] = assessment
+    if validating and finding.claim_kind == "mechanism_hypothesis" and (
+        run["plan"].get("mode") != "validation" or assessment["level"] != "L3"
+        or assessment["coverage"]["tested_pairs"] != len(claim.diagnostic_cells)
+    ):
+        raise FindingEvidenceError("A diagnostic mechanism claim requires retained matched validation arms")
+    if finding.claim_kind == "mechanism_hypothesis" and finding.interpretation == "supported":
+        coverage = assess_evidence(run, read_artifact)["coverage"]
+        if (run.get("validation_result", {}).get("outcome") != "supported"
+                or run["plan"].get("dataset", {}).get("analysis_role") == "sensitivity"
+                or coverage["selected"] != coverage["tested_pairs"]):
+            if validating:
+                raise FindingEvidenceError("A supported direction requires the complete retained primary validation")
+            assessment["reasons"].append("The complete primary validation is unavailable for the directional claim.")
+    return response
+
+
+def observation_key(row: dict) -> tuple:
+    return (row["input_id"], row["repetition"], row["seed"], row["condition"])
+
+
+def assess_evidence(run: dict | None, read_artifact=None, *, citations=None,
+                    capture=None, claim_kind="observation", cell_ids=None) -> dict:
+    """Classify retained measurements and expose why stronger claims are unavailable."""
+    rows = {observation_key(row): row for row in (run or {}).get("observations", [])}
+    manifests = {item["id"]: item for item in (run or {}).get("artifacts", [])}
+    citations_by_key = {observation_key(item): item for item in citations or []}
+    selected = (list(rows.items()) if citations is None else
+                [(key, rows.get(key, {})) for key in citations_by_key])
+    missing, verified, grouped = [], [], {}
+    reasons = []
+    revision = (run or {}).get("target", {}).get("requested_revision")
+    level = None
+    for key, row in selected:
+        ref = manifests.get(row.get("artifact_id"))
+        citation = citations_by_key.get(key)
+        if ref is None or ref["redaction_class"] not in {"model_text", "intervention_score"}:
+            state, content = "missing", None
+        elif citation and citation["artifact_digest"] != ref["digest"]:
+            state, content = "digest_mismatch", None
+        else:
+            state, content = read_artifact(ref)
+        locator = dict(zip(("input_id", "repetition", "seed", "condition"), key))
+        if state != "available" or content is None:
+            missing.append({**locator, "status": state})
+            continue
+        payload = json.loads(content)
+        verified.append({**locator, "artifact_digest": ref["digest"]})
+        level = level or "L0"
+        matching_checkpoint = bool(revision and row.get("observed_revision") == revision)
+        if matching_checkpoint and payload.get("activation_summaries"):
+            level = "L2"
+        score = row.get("score")
+        if (ref["redaction_class"] == "intervention_score" and matching_checkpoint
+                and row.get("collection_status") == "collected"
+                and row.get("hook_cleanup", {}).get("forward_hooks_restored") is not False
+                and isinstance(score, (int, float)) and isfinite(score)
+                and (payload.get("output") or {}).get("score") == score):
+            grouped.setdefault(key[:3], {})[key[3]] = row
+
+    tested = []
+    if run and run.get("operation") == "intervention":
+        plan = run["plan"]
+        examples = {item["id"]: item for item in plan["inputs"]}
+        for (input_id, repetition, seed), arms in grouped.items():
+            if set(arms) != {"baseline", "sham", "intervention"} or input_id not in examples:
+                continue
+            if (any(row.get("layer") != plan["intervention"]["layer"]
+                    or row.get("token_alignment") != examples[input_id]["token_alignment"] for row in arms.values())
+                    or abs(arms["sham"]["score"] - arms["baseline"]["score"]) > plan["absolute_tolerance"]):
+                continue
+            tested.append({"input_id": input_id, "repetition": repetition, "seed": seed})
+        if tested:
+            level = "L3"
+        else:
+            reasons.append("No complete retained intervention at the declared checkpoint and site passed its matched sham.")
+    if capture and capture.get("model_id") and capture.get("model_revision") and capture.get("summaries"):
+        level = "L2"
+        verified.append({key: capture[key] for key in ("model_id", "model_revision")})
+    diagnostic = (run or {}).get("diagnostic") or {}
+    planned_cells = diagnostic.get("planned", [])
+    if cell_ids is not None:
+        planned_cells = [item for item in planned_cells if item["cell_id"] in cell_ids]
+    if citations is None and planned_cells:
+        results = {row["cell_id"]: row for row in diagnostic.get("results", [])}
+        for locator in planned_cells:
+            result = results.get(locator["cell_id"], {})
+            ref = manifests.get(result.get("artifact_id"), {})
+            if not ref or ref.get("digest") != result.get("artifact_digest"):
+                missing.append({**locator, "status": "missing" if not ref else "digest_mismatch"})
+                continue
+            state, raw = read_artifact(ref)
+            if state != "available" or raw is None:
+                missing.append({**locator, "status": state})
+                continue
+            measurement = json.loads(raw)
+            if (measurement.get("observed_revision") != revision or not revision
+                    or any(measurement.get(key) != value for key, value in locator.items())):
+                missing.append({**locator, "status": "provenance_mismatch"})
+                continue
+            verified.append({**locator, "artifact_digest": ref["digest"], "observed_revision": revision})
+            level = level or "L0"
+            if measurement.get("activation_summary") and level == "L0":
+                level = "L2"
+            if measurement.get("control_passed") is True:
+                scores = measurement.get("scores", {})
+                baseline = "changed" if (run["plan"].get("mode") == "validation") else "baseline"
+                expected_arms = ({"clean", "changed", "sham", "patched", "random_control"} if baseline == "changed"
+                                 else {"baseline", "sham", "intervention"})
+                if (set(scores) == expected_arms
+                        and all(type(value) in {int, float} and isfinite(value) for value in scores.values())
+                        and abs(scores["sham"] - scores[baseline]) <= run["plan"]["absolute_tolerance"]):
+                    level = "L3"
+                    tested.append(locator)
+    if not verified:
+        reasons.append("No retained measurement could be verified.")
+    return {"level": level, "claim_kind": claim_kind, "reasons": reasons, "missing": missing,
+            "coverage": {"selected": len(selected) + len(planned_cells) + int(capture is not None),
+                         "retained": len(verified), "tested_pairs": len(tested)},
+            "measurements": verified, "tested_pairs": tested}
 
 
 def resolve_claim(
@@ -19,6 +172,9 @@ def resolve_claim(
         "id": claim.id, "statement": claim.statement, "run_id": str(claim.run_id),
         "plan_version": claim.plan_version, "measurements": [],
     }
+    projection["evidence_assessment"] = assess_evidence(
+        run, read_artifact, citations=citations, claim_kind=finding.claim_kind,
+    )
     if run is None:
         if validating:
             raise FindingEvidenceError("Cited run does not belong to this investigation")
@@ -45,13 +201,13 @@ def resolve_claim(
         raise FindingEvidenceError("Cite the distinct arms of one matched measurement")
 
     mechanism = finding.claim_kind == "mechanism_hypothesis"
-    if mechanism and (not internal or conditions != trio):
+    if validating and mechanism and (not internal or conditions != trio):
         raise FindingEvidenceError("A mechanism hypothesis requires baseline, sham and intervention evidence")
     if internal:
         input_id, repetition, seed = next(iter(pairs))
         pair = next((item for item in run.get("pairs", [])
                      if (item["input_id"], item["repetition"], item["seed"]) == (input_id, repetition, seed)), None)
-        if mechanism and (not pair or pair["control_passed"] is not True or pair["effect"] is None):
+        if validating and mechanism and (not pair or pair["control_passed"] is not True or pair["effect"] is None):
             raise FindingEvidenceError("A mechanism hypothesis requires a complete pair with a passing sham")
         if pair:
             plan = run["plan"]
@@ -117,4 +273,6 @@ def resolve_claim(
                     "unavailable": "The cited artifact store is temporarily unavailable.",
                 }[availability]
         projection["measurements"].append(measurement)
+    if validating and mechanism and projection["evidence_assessment"]["level"] != "L3":
+        raise FindingEvidenceError("Mechanism evidence requires retained scores at the declared site and checkpoint")
     return projection

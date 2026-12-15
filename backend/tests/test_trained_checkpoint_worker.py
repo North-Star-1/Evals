@@ -114,7 +114,7 @@ def test_selection_inspection_respects_redaction_and_invalid_indices(adapter):
 
 
 def check_cleanup(adapter, failure):
-    blocks = adapter.model.transformer.h
+    blocks = adapter._blocks()
     initial = [tuple(block._forward_hooks) for block in blocks]
 
     def clean():

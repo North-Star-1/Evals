@@ -66,9 +66,9 @@ export function renderModelArchitecture(doc, el, registration) {
 /**
  * Render Token Inspector view (L2 observational) into target container.
  */
-export function renderTokenInspector(doc, el, tokens = [], selection = null) {
+export function renderTokenInspector(doc, el, tokens = [], selection = null, assessment = null) {
   if (!el) return;
-  const view = buildTokenInspectorView(tokens, selection);
+  const view = buildTokenInspectorView(tokens, selection, assessment);
   const nodes = [makeBadge(doc, view.evidenceLevel)];
   if (view.count === 0) {
     nodes.push(makeHint(doc, "No tokens captured yet."));
@@ -90,9 +90,9 @@ export function renderTokenInspector(doc, el, tokens = [], selection = null) {
 /**
  * Render Layer & Neuron Inspector (L2 observational) into target container.
  */
-export function renderLayerInspector(doc, el, captureSummaries = [], selectedLayer = null, neuronValues = []) {
+export function renderLayerInspector(doc, el, captureSummaries = [], selectedLayer = null, neuronValues = [], assessment = null) {
   if (!el) return;
-  const view = buildLayerInspectorView(captureSummaries, selectedLayer, neuronValues);
+  const view = buildLayerInspectorView(captureSummaries, selectedLayer, neuronValues, assessment);
   const nodes = [makeBadge(doc, view.evidenceLevel), makeHint(doc, view.claimLimit)];
   if (view.layers.length === 0) {
     nodes.push(makeHint(doc, "Run activation capture to inspect layer summaries."));
@@ -116,9 +116,9 @@ export function renderLayerInspector(doc, el, captureSummaries = [], selectedLay
 /**
  * Render Attention Explorer (L2 observational) into target container.
  */
-export function renderAttentionExplorer(doc, el, attentionHeads = [], tokens = []) {
+export function renderAttentionExplorer(doc, el, attentionHeads = [], tokens = [], assessment = null) {
   if (!el) return;
-  const view = buildAttentionExplorerView(attentionHeads, tokens);
+  const view = buildAttentionExplorerView(attentionHeads, tokens, assessment);
   const nodes = [makeBadge(doc, view.evidenceLevel)];
   if (!view.available) {
     nodes.push(makeHint(doc, view.reason));
@@ -132,17 +132,18 @@ export function renderAttentionExplorer(doc, el, attentionHeads = [], tokens = [
 }
 
 /**
- * Render Causal Heatmap (L3 intervention-tested) into target container.
+ * Render the heatmap alongside the retained evidence status.
  */
 export function renderCausalHeatmap(doc, el, sweepResult, component = "residual") {
   if (!el) return;
   const view = buildCausalHeatmapView(sweepResult, component);
-  const nodes = [makeBadge(doc, view.evidenceLevel, true)];
+  const nodes = [makeBadge(doc, view.evidenceLevel, sweepResult?.evidence_assessment?.level === "L3")];
   if (!view.available) {
     nodes.push(makeHint(doc, view.reason));
     clearAndAppend(el, nodes);
     return;
   }
+  nodes.push(...view.evidenceReasons.map((reason) => makeHint(doc, reason)));
   const summary = doc.createElement("p");
   summary.className = "hint";
   summary.textContent = `Component: ${view.component} · Baseline: ${view.baselineScore.toFixed(4)} · Sham: ${view.shamScore.toFixed(4)} · Max |delta|: ${view.maxAbsDelta.toFixed(4)}`;
@@ -190,9 +191,9 @@ export function renderCausalHeatmap(doc, el, sweepResult, component = "residual"
 /**
  * Render Prediction Evolution (Logit Lens, L2 observational) into target container.
  */
-export function renderPredictionEvolution(doc, el, layerPredictions = []) {
+export function renderPredictionEvolution(doc, el, layerPredictions = [], assessment = null) {
   if (!el) return;
-  const view = buildPredictionEvolutionView(layerPredictions);
+  const view = buildPredictionEvolutionView(layerPredictions, assessment);
   const nodes = [makeBadge(doc, view.evidenceLevel)];
   if (!view.available) {
     nodes.push(makeHint(doc, view.reason));
@@ -212,15 +213,16 @@ export function renderExplorerWorkspace(doc, state = {}) {
   const panel = doc.getElementById("forensics-explorer-panel");
   if (panel) panel.hidden = false;
   renderModelArchitecture(doc, doc.getElementById("explorer-arch"), state.registration ?? null);
-  renderTokenInspector(doc, doc.getElementById("explorer-tokens-view"), state.tokens ?? [], state.selection ?? null);
+  renderTokenInspector(doc, doc.getElementById("explorer-tokens-view"), state.tokens ?? [], state.selection ?? null, state.evidenceAssessment);
   renderLayerInspector(
     doc,
     doc.getElementById("explorer-layers-view"),
     state.captureSummaries ?? [],
     state.selectedLayer ?? null,
     state.neuronValues ?? [],
+    state.evidenceAssessment,
   );
-  renderAttentionExplorer(doc, doc.getElementById("explorer-attention-view"), state.attentionHeads ?? [], state.tokens ?? []);
+  renderAttentionExplorer(doc, doc.getElementById("explorer-attention-view"), state.attentionHeads ?? [], state.tokens ?? [], state.evidenceAssessment);
   renderCausalHeatmap(doc, doc.getElementById("explorer-heatmap-view"), state.sweepResult ?? null, state.component ?? "residual");
-  renderPredictionEvolution(doc, doc.getElementById("explorer-prediction-evolution"), state.layerPredictions ?? []);
+  renderPredictionEvolution(doc, doc.getElementById("explorer-prediction-evolution"), state.layerPredictions ?? [], state.evidenceAssessment);
 }

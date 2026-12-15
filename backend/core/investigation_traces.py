@@ -107,6 +107,35 @@ def inspect_run_trace(run):
     for attempt in set(workers) - set(attempts):
         mismatch("worker", "Worker span does not identify a retained attempt.", workers[attempt][0])
 
+    if run.get("operation") == "diagnostic":
+        planned = {item["cell_id"] for item in run["diagnostic"]["planned"]}
+        rows = run["diagnostic"]["results"]
+        manifests = {item["id"]: item for item in run.get("artifacts", [])}
+        publications = defaultdict(list)
+        for span in connected.values():
+            if span["operation"] == "artifact_publication":
+                publications[span.get("artifact_id")].append(span)
+        seen = set()
+        for row in rows:
+            cell_id = row["cell_id"]
+            cell = connected.get(row.get("span_id"), {})
+            if (cell_id not in planned or cell_id in seen or cell.get("operation") != "diagnostic_cell"
+                    or cell.get("cell_id") != cell_id or cell.get("attempt_id") != row["attempt_id"]
+                    or cell.get("status") != row["status"]
+                    or cell.get("parent_span_id") != accepted_workers.get(row["attempt_id"])):
+                mismatch("diagnostic_cell", "The retained cell needs its accepted worker span.", cell or None)
+            seen.add(cell_id)
+            artifact = manifests.get(row["artifact_id"], {})
+            matches = publications[row["artifact_id"]]
+            if (len(matches) != 1 or artifact.get("digest") != row["artifact_digest"]
+                    or matches[0].get("digest") != row["artifact_digest"]
+                    or matches[0].get("parent_span_id") != row["span_id"]
+                    or matches[0].get("attempt_id") != row["attempt_id"]):
+                mismatch("artifact_publication", "The cell artifact needs a matching publication span.")
+        if planned - seen:
+            missing.add("diagnostic_cell")
+        return {"missing_expected_spans": sorted(missing), "integrity_errors": errors}
+
     conditions = ("baseline", "sham", "intervention") if run.get("operation") == "intervention" else ("baseline", "changed")
     expected = {(item["id"], repetition, condition) for item in run["plan"]["inputs"]
                 for repetition in range(1, run["plan"]["repetitions"] + 1) for condition in conditions}

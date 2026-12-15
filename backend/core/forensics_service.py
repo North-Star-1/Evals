@@ -1,10 +1,14 @@
 """Dedicated bounded execution pool for operator-approved forensics targets."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from os import getpid
+from socket import gethostname
 from threading import Event, Lock, Thread
 import time
 from typing import Any, Callable
 from uuid import UUID, uuid4
+
+import psutil
 
 from backend.core.forensics import CapturePlan, resolve_capabilities
 from backend.core.forensics_worker import execute_job, run_isolated
@@ -29,6 +33,10 @@ class ForensicsTarget:
     tokenizer_version: str | None = None
     model_config_version: str | None = None
     isolated: bool = False
+    runtime_profile: dict | None = None
+    unavailable_reason: str | None = None
+    operations: frozenset[str] | None = None
+    resource_preflight: Callable[[dict], dict] | None = None
 
     @property
     def adapter_version(self) -> str | None:
@@ -47,6 +55,8 @@ class ForensicsTarget:
     @property
     def collectable_signals(self) -> tuple[str, ...]:
         """Signals backed by an adapter method, not only an operator declaration."""
+        if self.unavailable_reason:
+            return ()
         adapter = self.adapter_type or self.adapter_factory
         supported = set()
         if callable(getattr(adapter, "generate", None)):
@@ -74,7 +84,8 @@ class ForensicsTarget:
     @property
     def supports_capture(self) -> bool:
         return (
-            callable(getattr(self.adapter_type or self.adapter_factory, "capture", None))
+            (self.operations is None or "capture" in self.operations)
+            and callable(getattr(self.adapter_type or self.adapter_factory, "capture", None))
             and "activations" in self.collectable_signals
             and {"observe", "instrument"}.issubset(self.rights)
         )
@@ -95,11 +106,14 @@ class ForensicsService:
         self.targets = dict(targets or {})
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="forensics_gpu")
         self._lock = Lock()
+        self._shutdown_lock = Lock()
+        self._closed = False
         self._store_explicit = store is not None
         self._store = store if store is not None else ControlPlaneStore(":memory:")
         self._stop = Event()
         self._sweeper = None
         self.signal_check_lookup = None
+        self._owner = {"id": str(uuid4()), "host": gethostname(), "pid": getpid(), "started": psutil.Process().create_time()}
 
     @property
     def _jobs(self) -> dict[str, dict]:
@@ -173,7 +187,7 @@ class ForensicsService:
     def behavioral_target(self, tenant_id: UUID, target_id: str) -> ForensicsTarget:
         target = self.target(tenant_id, target_id)
         if not target.supports_behavioral:
-            raise PermissionError("The target does not allow behavioral text comparisons")
+            raise PermissionError(target.unavailable_reason or "The target does not allow behavioral text comparisons")
         return target
 
     def intervention_target(
@@ -181,12 +195,24 @@ class ForensicsService:
     ) -> ForensicsTarget:
         target = self.target(tenant_id, target_id)
         if not target.supports_intervention:
-            raise PermissionError("Approved white-box intervention rights are required")
+            raise PermissionError(target.unavailable_reason or "Approved white-box intervention rights are required")
         if retain_raw_tensors and "export_tensors" not in target.rights:
             raise PermissionError("Raw tensor export permission is required")
         return target
 
     def _purge_expired(self):
+        for identifier, job in self._store.list_forensics_jobs().items():
+            owner = job.get("_owner")
+            if not owner or owner["host"] != self._owner["host"] or job["status"] not in {"queued", "running"}:
+                continue
+            try:
+                live = psutil.Process(owner["pid"]).create_time() == owner["started"]
+            except psutil.NoSuchProcess:
+                live = False
+            except psutil.AccessDenied:
+                continue
+            if not live:
+                self._store.interrupt_standalone_job(identifier, owner["id"], expires_at=time.time() + owner["retention_seconds"])
         self._store.purge_expired_forensics_jobs(now=time.time())
 
     def submit(self, *, tenant_id: UUID, target_id: str, mode: str, kind: str,
@@ -195,6 +221,8 @@ class ForensicsService:
         target = self.target(tenant_id, target_id)
         if kind not in {"capture", "intervention"}:
             raise ValueError("Unknown forensics job type")
+        if target.unavailable_reason or (target.operations is not None and kind not in target.operations):
+            raise PermissionError(target.unavailable_reason or "This operation is disabled for the approved target")
         if not callable(getattr(
             target.adapter_type or target.adapter_factory, "capture" if kind == "capture" else "executor", None,
         )):
@@ -229,6 +257,7 @@ class ForensicsService:
                 "capture": None,
                 "intervention": None,
                 "error": None,
+                "_owner": {**self._owner, "retention_seconds": plan.retention_seconds},
             }
             self._store.save_forensics_job(
                 job_id,
@@ -308,7 +337,7 @@ class ForensicsService:
             if job["tenant_id"] != tenant_id:
                 raise TenantIsolationError("Cross-tenant forensics job denied")
             from copy import deepcopy
-            result = {key: value for key, value in job.items() if key not in {"tenant_id", "target_id"}}
+            result = {key: value for key, value in job.items() if key not in {"tenant_id", "target_id", "_owner"}}
             capture = job["capture"]
             if capture is not None:
                 if capture["raw_tensors"] is None:
@@ -328,5 +357,17 @@ class ForensicsService:
             return deepcopy(result)
 
     def close(self):
-        self._stop.set()
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        with self._shutdown_lock:
+            if self._closed:
+                return
+            self._stop.set()
+            self._pool.shutdown(wait=True, cancel_futures=True)
+            if self._sweeper is not None:
+                self._sweeper.join()
+            for identifier, job in self._store.list_forensics_jobs().items():
+                owner = job.get("_owner", {})
+                if owner.get("id") == self._owner["id"] and job["status"] in {"queued", "running"}:
+                    self._store.interrupt_standalone_job(
+                        identifier, owner["id"], expires_at=time.time() + owner["retention_seconds"],
+                    )
+            self._closed = True

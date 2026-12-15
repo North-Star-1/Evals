@@ -12,7 +12,6 @@ from backend.core.benchmarks import (
     PROTOCOLS,
     SCORER_REGISTRY,
     BenchmarkSpec,
-    validate_promotion_evidence,
 )
 from backend.core.bundles import export_reproducibility_bundle
 from backend.core.drift import compare_model_versions, compute_logit_lens, linear_cka
@@ -87,7 +86,7 @@ def test_gray_box_adapter_collects_otel_genai_signals(monkeypatch):
     assert val["routing"]["system_fingerprint"] == "fp_abc_[REDACTED]"
 
 
-def test_all_16_benchmarks_have_registered_scorers_and_promotion_rules():
+def test_all_16_protocols_catalogued_with_deferred_scorer_metadata():
     assert set(PROTOCOLS.keys()) == set(METHOD_ALLOWED_SCORERS.keys())
     for method_id, scorers in METHOD_ALLOWED_SCORERS.items():
         assert scorers
@@ -116,9 +115,8 @@ def test_all_16_benchmarks_have_registered_scorers_and_promotion_rules():
         acceptance_rule={"minimum_changed_accuracy": 0.5},
         absolute_tolerance=0.1,
     )
-    plan = spec.comparison_plan()
-    assert plan["input_set_version"] == digest
-    validate_promotion_evidence("AD3", spec.model_dump(mode="json"), {"eligible_pairs": 1})
+    with pytest.raises(ValueError, match="No live collector for AD3"):
+        spec.comparison_plan()
 
 
 def test_drift_cka_and_logit_lens():

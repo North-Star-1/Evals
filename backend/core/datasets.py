@@ -4,9 +4,9 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import random
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from backend.schemas.entities import StrictModel
 
@@ -33,6 +33,18 @@ class DatasetItem(StrictModel):
     split: SplitName = "test"
     tags: list[str] = Field(default_factory=list, max_length=20)
     metadata: dict[str, str | int | float | bool] = Field(default_factory=dict)
+    group_id: str | None = Field(default=None, pattern=_SLUG_PATTERN)
+    token_role: str | None = Field(default=None, pattern=_SLUG_PATTERN)
+    recipient_token_index: Annotated[int, Field(strict=True, ge=0, le=4095)] | None = None
+    donor_token_index: Annotated[int, Field(strict=True, ge=0, le=4095)] | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_unannotated_items(self, serialize):
+        data = serialize(self)
+        for key in ("group_id", "token_role", "recipient_token_index", "donor_token_index"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class DatasetSpec(StrictModel):
@@ -47,10 +59,13 @@ class DatasetSpec(StrictModel):
     @model_validator(mode="after")
     def _validate_unique_items(self) -> DatasetSpec:
         seen: set[str] = set()
+        group_splits = {}
         for item in self.items:
             if item.item_id in seen:
                 raise ValueError(f"Duplicate item_id '{item.item_id}' in dataset")
             seen.add(item.item_id)
+            if item.group_id and group_splits.setdefault(item.group_id, item.split) != item.split:
+                raise ValueError(f"Independent group '{item.group_id}' appears across dataset splits")
         return self
 
 

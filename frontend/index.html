@@ -442,6 +442,7 @@
             <dl id="report-identity" class="dl"></dl>
             <div id="report-regression" hidden>
               <h3>Regression evidence</h3>
+              <p id="report-regression-level" hidden></p>
               <p><a id="report-finding" class="link">Open source finding revision</a></p>
               <ul id="report-cases"></ul>
             </div>
@@ -500,6 +501,7 @@
                 <div><label for="forensics-score-token">Score target · single next token</label><input id="forensics-score-token" required maxlength="128"></div>
               </div>
               <div class="field"><label for="forensics-donor">Donor prompt · required for patching</label><textarea id="forensics-donor" rows="2" maxlength="8192"></textarea></div>
+              <div class="field"><label for="forensics-donor-tokens">Donor token positions · comma separated</label><input id="forensics-donor-tokens"></div>
               <div class="field"><label for="forensics-seeds">Matched seeds · comma separated</label><input id="forensics-seeds" value="11,22" required></div>
               <p class="hint">Uses the first selected layer and token position. Effect is the change in target-token probability under the selected intervention.</p>
               <div class="actions"><button id="forensics-intervene" class="btn primary" disabled>Compare with controls</button></div>
@@ -514,25 +516,35 @@
         <button class="btn secondary">Refresh result</button>
       </div></form>
       <div id="forensics-explorer-panel" class="card stacked">
-        <div class="card-hd"><h3>Interactive model explorer</h3><span class="hint">L2 observational vs L3 intervention-tested</span></div>
+        <div class="card-hd"><h3>Interactive model explorer</h3></div>
         <div class="card-bd">
           <form id="forensics-sweep-form" class="inline-row">
-            <div class="field"><label for="forensics-sweep-component">Sweep component</label>
-              <select id="forensics-sweep-component"><option value="residual">Residual stream</option><option value="attn">Attention</option><option value="mlp">MLP</option></select>
+            <div class="field"><label for="forensics-sweep-component">Sweep components</label>
+              <select id="forensics-sweep-component" multiple size="3" required><option value="residual" selected>Residual stream</option><option value="attn">Attention output</option><option value="mlp">MLP output</option></select>
+            </div>
+            <div class="field"><label for="forensics-sweep-metric">Scoring metric</label>
+              <select id="forensics-sweep-metric"><option value="next_token_probability">Next-token probability</option><option value="candidate_margin">Candidate margin</option><option value="sequence_log_probability">Sequence log probability</option><option value="sequence_contrast">Sequence contrast</option></select>
+            </div>
+            <div class="field" id="forensics-sweep-foil-field" hidden><label for="forensics-sweep-foil">Foil continuation</label><input id="forensics-sweep-foil" maxlength="128"></div>
+            <div class="field" id="forensics-sweep-reduction-field" hidden><label for="forensics-sweep-reduction">Sequence reduction</label>
+              <select id="forensics-sweep-reduction"><option value="sum">Sum</option><option value="mean">Mean</option></select>
+            </div>
+            <div class="field"><label for="forensics-sweep-direction">Expected direction</label>
+              <select id="forensics-sweep-direction"><option value="no_change">No change</option><option value="increase">Increase</option><option value="decrease">Decrease</option></select>
             </div>
             <button id="forensics-sweep-btn" class="btn primary" disabled>Run causal sweep</button>
           </form>
           <div class="columns stacked">
             <div><h4>Model architecture</h4><div id="explorer-arch"><p class="hint">Select a target to inspect architecture.</p></div></div>
-            <div><h4>Causal heatmap (L3)</h4><div id="explorer-heatmap-view"><p class="hint">Run a causal sweep to view L3 intervention effects.</p></div></div>
+            <div><h4>Sweep results</h4><div id="explorer-heatmap-view"><p class="hint">Run a sweep to inspect the retained cell effects and controls.</p></div></div>
           </div>
           <div class="columns stacked">
-            <div><h4>Token inspector (L2)</h4><div id="explorer-tokens-view"><p class="hint">No tokens captured yet.</p></div></div>
-            <div><h4>Layer &amp; neuron inspector (L2)</h4><div id="explorer-layers-view"><p class="hint">Run activation capture to inspect layer summaries.</p></div></div>
+            <div><h4>Token inspector</h4><div id="explorer-tokens-view"><p class="hint">No tokens captured yet.</p></div></div>
+            <div><h4>Layer inspector</h4><div id="explorer-layers-view"><p class="hint">Run activation capture to inspect layer summaries.</p></div></div>
           </div>
           <div class="columns stacked">
-            <div><h4>Attention explorer (L2)</h4><div id="explorer-attention-view"><p class="hint">Attention weights were not captured.</p></div></div>
-            <div><h4>Prediction evolution (L2)</h4><div id="explorer-prediction-evolution"><p class="hint">Layer-wise prediction trajectory is unavailable.</p></div></div>
+            <div><h4>Attention explorer</h4><div id="explorer-attention-view"><p class="hint">Attention weights were not captured.</p></div></div>
+            <div><h4>Prediction evolution</h4><div id="explorer-prediction-evolution"><p class="hint">Layer-wise prediction trajectory is unavailable.</p></div></div>
           </div>
         </div>
       </div>

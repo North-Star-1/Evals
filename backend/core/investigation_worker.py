@@ -11,7 +11,8 @@ from uuid import UUID, uuid4
 
 import psutil
 
-from backend.core.benchmarks import score_paired_run
+from backend.core.benchmarks import BenchmarkSpec, score_paired_run, validate_run_protocol
+from backend.core.diagnostic_experiments import DiagnosticPlan, collect_sweep, validation_result
 
 from backend.core.evidence import (
     ArtifactNotFoundError, ArtifactStore, EvidenceError, EvidenceTamperError,
@@ -81,7 +82,7 @@ def run_trace(status_url: str, plan_version: int, expires_in_days: int, now: dat
 
 
 def artifact_content(store: ArtifactStore, tenant_id: UUID, reference: dict, now: datetime) -> bytes:
-    if reference["retention_until"] <= now.isoformat():
+    if datetime.fromisoformat(reference["retention_until"]) <= now:
         raise ArtifactNotFoundError("Artifact retention expired")
     payload = store.get_artifact(tenant_id, reference["_ref"], expected_digest=reference["digest"])
     raw = _canonical_json_bytes(payload)
@@ -149,7 +150,7 @@ class InvestigationWorker:
             self.store.acknowledge_discard(scope, attempt_id, artifact_id)
         targets = tuple(
             (str(target.tenant_id), key) for key, target in self.forensics.targets.items()
-            if target.approved and (target.supports_behavioral or target.supports_intervention)
+            if target.approved
         )
         return self.store.claim_investigation_run(targets, now=utcnow())
 
@@ -179,7 +180,9 @@ class InvestigationWorker:
 
         recorded = []
         benchmark = run.get("benchmark")
+        benchmark_validated = False
         internal = run.get("operation") == "intervention"
+        diagnostic = run.get("operation") == "diagnostic"
         final_save, final_ids = None, ()
 
         def record(observation):
@@ -199,9 +202,41 @@ class InvestigationWorker:
                 raise LeaseExpired
 
         try:
+            if benchmark:
+                validate_run_protocol(benchmark, run["operation"])
+                saved = self.store.get_benchmark(scope[0], benchmark["id"], benchmark["version"])
+                if saved is None:
+                    raise ValueError("The registered benchmark version is unavailable")
+                spec = BenchmarkSpec.model_validate({field: saved[field] for field in BenchmarkSpec.model_fields})
+                if spec.run_snapshot() != benchmark:
+                    raise ValueError("The registered benchmark version differs from the frozen run")
+                benchmark_validated = True
+            target = self.forensics.target(tenant, run["target"]["target_id"])
+            if run["plan"].get("runtime_fingerprint") != (target.runtime_profile or {}).get("fingerprint"):
+                raise PlanInputUnavailableError("Worker runtime fingerprint differs from the frozen plan.")
             frozen_plan = self.store.execution_plan(*scope[:2], run["plan_version"], run["plan"])
+            if target.resource_preflight and target.resource_preflight(frozen_plan) != run.get("resource_estimate"):
+                raise PlanInputUnavailableError("Worker resource estimate differs from the frozen run.")
             expected_arms = len(frozen_plan["inputs"]) * len(frozen_plan["seeds"]) * (len(CONDITIONS) if internal else 2)
-            if internal:
+            if diagnostic:
+                diagnostic_plan = DiagnosticPlan.model_validate(frozen_plan)
+                completed = []
+
+                def record_cell(measurement):
+                    self._record_diagnostic_cell(scope, run, worker, measurement)
+                    completed.append(measurement)
+
+                collect_sweep(self.forensics, tenant, run, diagnostic_plan, record_cell)
+                eligible = any(item.get("scores") or item.get("activation_summary") or item.get("overhead")
+                               for item in completed)
+                result = {"status": "succeeded" if eligible else "failed", "outcome": "inconclusive",
+                          "execution": {**(target.runtime_profile or {}), "model_id": target.model_id,
+                                        "model_revision": target.revision}}
+                if diagnostic_plan.mode == "validation":
+                    summary = validation_result(diagnostic_plan, completed)
+                    result["validation_result"] = {key: value for key, value in summary.items() if key != "measurements"}
+                    result["outcome"] = summary["outcome"]
+            elif internal:
                 plan = InterventionPlan.model_validate(frozen_plan)
                 result = run_intervention_experiment(self.forensics, tenant, run["target"], plan, record)
                 if source_id := run.get("source_run_id"):
@@ -243,8 +278,14 @@ class InvestigationWorker:
             }
             if internal:
                 result.update(scored_pairs=0, mean_effect=None)
-            if benchmark:
+            if benchmark_validated:
                 result["benchmark_result"] = score_paired_run(benchmark, [], [])
+            elif benchmark:
+                result["benchmark_result"] = {
+                    "status": "unavailable_collector", "eligible_pairs": 0,
+                    "excluded_pairs": benchmark.get("planned_pairs"), "evidence_refs": [],
+                    "reason": "The frozen benchmark protocol could not be verified.",
+                }
         status = result.pop("status")
 
         def finish(data):
@@ -263,6 +304,28 @@ class InvestigationWorker:
             data.update(result)
 
         self.store.advance_investigation_attempt(scope, attempt_id, finish, status=status, published_ids=final_ids)
+
+    def _record_diagnostic_cell(self, scope, run, worker, measurement):
+        attempt_id = worker["attempt_id"]
+        end = utcnow()
+        reference = self._publish(scope, run, attempt_id, measurement, "diagnostic_cell")
+        cell = new_span(run["trace_id"], "diagnostic_cell", end, parent=worker["span_id"],
+                        attempt_id=attempt_id, service_name="evals-worker", ended_at=end,
+                        cell_id=measurement["cell_id"], status=measurement["status"])
+        publication = new_span(run["trace_id"], "artifact_publication", end, parent=cell["span_id"],
+                               attempt_id=attempt_id, service_name="evals-worker", ended_at=utcnow(),
+                               artifact_id=reference["id"], digest=reference["digest"], status="succeeded")
+
+        def save(data):
+            data["diagnostic"]["results"].append({
+                "cell_id": measurement["cell_id"], "status": measurement["status"], "artifact_id": reference["id"],
+                "artifact_digest": reference["digest"], "span_id": cell["span_id"], "attempt_id": attempt_id,
+            })
+            data.setdefault("artifacts", []).append(reference)
+            data["_trace"]["spans"].extend((cell, publication))
+
+        if not self.store.advance_investigation_attempt(scope, attempt_id, save, published_ids=(reference["id"],)):
+            raise LeaseExpired
 
     def _prepare_observation(self, scope, run, worker, observation):
         attempt_id = worker["attempt_id"]
@@ -363,7 +426,7 @@ class LeaseExpired(Exception):
     """Stop recording when a worker no longer owns the accepted attempt."""
 
 
-def supervise_inference(child, deadline, limits):
+def supervise_inference(child, deadline, limits, *, cancelled=None):
     """Enforce wall time, process-tree CPU and RSS outside adapter execution."""
     processes = {}
     cpu = {}
@@ -374,6 +437,9 @@ def supervise_inference(child, deadline, limits):
     except psutil.NoSuchProcess:
         root = None
     while child.is_alive():
+        if cancelled and cancelled():
+            reason = "cancelled"
+            break
         remaining = (deadline - utcnow()).total_seconds()
         if remaining <= 0:
             reason = "runtime_budget_exhausted"
@@ -442,7 +508,15 @@ def main() -> None:
             try:
                 child = processes.Process(target=execute_claim, args=(db_path, scope, attempt["attempt_id"]))
                 child.start()
-                reason, usage = supervise_inference(child, deadline, run["plan"]["resource_limit"])
+                limits = run["plan"]["resource_limit"].copy()
+                if caps := run.get("_runtime_caps"):
+                    cap = caps["max_memory_mb"]
+                    limits["max_memory_mb"] = min(limits.get("max_memory_mb", cap), cap)
+                reason, usage = supervise_inference(
+                    child, deadline, limits,
+                    cancelled=(lambda: worker.store.investigation_attempt_cancelled(scope))
+                    if run.get("operation") == "diagnostic" else None,
+                )
                 if reason is None and child.exitcode != 0:
                     reason = "worker_process_failed"
             except Exception:

@@ -53,10 +53,12 @@ export function mountDiagnostics({ showError, openRun, refreshTargets, currentRu
   const selected = () => catalog.find((item) => versionPath(item) === $("benchmark-version").value);
   function controls() {
     const spec = selected();
-    $("benchmark-run").disabled = !spec || !record || !writable || !spec.supported_models.includes(record.target.model_id);
+    $("benchmark-run").disabled = !spec || !record || !writable || Boolean(spec.unavailable_reason)
+      || !spec.supported_models.includes(record.target.model_id);
     $("benchmark-spec").disabled = !spec;
     $("benchmark-scope").textContent = spec
-      ? [spec.access_mode, spec.supported_models.join(", "), spec.required_signals.join(", "), ...spec.limitations].join(" · ")
+      ? [spec.access_mode, spec.supported_models.join(", "), spec.required_signals.join(", "),
+        spec.unavailable_reason, ...spec.limitations].filter(Boolean).join(" · ")
       : "No registered versions. Register a paired exact-match fixture to begin.";
     $("pilot-close").hidden = !record?.pilot_cohort || record.creator_id !== actor || Boolean(record.closure);
   }

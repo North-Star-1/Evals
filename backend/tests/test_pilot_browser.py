@@ -52,6 +52,7 @@ def test_findings_contract_benchmark_and_pilot_in_browser(review_server, playwri
             assert "revision=1" in link
             reviewer = connect(reviewer_token, link)
             expect(reviewer.locator("#finding-evidence pre")).to_have_text(["4", "5"])
+            expect(reviewer.locator("#finding-evidence")).to_contain_text("L0 — Observed")
             reviewer.fill("#finding-review-rationale", "Confirmed both scores.")
             reviewer.click("#finding-review button")
             expect(reviewer.locator("#finding-evidence")).to_contain_text("Confirmed both scores.")

@@ -15,6 +15,8 @@ Use the existing level names. Determine the strongest justified claim for each c
 | L4 independently verified | Distinct authorized engineer reviews the same plan and evidence, completes an independent rerun and records the comparison |
 | L5 regression protected | Exact reviewed revision linked through an approved contract and verified changed and control cases |
 
+The release report records L5 when a finding-linked campaign blocks a verified failure in the `changed` stratum and has a verified pass in the `control` stratum. The two retained trials must start from the same recorded state and have different final states. Both traces must identify the approved contract digest. At decision time, the linked agreement and its source evidence must still be current. The report preserves the trial links alongside the exact source finding revision.
+
 Preserve the underlying claim kind at every level. A causal sweep with a shared sham cannot label every cell L3. A negative or null intervention can be tested without supporting the hypothesis. Generalization requires the [validation criteria](statistical-validation.md). Mark missing or expired evidence explicitly while preserving historical decisions and their dates.
 
 ## Citation contract
@@ -41,3 +43,9 @@ A reviewer opens a revision-specific link, follows the trace to retained evidenc
 | Mismatch | Preserve both runs and show the first divergent arm and maximum difference |
 
 v0.4 requires offline archive verification and an authorized linked rerun. Full disconnected deterministic model replay remains DX2 work. Never silently call a remote provider to fill an offline gap. Revocation must block new reads and exports. Record that externally saved copies cannot be recalled by the application.
+
+Export with `GET /investigations/{id}/bundle?run_id={run_id}&format=zip`. Save the SHA-256 value from `X-Evals-Manifest-Digest` with the review record. Verify the ZIP using the installed project code.
+
+```powershell
+.venv/Scripts/python.exe -m backend.core.bundles investigation.zip --manifest-digest $manifestDigest
+```

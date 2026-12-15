@@ -10,7 +10,7 @@ from uuid import UUID
 from pydantic import Field, model_validator
 
 from backend.core.forensics import CapturePlan, TokenAlignmentError, capture_activations, validate_revision
-from backend.core.forensics_adapter import Gpt2ForensicsAdapter
+from backend.core.forensics_adapter import TransformerForensicsAdapter
 from backend.core.forensics_service import ForensicsService
 from backend.core.investigations import ComparisonBudget, ComparisonPlanSettings, Label, Prompt
 from backend.schemas.entities import StrictModel
@@ -118,12 +118,15 @@ def run_intervention_experiment(
                     "device", "dtype", "adapter_version", "tokenizer_version", "model_config_version",
                 )
             }
-            if isinstance(adapter, Gpt2ForensicsAdapter):
+            if isinstance(adapter, TransformerForensicsAdapter):
                 reason = "The trained adapter or tokenizer differs from the frozen plan."
                 for key in ("adapter_version", "tokenizer_version", "model_config_version"):
                     pinned = getattr(plan, key)
                     if pinned is not None and execution[key] != pinned:
                         raise ValueError(reason)
+                if plan.runtime_fingerprint:
+                    execution["runtime_fingerprint"] = adapter.runtime_fingerprint
+                    execution["dependency_versions"] = target.runtime_profile["dependencies"]
                 checkpoint = adapter
             executions[example.id] = execution
             reason = "The selected layer or activation element budget is invalid."
@@ -201,7 +204,7 @@ def run_intervention_experiment(
                     arm["raw_tensors"] = capture.raw_tensors
                 if condition == "baseline" and repetition == 1 and capture_timing is not None:
                     arm["capture"] = capture_timing
-                if isinstance(adapter, Gpt2ForensicsAdapter):
+                if isinstance(adapter, TransformerForensicsAdapter):
                     arm["hook_cleanup"] = adapter.verify_cleanup()
                 record(arm)
                 measurements[condition] = arm["score"]

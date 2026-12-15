@@ -1,6 +1,7 @@
 import { fillInterventionPlan, mountInterventionFields, readInterventionPlan, renderInterventionPair, reproductionRows } from "./interventions.js";
 import { mountFindings } from "./findings.js";
 import { mountDiagnostics } from "./diagnostics.js";
+import { buildLayerInspectorView, evidenceLabel } from "./explorer.js";
 
 const $ = (id) => document.getElementById(id);
 const runUrl = (investigationId, runId) => `/investigations/${investigationId}/runs/${runId}`;
@@ -39,7 +40,7 @@ function readPlan() {
   };
 }
 
-function renderComparison(run) {
+function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
   const evidence = $("comparison-evidence");
   evidence.replaceChildren();
   $("comparison-status").textContent = waiting(run.status)
@@ -49,7 +50,9 @@ function renderComparison(run) {
   const internal = run.operation === "intervention";
   const revisions = [run.plan.prompt_version, run.execution?.tokenizer_version ?? run.plan.tokenizer_version,
     run.execution?.adapter_version ?? run.plan.adapter_version, run.execution?.model_config_version ?? run.plan.model_config_version];
-  const scoring = internal ? `Next-token probability for ${JSON.stringify(run.plan.metric.target_token)}` : "Exact match, fraction";
+  const scoring = internal || run.diagnostic
+    ? `${outcome(run.plan.metric.name)} for ${JSON.stringify(run.plan.metric.target_token)} · ${run.plan.metric.units}`
+    : "Exact match, fraction";
   const rows = [
     ["Run ID", run.run_id],
     ["Target", `${run.target.model_id} · ${run.target.requested_revision ?? "revision unknown"}`],
@@ -110,10 +113,16 @@ function renderComparison(run) {
       ["Benchmark pairs", `${result.eligible_pairs} eligible · ${result.excluded_pairs} excluded`],
       ["Benchmark score delta", String(result.score_delta ?? "Unavailable")],
     );
+    if (result.reason) rows.push(["Benchmark availability", result.reason]);
     if (result.cue_pairs) rows.push(["Flips toward cue", `${result.flips_toward_cue} of ${result.cue_pairs}`]);
     for (const [group, scores] of Object.entries(result.groups ?? {})) {
       rows.push([`Group · ${group}`, `${scores.eligible_pairs} pairs · Accuracy ${scores.baseline_accuracy} → ${scores.changed_accuracy} · Change ${scores.score_delta}`]);
     }
+  }
+  if (!waiting(run.status)) rows.push(["Evidence", evidenceLabel(run.evidence_assessment)]);
+  if (run.resource_estimate) {
+    const estimate = run.resource_estimate;
+    rows.push(["Resource estimate", `${estimate.device} ${estimate.dtype} · ${estimate.forward_passes} forward passes · ${estimate.selected_activation_elements} activation elements · ${Math.ceil(estimate.estimated_memory_bytes / 1048576)} MiB`]);
   }
   if (run.reproduction) rows.push(...reproductionRows(run.reproduction));
   else if (internal && run.source_run_id && !waiting(run.status)) {
@@ -121,6 +130,177 @@ function renderComparison(run) {
   }
   for (const [label, value] of rows) detail.append(element("dt", label), element("dd", value));
   evidence.append(detail);
+  if (run.diagnostic) {
+    const diagnostic = run.diagnostic;
+    evidence.append(element("p", `${diagnostic.completed_cells} of ${diagnostic.planned_cells} cells completed · ${diagnostic.excluded_cells} excluded · ${diagnostic.missing_cells} missing`));
+    if (run.validation_result) {
+      const validation = run.validation_result;
+      evidence.append(element("h3", run.plan.dataset?.analysis_role === "sensitivity"
+        ? "Held-out sensitivity analysis" : "Held-out validation"),
+        element("p", `${validation.eligible_groups} of ${validation.planned_groups} independent groups · ${validation.eligible_inputs} of ${validation.planned_inputs} inputs · ${validation.planned_repetitions} repetitions`),
+        element("p", `Mean matched effect ${validation.mean_matched_effect ?? "Unavailable"} · ${run.plan.metric.units}`),
+        element("p", validation.interval_unavailable_reason ?? `95% group interval ${validation.ci_95_low} to ${validation.ci_95_high}`));
+      if (validation.dispersion_warning) evidence.append(element("p", validation.dispersion_warning));
+      for (const [group, effect] of Object.entries(validation.group_effects)) evidence.append(element("p", `${group} · ${effect}`));
+      evidence.append(element("p", `${validation.counterexamples.length} counterexamples`));
+    }
+    if (run.diagnostic_comparison) {
+      const comparison = run.diagnostic_comparison;
+      evidence.append(element("h3", "Linked rerun comparison"),
+        element("p", `${outcome(comparison.status)} · Maximum absolute difference ${comparison.maximum_absolute_difference ?? "Unavailable"}`));
+      if (comparison.reason) evidence.append(element("p", comparison.reason));
+      if (comparison.first_divergent_arm) {
+        const first = comparison.first_divergent_arm;
+        evidence.append(element("p", `First divergent arm ${first.condition} · Source ${first.source} · Rerun ${first.rerun}`));
+      }
+      if (comparison.missing_cells?.length) evidence.append(element("p", `${comparison.missing_cells.length} cells unavailable for comparison`));
+    }
+    if (waiting(run.status) && cancelDiagnostic) {
+      const cancel = element("button", "Cancel diagnostic");
+      cancel.type = "button";
+      cancel.addEventListener("click", () => { cancel.disabled = true; cancelDiagnostic(); }, { once: true });
+      evidence.append(cancel);
+    }
+    const available = diagnostic.cells.filter((cell) => cell.availability === "available");
+    const architecture = available.find((cell) => cell.architecture)?.architecture;
+    if (architecture) {
+      evidence.append(element("h3", "Model architecture"), element("p", `${architecture.family} · ${architecture.layer_count} layers · Width ${architecture.hidden_width} · ${architecture.attention_heads ?? "Unavailable"} attention heads · ${architecture.device} ${architecture.dtype}`));
+      evidence.append(element("p", `Context ${architecture.context_length} tokens · Capture limit ${architecture.supported_context_length} tokens`));
+    }
+    for (const cell of available.filter((row) => row.inputs)) {
+      evidence.append(element("h3", `Tokens · ${cell.input_id}`));
+      if (cell.inputs.omission_reason) evidence.append(element("p", cell.inputs.omission_reason));
+      for (const side of ["recipient", "donor"]) {
+        const tokens = cell.inputs[side];
+        if (!tokens) continue;
+        const strip = document.createElement("div");
+        strip.className = "token-strip";
+        evidence.append(element("h4", side === "recipient" ? "Recipient tokens" : "Donor tokens"), strip);
+        for (const token of tokens) {
+          const item = element("button", `${token.position} ${JSON.stringify(token.text)}`);
+          item.type = "button";
+          item.title = `Token ${token.id}${token.special ? " · Special token" : ""}`;
+          item.className = "chip";
+          item.addEventListener("click", () => {
+            for (const sibling of strip.children) sibling.setAttribute("aria-pressed", String(sibling === item));
+          });
+          item.setAttribute("aria-pressed", "false");
+          strip.append(item);
+        }
+      }
+    }
+    const availableArtifacts = new Map((run.artifacts ?? []).map((artifact) => [artifact.id, artifact.url]));
+    const layers = buildLayerInspectorView(available.filter((cell) => cell.activation_summary).flatMap((cell) => {
+      const common = { layer: cell.layer, component: cell.component, artifact_url: availableArtifacts.get(cell.artifact_id) };
+      return [{ ...common, ...cell.activation_summary, position: cell.token_index }, ...(
+        cell.donor_activation_summary ? [{ ...common, ...cell.donor_activation_summary, position: cell.donor_token_index }] : []
+      )];
+    })).layers;
+    if (layers.length) {
+      evidence.append(element("h3", "Activation summaries"));
+      for (const layer of layers) {
+        const summary = element("p", `${layer.component} output · Layer ${layer.layer} · Token ${layer.position} · ${layer.count ?? "Unavailable"} elements · Mean ${layer.mean ?? "Unavailable"} · Min ${layer.min ?? "Unavailable"} · Max ${layer.max ?? "Unavailable"} · Norm ${layer.norm ?? "Unavailable"}`);
+        if (layer.artifactUrl) {
+          const link = element("button", "View retained activation evidence");
+          link.type = "button";
+          const preview = element("pre", "");
+          preview.hidden = true;
+          link.addEventListener("click", async () => {
+            preview.hidden = false;
+            try { preview.textContent = JSON.stringify(await openEvidence(layer.artifactUrl), null, 2); }
+            catch (error) { preview.textContent = error.message; }
+          });
+          summary.append(link);
+          evidence.append(summary, preview);
+        } else evidence.append(summary);
+      }
+    }
+    for (const cell of available) {
+      if (cell.prediction) {
+        const prediction = cell.prediction;
+        evidence.append(element("h3", `Prediction evolution · Layer ${cell.layer} · Token ${cell.token_index}`));
+        if (prediction.unavailable_reason) evidence.append(element("p", prediction.unavailable_reason));
+        else {
+          evidence.append(element("p", `Candidate rank ${prediction.candidate_rank} · Probability ${prediction.candidate_probability} · Entropy ${prediction.entropy} nats`),
+            element("p", `Final projection matched direct inference · Maximum probability difference ${prediction.final_parity.maximum_probability_error}`));
+          const predictions = document.createElement("ol");
+          for (const item of prediction.top_k) predictions.append(element("li", `${JSON.stringify(item.text)} · ${item.probability}`));
+          evidence.append(predictions);
+        }
+      }
+      if (cell.attention) {
+        const attention = cell.attention;
+        evidence.append(element("h3", `Attention · Layer ${cell.layer} · Query ${cell.token_index}`));
+        if (attention.unavailable_reason) evidence.append(element("p", attention.unavailable_reason));
+        else {
+          const heads = document.createElement("select");
+          heads.setAttribute("aria-label", `Attention head for layer ${cell.layer} token ${cell.token_index}`);
+          for (const head of attention.heads) heads.add(new Option(`Head ${head.head}`, head.head));
+          const row = element("pre", "");
+          const render = () => {
+            row.textContent = attention.heads[Number(heads.value)].weights.map((weight, index) =>
+              `${index} ${attention.masked_key_positions.includes(index) ? "Masked" : weight}`).join("\n");
+          };
+          heads.addEventListener("change", render);
+          render();
+          evidence.append(heads, row);
+        }
+      }
+    }
+    const table = document.createElement("table");
+    table.className = "heatmap-table";
+    const headings = document.createElement("tr");
+    for (const label of ["Component", "Layer", "Token", "Seed", "Effect", "Control", "Evidence"]) {
+      headings.append(element("th", label));
+    }
+    table.append(headings);
+    const eligibleCells = diagnostic.cells.filter((cell) => Number.isFinite(cell.delta) && cell.control_passed === true);
+    const maxMagnitude = Math.max(0, ...eligibleCells.map((cell) => Math.abs(cell.delta)));
+    const ordered = [...diagnostic.cells].sort((a, b) =>
+      (eligibleCells.includes(b) ? b.delta : -Infinity) - (eligibleCells.includes(a) ? a.delta : -Infinity)
+      || a.component.localeCompare(b.component) || a.layer - b.layer || a.token_index - b.token_index);
+    const selectionPanel = document.createElement("section");
+    selectionPanel.className = "stacked";
+    const controls = [];
+    function showCell(cell) {
+      const previous = window.history.state ?? {};
+      window.history.replaceState({ ...previous, selectedDiagnosticCell: { runId: run.run_id, cellId: cell.cell_id } }, "");
+      for (const [id, button] of controls) button.setAttribute("aria-pressed", String(id === cell.cell_id));
+      selectionPanel.replaceChildren(element("h3", `Selected cell · ${cell.component} · Layer ${cell.layer} · Token ${cell.token_index}`),
+        element("p", `Cell ${cell.cell_id} · Metric ${run.plan.metric.name} · ${run.plan.metric.units}`));
+      for (const [arm, score] of Object.entries(cell.scores ?? {})) selectionPanel.append(element("p", `${outcome(arm)} ${score}`));
+      if (followUp && run.status === "succeeded" && run.plan.selection.kind === "patch" && cell.availability === "available"
+          && cell.control_passed === true && (run.plan.mode ?? "sweep") === "sweep") {
+        selectionPanel.append(buildFollowUp(cell, followUp));
+      }
+    }
+    for (const cell of ordered) {
+      const row = document.createElement("tr");
+      const site = element("td", "");
+      const select = element("button", cell.component);
+      select.type = "button";
+      select.setAttribute("aria-label", `Select ${cell.component} layer ${cell.layer} token ${cell.token_index} seed ${cell.seed}`);
+      select.setAttribute("aria-pressed", "false");
+      select.addEventListener("click", () => showCell(cell));
+      controls.push([cell.cell_id, select]);
+      site.append(select);
+      row.append(site);
+      for (const value of [cell.layer, cell.token_index, cell.seed,
+        cell.delta ?? "Unavailable", cell.control_passed == null ? "Unavailable" : cell.control_passed ? "Passed" : "Failed",
+        cell.availability === "available" ? cell.exclusion_reason ?? cell.status : cell.availability ?? cell.status]) {
+        row.append(element("td", String(value)));
+      }
+      if (maxMagnitude && eligibleCells.includes(cell)) {
+        row.children[4].style.backgroundColor = `rgba(${cell.delta < 0 ? "190, 50, 50" : "20, 130, 112"}, ${Math.abs(cell.delta) / maxMagnitude * 0.35})`;
+      }
+      table.append(row);
+    }
+    evidence.append(table, selectionPanel);
+    const selection = window.history.state?.selectedDiagnosticCell;
+    const previous = selection?.runId === run.run_id && ordered.find((cell) => cell.cell_id === selection.cellId);
+    if (previous) showCell(previous);
+    return;
+  }
   if (internal && run.source_run_id) {
     const source = element("button", "Open source run");
     source.type = "button";
@@ -200,6 +380,77 @@ function renderComparison(run) {
     for (const reason of Object.values(run.unavailable_signals)) list.append(element("li", reason));
     evidence.append(element("h3", "Unavailable signals"), list);
   }
+}
+
+function buildFollowUp(cell, actions) {
+  const panel = document.createElement("div");
+  panel.className = "stacked";
+  const roleLabel = element("label", "Semantic token role");
+  const role = document.createElement("input");
+  role.required = true;
+  roleLabel.append(role);
+  const result = element("p", "");
+  const create = element("button", "Draft controlled follow-up");
+  create.type = "button";
+  create.addEventListener("click", async () => {
+    if (!role.reportValidity()) return;
+    create.disabled = true;
+    try {
+      const source = { cell_id: cell.cell_id, token_role: role.value.trim() };
+      await actions.draft(source);
+      result.textContent = "Draft saved. Select untouched validation inputs before running it.";
+      const [datasets, templates] = await actions.options();
+      const validationDatasets = datasets.filter((item) => item.split_counts?.validation);
+      const dataset = document.createElement("select");
+      dataset.setAttribute("aria-label", "Validation dataset version");
+      dataset.add(new Option("Select a validation dataset", ""));
+      validationDatasets.forEach((item, index) =>
+        dataset.add(new Option(`${item.name} · v${item.version}`, String(index))));
+      const template = document.createElement("select");
+      template.setAttribute("aria-label", "Intervention template version");
+      template.add(new Option("Use discovery settings", ""));
+      const matching = templates.filter((item) => item.kind === "intervention" && item.mode === "white_box");
+      matching.forEach((item, index) => template.add(new Option(`${item.name} · v${item.version}`, String(index))));
+      const preview = element("pre", "");
+      const freeze = element("button", "Freeze validation plan");
+      freeze.type = "button";
+      freeze.disabled = true;
+      dataset.addEventListener("change", async () => {
+        const selected = dataset.value;
+        freeze.disabled = true;
+        preview.textContent = "";
+        if (selected === "") return;
+        try {
+          const sample = await actions.preview(validationDatasets[Number(selected)]);
+          if (dataset.value !== selected) return;
+          preview.textContent = sample.items.map((item) => `${item.item_id} · ${item.group_id ?? "Group unavailable"} · ${item.prompt}`).join("\n");
+          freeze.disabled = sample.items.length === 0;
+        } catch (error) { preview.textContent = error.message; }
+      });
+      freeze.addEventListener("click", async () => {
+        const selected = validationDatasets[Number(dataset.value)];
+        if (!selected) return;
+        freeze.disabled = true;
+        try {
+          const preset = template.value === "" ? null : matching[Number(template.value)];
+          const plan = await actions.draft({ ...source, dataset_id: selected.dataset_id, dataset_version: selected.version,
+            ...(preset ? { template_id: preset.template_id, template_version: preset.version } : {}) });
+          result.textContent = `Plan ${plan.version} frozen with ${plan.plan.inputs.length} validation inputs.`;
+          const run = element("button", "Run controlled validation");
+          run.type = "button";
+          run.addEventListener("click", async () => {
+            run.disabled = true;
+            try { await actions.run(plan.version); }
+            catch (error) { result.textContent = error.message; run.disabled = false; }
+          });
+          panel.append(run);
+        } catch (error) { result.textContent = error.message; freeze.disabled = false; }
+      });
+      panel.append(dataset, template, preview, freeze);
+    } catch (error) { result.textContent = error.message; create.disabled = false; }
+  });
+  panel.append(roleLabel, create, result);
+  return panel;
 }
 
 function renderRetainedEvidence(client, run, active) {
@@ -449,7 +700,7 @@ export function mountInvestigations(notice, openContract) {
     const run = await client.get(runUrl(id, runId));
     if (client !== api || request !== selection) return;
     currentRun = run;
-    if (fillForm) {
+    if (fillForm && !run.diagnostic) {
       const input = run.plan.inputs[0];
       $("investigation-operation").value = run.operation === "intervention" ? "intervention" : "behavioral";
       if (run.operation === "intervention") {
@@ -464,14 +715,29 @@ export function mountInvestigations(notice, openContract) {
       $("comparison-seeds").value = run.plan.seeds.join(", ");
       $("comparison-budget").value = run.plan.resource_limit.max_runtime_seconds;
     }
-    renderComparison(run);
+    renderComparison(run, writable ? () => write(async () => {
+      await client.post(`${run.status_url}/cancel`, {});
+      if (client === api && request === selection) {
+        clearTimeout(timer);
+        await loadRun(client, id, runId, request, false);
+      }
+    }) : null, (path) => client.get(path), writable ? {
+      draft: (payload) => client.post(`${run.status_url}/follow-ups`, payload),
+      options: () => Promise.all([client.get("/datasets"), client.get("/forensics/templates")]),
+      preview: (dataset) => client.post(`/datasets/${dataset.dataset_id}/versions/${dataset.version}/sample`,
+        { split: "validation", limit: 10, seed: 7 }),
+      run: async (version) => {
+        const accepted = await client.post(`/investigations/${id}/runs`, { plan_version: version });
+        await openInvestigation(client, id, accepted.run_id);
+      },
+    } : null);
     diagnostics.observe(run);
     await findings.setContext(selected, run);
     if (client !== api || request !== selection) return;
     if (!waiting(run.status)) renderRetainedEvidence(client, run, () => client === api && request === selection);
     updateControls();
     if (waiting(run.status)) {
-      timer = setTimeout(() => loadRun(client, id, runId, request, false).catch(showError), 1000);
+      timer = setTimeout(() => loadRun(client, id, runId, request, false).catch(showError), run.diagnostic ? 3000 : 1000);
     } else {
       const option = $("comparison-run").selectedOptions[0];
       option.textContent = `Plan ${run.plan_version} · ${date(run.created_at)} · ${outcome(run.outcome ?? run.status)}`;
@@ -592,6 +858,7 @@ export function mountInvestigations(notice, openContract) {
   }
 
   return {
+    openRun: (investigationId, runId) => openInvestigation(api, investigationId, runId),
     async connect(client, role, tenantId, actorId) {
       disconnect();
       api = client;

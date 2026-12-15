@@ -11,7 +11,7 @@ import re
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StrictInt, model_serializer, model_validator
 
 SHA256_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
@@ -100,12 +100,34 @@ class FindingMeasurement(StrictModel):
     artifact_digest: Sha256Digest
 
 
+class FindingCell(StrictModel):
+    cell_id: Sha256Digest
+    artifact_digest: Sha256Digest
+
+
 class FindingClaim(StrictModel):
     id: SafeRef
     statement: Annotated[str, Field(min_length=1, max_length=4096)]
     run_id: UUID
     plan_version: Annotated[int, Field(strict=True, ge=1)]
-    observations: list[FindingMeasurement] = Field(min_length=2, max_length=3)
+    observations: list[FindingMeasurement] = Field(default_factory=list, max_length=3)
+    diagnostic_cells: list[FindingCell] = Field(default_factory=list, max_length=20)
+
+    @model_validator(mode="after")
+    def require_measurements(self):
+        if bool(self.observations) == bool(self.diagnostic_cells) or (self.observations and len(self.observations) < 2):
+            raise ValueError("A finding claim needs matched observations or retained diagnostic cells")
+        if len({cell.cell_id for cell in self.diagnostic_cells}) != len(self.diagnostic_cells):
+            raise ValueError("Cited cell identities must be distinct")
+        return self
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_citations(self, serialize):
+        data = serialize(self)
+        for field in ("observations", "diagnostic_cells"):
+            if not data.get(field):
+                data.pop(field, None)
+        return data
 
 
 class Finding(StrictModel):

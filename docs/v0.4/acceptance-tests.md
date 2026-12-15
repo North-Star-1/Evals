@@ -18,7 +18,9 @@ bun test frontend/tests/ shared/tests/
 .venv/Scripts/python.exe -m backend.core.reference_suite
 ```
 
-The cache path above is the existing GPT-2 profile. For two-model testing stage both pinned snapshots in an approved cache and set HF_HUB_CACHE to that directory. Require an external worker with the same target settings and database as the API. Review skipped cases even on a zero exit code. Never infer Qwen coverage from the GPT-2 switch.
+The cache path above is the existing GPT-2 profile. For two-model testing, stage both pinned snapshots in an approved cache, set `HF_HUB_CACHE` to that directory, and also set `EVALS_TEST_TRAINED_QWEN=1`. Require an external worker with the same target settings and database as the API. Review skipped cases even on a zero exit code. Each model has a separate test switch.
+
+Set `EVALS_TEST_V04_REFERENCE=1` for the trained discovery and held-out reference cases in `backend/tests/test_v04_reference.py`. The test retains the selected cell, group effects, exclusions, and trace locators in its JUnit report. The fixture's capital labels were checked against the [Spanish National Geographic Institute gazetteer](https://www.ign.es/web/en/datos-geograficos/paises-capitales).
 
 ## Cases
 

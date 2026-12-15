@@ -10,7 +10,7 @@ import threading
 from typing import Annotated, Any, Callable, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field
+from pydantic import Field, model_serializer
 from backend.core.idempotency import IdempotencyConflictError, compute_request_hash
 
 from backend.core.tenancy import TenantIsolationError
@@ -29,6 +29,14 @@ class FindingReview(FindingReviewRequest):
     finding_revision: int
     reviewer_id: UUID
     created_at: datetime
+    comparison_run_ids: list[UUID] = Field(default_factory=list)
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_reviews(self, serialize):
+        result = serialize(self)
+        if not result.get("comparison_run_ids"):
+            result.pop("comparison_run_ids", None)
+        return result
 
 
 class FindingsRegistry:
@@ -92,12 +100,14 @@ class FindingsRegistry:
 
     def review(
         self, *, finding: Finding, reviewer_id: UUID, payload: FindingReviewRequest, key: str,
+        comparison_run_ids: list[UUID] | None = None,
     ) -> FindingReview:
         if finding.author_id == reviewer_id:
             raise PermissionError("An independent actor must review this finding")
         review = FindingReview(
             **payload.model_dump(), id=uuid4(), finding_id=finding.id, finding_revision=finding.revision,
             reviewer_id=reviewer_id, created_at=datetime.now(timezone.utc),
+            comparison_run_ids=comparison_run_ids or [],
         )
         request_hash = self._review_hash(finding, reviewer_id, payload)
         with self._lock, self._conn:

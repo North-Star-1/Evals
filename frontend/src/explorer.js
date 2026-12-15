@@ -1,13 +1,22 @@
 /**
  * @file explorer.js
- * @description Pure projections for the Interactive Model Explorer UI (v0.4), separating L2 observational views from L3 intervention-tested causal claims.
+ * @description Pure projections for the Interactive Model Explorer UI.
  * @module frontend/src
  */
 
 export const EVIDENCE_LEVELS = Object.freeze({
+  L0_OBSERVED: 'L0 — Observed',
+  L1_REPRODUCED: 'L1 — Reproduced',
   L2_OBSERVATIONAL: 'L2 — Observational',
   L3_INTERVENTION: 'L3 — Intervention-tested',
+  L4_REVIEWED: 'L4 — Independently verified',
+  L5_PROTECTED: 'L5 — Regression protected',
 });
+
+export function evidenceLabel(assessment) {
+  return Object.values(EVIDENCE_LEVELS).find((label) => label.split(' ')[0] === assessment?.level)
+    ?? 'Retained evidence unavailable';
+}
 
 /**
  * Build a read-only architecture summary from a ModelRegistry registration payload.
@@ -34,7 +43,7 @@ export function buildModelArchitectureView(registration) {
 /**
  * Build Token Inspector view with redaction-safe omission handling.
  */
-export function buildTokenInspectorView(tokens = [], selection = null) {
+export function buildTokenInspectorView(tokens = [], selection = null, assessment = null) {
   const normalized = Array.isArray(tokens)
     ? tokens.map((tok, index) => ({
         index,
@@ -44,7 +53,7 @@ export function buildTokenInspectorView(tokens = [], selection = null) {
       }))
     : [];
   return {
-    evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+    evidenceLevel: evidenceLabel(assessment),
     count: normalized.length,
     tokens: normalized,
     recipient: selection?.recipient ? { ...selection.recipient } : null,
@@ -55,16 +64,22 @@ export function buildTokenInspectorView(tokens = [], selection = null) {
 /**
  * Build Layer & Neuron Inspector view (L2 observational only).
  */
-export function buildLayerInspectorView(captureSummaries = [], selectedLayer = null, neuronValues = []) {
-  const layers = Array.isArray(captureSummaries)
-    ? captureSummaries.map((entry) => ({
-        layer: entry.layer ?? entry.name ?? 'unknown',
-        count: Number(entry.count ?? 0),
-        mean: Number(entry.mean ?? 0),
-        min: Number(entry.min ?? 0),
-        max: Number(entry.max ?? 0),
-      }))
-    : [];
+export function buildLayerInspectorView(captureSummaries = [], selectedLayer = null, neuronValues = [], assessment = null) {
+  const entries = Array.isArray(captureSummaries) ? captureSummaries
+    : Object.entries(captureSummaries ?? {}).map(([layer, entry]) => ({ ...entry, layer }));
+  const numeric = (value) => Number.isFinite(value) ? value : null;
+  const layers = entries.map((entry) => ({
+    layer: entry.layer ?? entry.name ?? null,
+    component: entry.component ?? null,
+    position: entry.position ?? null,
+    count: numeric(entry.count ?? entry.element_count),
+    mean: numeric(entry.mean),
+    min: numeric(entry.min),
+    max: numeric(entry.max),
+    norm: numeric(entry.l2_norm),
+    units: entry.units ?? 'activation',
+    artifactUrl: entry.artifact_url ?? null,
+  }));
 
   const neurons = Array.isArray(neuronValues)
     ? neuronValues
@@ -73,7 +88,7 @@ export function buildLayerInspectorView(captureSummaries = [], selectedLayer = n
     : [];
 
   return {
-    evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+    evidenceLevel: evidenceLabel(assessment),
     claimLimit: 'Observational activation summaries do not establish causal necessity.',
     selectedLayer,
     layers,
@@ -84,10 +99,10 @@ export function buildLayerInspectorView(captureSummaries = [], selectedLayer = n
 /**
  * Build Attention Explorer summary per head (L2 observational).
  */
-export function buildAttentionExplorerView(attentionHeads = [], tokens = []) {
+export function buildAttentionExplorerView(attentionHeads = [], tokens = [], assessment = null) {
   if (!Array.isArray(attentionHeads) || attentionHeads.length === 0) {
     return {
-      evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+      evidenceLevel: evidenceLabel(),
       available: false,
       reason: 'Attention weights were not captured.',
       heads: [],
@@ -112,19 +127,19 @@ export function buildAttentionExplorerView(attentionHeads = [], tokens = []) {
     };
   });
   return {
-    evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+    evidenceLevel: evidenceLabel(assessment),
     available: true,
     heads,
   };
 }
 
 /**
- * Build Causal Heatmap view from a run_causal_sweep result (L3 intervention-tested).
+ * Build the heatmap and display the server's assessment of its retained evidence.
  */
 export function buildCausalHeatmapView(sweepResult, component = 'residual') {
   if (!sweepResult || !sweepResult.heatmap || !sweepResult.heatmap[component]) {
     return {
-      evidenceLevel: EVIDENCE_LEVELS.L3_INTERVENTION,
+      evidenceLevel: evidenceLabel(),
       available: false,
       reason: `No causal sweep heatmap available for component '${component}'.`,
     };
@@ -133,7 +148,8 @@ export function buildCausalHeatmapView(sweepResult, component = 'residual') {
   const flat = matrix.flat();
   const maxAbsDelta = flat.length > 0 ? Math.max(...flat.map((v) => Math.abs(v))) : 0;
   return {
-    evidenceLevel: EVIDENCE_LEVELS.L3_INTERVENTION,
+    evidenceLevel: evidenceLabel(sweepResult.evidence_assessment),
+    evidenceReasons: sweepResult.evidence_assessment?.reasons ?? [],
     available: true,
     modelId: sweepResult.model_id,
     family: sweepResult.family,
@@ -155,17 +171,17 @@ export function buildCausalHeatmapView(sweepResult, component = 'residual') {
 /**
  * Build Prediction Evolution view across transformer layers (logit lens / residual stream).
  */
-export function buildPredictionEvolutionView(layerPredictions = []) {
+export function buildPredictionEvolutionView(layerPredictions = [], assessment = null) {
   if (!Array.isArray(layerPredictions) || layerPredictions.length === 0) {
     return {
-      evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+      evidenceLevel: evidenceLabel(),
       available: false,
       reason: 'Layer-wise prediction trajectory is unavailable.',
       steps: [],
     };
   }
   return {
-    evidenceLevel: EVIDENCE_LEVELS.L2_OBSERVATIONAL,
+    evidenceLevel: evidenceLabel(assessment),
     available: true,
     steps: layerPredictions.map((step) => ({
       layer: step.layer,
