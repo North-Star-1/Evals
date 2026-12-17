@@ -1,5 +1,8 @@
 # EVALS — Project Context & 20-Part Implementation Plan
 
+For the approved v0.4.1 Scientific Credibility roadmap, use the [v0.4.1 PRD](EVALS_PRD_v0.4.1.md),
+[scientific validation](docs/v0.4.1/scientific-validation.md),
+[v0.4.1 acceptance tests](docs/v0.4.1/acceptance-tests.md), [v0.4.1 release evidence](docs/v0.4.1/release-evidence.md), [v0.4.1 checklist](tasks/v0.4.1-todo.md), and Section 11 below.
 For the approved v0.4 roadmap, use the [v0.4 PRD](EVALS_PRD_v0.4.md),
 [20-part execution guide](docs/v0.4/context.md) and [acceptance cases](docs/v0.4/acceptance-tests.md).
 The historical implementation notes below describe earlier milestones.
@@ -271,25 +274,38 @@ All resources are tenant-scoped; mutations require idempotency keys (`Idempotenc
 
 ---
 
-## 11. Session Handoff & Resume State (2026-12-13)
+## 11. Session Handoff & Resume State (2026-12-16)
 
 > **For next chat:** Read this section first and resume directly from the **Next Up** queue below.
 
 ### Local Environment & Test Commands
-- **Python env:** `.venv311` (created with `uv`, Python `3.11.9`, CUDA PyTorch `2.14.1+cu130` verified on `NVIDIA GeForce RTX 3060 Laptop GPU`, `transformers==5.27.1`).
-- **Cached checkpoint:** `openai-community/gpt2` pinned at `607a30d783dfa663caf39e06633721c8d4cfcd7e` is cached locally in HuggingFace hub cache.
-- **Backend tests:** `.venv311\Scripts\python.exe -m pytest -q backend/tests/` (latest full suite: **663 passed, 10 skipped**, including `test_trained_checkpoint_worker.py` on real GPT-2 weights, `test_datasets_and_templates.py`, and `test_sae_explorer.py`).
-- **Frontend & shared tests:** `bun test frontend/tests/ shared/tests/` (latest: **83 passed, 0 failed**).
+- **Branch:** `codex/v0.4.1-scientific-credibility` (branched from `main` `af7c8cc`).
+- **Python env:** `.venv311` (Python `3.11.9`, CUDA PyTorch `2.14.1+cu130`, `transformers==5.27.1`).
+- **Cached checkpoint:** `openai-community/gpt2` pinned at `607a30d783dfa663caf39e06633721c8d4cfcd7e` is cached locally in HuggingFace hub cache; `Qwen/Qwen2.5-0.5B` (`060db6499f32faf8b98477b0a26969ef7d8b9987`) is pending local cache staging.
+- **Backend tests:** `.venv311\Scripts\python.exe -m pytest -q -rs backend/tests/` (latest full suite: **683 passed, 17 skipped**, including `test_v041_causal_credibility.py`).
+- **Trained GPT-2 reference:** `EVALS_TEST_TRAINED_GPT2=1 EVALS_TEST_V04_REFERENCE=1 .venv311\Scripts\python.exe -m pytest -q backend/tests/test_v04_reference.py -k gpt2` (**1 passed, 1 deselected**).
+- **Frontend & shared tests:** `bun test frontend/tests/ shared/tests/` (latest: **85 passed, 0 failed**).
+- **Synthetic reference:** `.venv311\Scripts\python.exe -m backend.core.reference_suite` (**16/16 passed**).
 
-### Completed in Last Session
-- **Design decisions locked:** Native PyTorch `ModelAdapter` protocol (`TransformerLens` optional); `openai-community/gpt2` (`607a30d783dfa663caf39e06633721c8d4cfcd7e`) as pilot target.
-- **Phase 0:** SQLite `forensics_jobs` persistence + TTL expiry (`backend/core/storage.py`, `backend/core/forensics_service.py`, `backend/api/app.py`, `backend/tests/test_forensics_persistence.py`).
-- **Phase 1 (core):** `ModelAdapter` + `ModelRegistry` (`backend/core/model_registry.py`), multi-token + statistical scoring (`backend/core/forensics_scoring.py`), `TransformerForensicsAdapter` + `run_causal_sweep` (`backend/core/forensics_adapter.py`), Explorer UI projections (`frontend/src/explorer.js`, `frontend/tests/explorer.test.mjs`, `backend/tests/test_multi_model_forensics.py`).
-- **Phase 2 (core):** OTel GenAI `GrayBoxAdapter` signals (`backend/core/gray_box.py`), 16-benchmark pluggable `SCORER_REGISTRY` + promotion rules (`backend/core/benchmarks.py`, `backend/api/app.py`), `linear_cka` / `compare_model_versions` / `compute_logit_lens` (`backend/core/drift.py`), `export_reproducibility_bundle` (`backend/core/bundles.py`, `backend/tests/test_phase2_diagnostics.py`).
-- **Explorer DOM & API wiring (Phase 1 finish):** Exposed `POST /forensics/causal-sweep`, `POST /forensics/drift`, `POST /forensics/logit-lens`, and `GET /investigations/{id}/bundle` (`json`/`zip`) in `backend/api/app.py` (`backend/tests/test_phase1_phase2_api.py`); wired `frontend/src/explorer.js` projections into `#forensics-explorer-panel` via `frontend/src/explorer_dom.js`, `frontend/index.html`, and `frontend/src/app.js` (`frontend/tests/explorer.test.mjs`).
-- **Dataset management & experiment templates (Phase 1 complete):** Added `DatasetSpec`, `DatasetItem`, `DatasetSampleRequest`, `ForensicTemplateSpec`, `TemplateInstantiateRequest`, deterministic/stratified `sample_dataset`, and `instantiate_template` in `backend/core/datasets.py`; persisted `datasets` & `forensic_templates` tables in `backend/core/storage.py`; exposed `/datasets`, `/datasets/{id}/versions/{v}`, `/datasets/{id}/versions/{v}/sample`, `/forensics/templates`, `/forensics/templates/{id}/versions/{v}`, and `/forensics/templates/{id}/versions/{v}/instantiate` in `backend/api/app.py` (`backend/tests/test_datasets_and_templates.py`, 5 tests).
-- **SAE feature explorer (`MI2`, Phase 3 start):** Added `SaeWeights`, `encode_features`, `decode_features`, `analyze_sae_activations` (`L0` sparsity, reconstruction error, co-activation), `steer_sae_features`, `search_sae_features` (auto vs validated), and optional `load_sae_lens_weights` in `backend/core/sae.py`; exposed `/forensics/sae/analyze`, `/forensics/sae/steer`, and `/forensics/sae/features/search` in `backend/api/app.py` (`backend/tests/test_sae_explorer.py`, 4 tests).
+### Completed in v0.4.1 (2026-12-16)
+- **Persistent review environment:** `scripts/setup_review_env.py` configures `data/review-env/evals_review.db`, pinned GPT-2 registry, separate `author` and `reviewer` identities, `review-capitals` validation dataset, and seeded `gpt2-reference` investigation (`docs/v0.4.1/review-environment.md`).
+- **Causal validity & controls (21–25):** Added `classify_intervention_site` (`backend/core/forensics_adapter.py`) to detect final-layer residual output-state restoration and block `L3` mechanism support (`backend/core/finding_evidence.py`); added `control_causally_reachable` / `non_causal_control`, `output_state_overwrite_suspect`, `bidirectional` reverse patching, and `sensitivity_scales` dose-response (`backend/core/diagnostic_experiments.py`).
+- **Statistical rigor & frozen hypotheses (26–30):** Recorded `discovery_search_size` and `selection_history` on `DiscoverySource`, added `FrozenHypothesis` (`predicted_direction`, `primary_site`, `minimum_absolute_effect`, `stopping_rule`, `planned_groups`, `alpha`), added `adjust_multiple_comparisons` (Bonferroni + BH FDR), `group_std`/`group_sem`/`group_iqr`, and co-reported `mean_absolute_effect` alongside `mean_restoration` (`backend/core/forensics_scoring.py`).
+- **Epistemology, Explorer & security (31–34):** Added separated `epistemic_status` axes in `assess_evidence`, `epistemicAxesView` + misleading-label guard in `frontend/src/explorer.js`, HMAC-SHA256 bundle manifest signing/verification in `backend/core/bundles.py`, and `Cache-Control: no-store` + `artifact_export_audit` in `backend/api/app.py`.
+- **Empirical compute/memory (35):** Added `measure_process_rss_bytes` and `calibrate_empirical_budget` in `backend/core/forensics_budget.py`.
+
+### v0.4.1 Execution Plan & Increments (Merged from `docs/v0.4.1/context.md`)
+
+| Increment | Items Covered | Dependencies | Target Modules | Status |
+|---|---|---|---|---|
+| **I1 · Persistent Review & Pilot Prep** | Phase 2 (6–11), Phase 3–4 prep (12–20) | Phase 1 | `scripts/setup_review_env.py`, `docs/v0.4.1/review-environment.md` | Done |
+| **I2 · Trivial Output Restoration & Causality** | 21, 22, 23, 24, 25 | I1 | `backend/core/diagnostic_experiments.py`, `backend/core/forensics_adapter.py`, `backend/core/finding_evidence.py` | Done |
+| **I3 · Statistical Rigor & Frozen Hypotheses** | 26, 27, 28, 29, 30 | I2 | `backend/core/forensics_scoring.py`, `backend/core/diagnostic_experiments.py` | Done |
+| **I4 · Epistemology, Explorer & Security** | 31, 32, 33, 34 | I2, I3 | `backend/core/finding_evidence.py`, `backend/core/bundles.py`, `backend/core/storage.py`, `frontend/src/explorer.js`, `backend/api/app.py` | Done |
+| **I5 · Empirical Compute & Final Verification** | 35, trained verification, handoff | I4 | `backend/core/forensics_budget.py`, `backend/core/investigation_worker.py`, `docs/v0.4.1/release-evidence.md` | Done |
+
+**Backward compatibility:** v0.4 `sweep-v1` and `diagnostic-v2` plan schemas and digests remain unchanged (`None`/default v0.4.1 fields omitted on serialization); unsigned `evals-bundle-v2` archives remain readable when `signing_secret` is omitted.
 
 ### Next Up (Ordered Resume Queue)
-1. **Phase 3 (`v0.6` Mechanistic Interpretability, cont.):** Circuit discovery & attribution graphs (`MI1`, `MI4`), learned linear probes, and automated hypothesis testing.
-2. **Remaining pilot/integration tasks:** Playwright browser tests (resolve remaining skipped tests), external ML engineer execution of `docs/v0.3/part16-reproduction.md` and `docs/v0.3/part20-pilot.md`, and isolated candidate-runtime wiring (Parts 13/14/16/19).
+1. **Human & checkpoint verification:** Stage `Qwen/Qwen2.5-0.5B` (`060db6499f32faf8b98477b0a26969ef7d8b9987`), execute genuine human Gate 4 review against `data/review-env/evals_review.db`, and run the external ML engineer pilot (`docs/v0.3/pilot-kit.md`).
+2. **v0.5 scope (separate owner):** Checkpoint comparison, continuous regression contracts, and CI/CD integration.

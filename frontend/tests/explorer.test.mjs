@@ -7,6 +7,8 @@ import {
   buildModelArchitectureView,
   buildPredictionEvolutionView,
   buildTokenInspectorView,
+  epistemicAxesView,
+  evidenceLabel,
 } from '../src/explorer.js';
 import { renderExplorerWorkspace } from '../src/explorer_dom.js';
 
@@ -147,5 +149,25 @@ describe('Interactive Model Explorer projections', () => {
     expect(elements.get('explorer-heatmap-view').children[0].textContent).toBe('Retained evidence unavailable');
     expect(elements.get('explorer-heatmap-view').children.some((n) => n.tagName === 'TABLE')).toBe(true);
     expect(elements.get('explorer-prediction-evolution').children[1].textContent).toContain('Paris');
+  });
+
+  test('blocks misleading L3 label on output_restoration_only and separates epistemic axes', () => {
+    const assessment = {
+      level: 'L2',
+      epistemic_status: {
+        intervention_support: 'output_restoration_only',
+        statistical_replication: 'replicated',
+        independent_reproduction: 'pending',
+        reviewer_approval: 'pending',
+      },
+    };
+    expect(evidenceLabel(assessment)).toBe('Output-state restoration only (not mechanism localization)');
+    const axes = epistemicAxesView(assessment);
+    expect(axes.available).toBe(true);
+    expect(axes.misleadingLabelBlocked).toBe(true);
+    expect(axes.interventionSupport).toBe('output_restoration_only');
+    expect(axes.statisticalReplication).toBe('replicated');
+    expect(axes.independentReproduction).toBe('pending');
+    expect(axes.reviewerApproval).toBe('pending');
   });
 });

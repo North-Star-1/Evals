@@ -11,6 +11,30 @@ from backend.core.investigation_redaction import redact_investigation
 from backend.core.model_registry import ApprovedCheckpoint, ArchitectureSpec, detect_architecture, resolve_approved_checkpoint
 
 
+def classify_intervention_site(
+    *,
+    layer: int,
+    num_layers: int | None,
+    token_index: int,
+    prompt_len: int | None,
+    component: str,
+) -> dict[str, Any]:
+    """Distinguish direct final-layer output-state restoration from intermediate mechanisms."""
+    trivial = bool(
+        component == "residual"
+        and num_layers is not None
+        and num_layers > 0
+        and layer == num_layers - 1
+        and prompt_len is not None
+        and prompt_len > 0
+        and token_index == prompt_len - 1
+    )
+    return {
+        "trivial_output_restoration": trivial,
+        "localization_class": "output_state_restoration" if trivial else "intermediate_mechanism",
+    }
+
+
 class TransformerForensicsAdapter:
     """Architecture-agnostic white-box adapter backed by PyTorch forward hooks."""
 
@@ -427,7 +451,16 @@ class TransformerForensicsAdapter:
                         hidden = output[0] if isinstance(output, tuple) else output
                         modified = hidden.clone()
                         if kind != "sham":
-                            modified[0, position, :] = 0 if replacement is None else replacement
+                            if replacement is None:
+                                modified[0, position, :] = 0
+                            else:
+                                scale = float(intervention.get("scale", 1.0))
+                                if not 0.0 <= scale <= 1.0:
+                                    raise ValueError("Intervention scale must be within [0.0, 1.0]")
+                                if scale == 1.0:
+                                    modified[0, position, :] = replacement
+                                else:
+                                    modified[0, position, :] = (1.0 - scale) * modified[0, position, :] + scale * replacement
                         return (modified, *output[1:]) if isinstance(output, tuple) else modified
 
                     self.handles.append(mod.register_forward_hook(intervene))
@@ -516,6 +549,13 @@ class TransformerForensicsAdapter:
                     )
                     delta = out["score"] - baseline["score"]
                     row.append(delta)
+                    site_class = classify_intervention_site(
+                        layer=layer,
+                        num_layers=len(self._blocks()),
+                        token_index=pos,
+                        prompt_len=self.tokens.shape[1],
+                        component=component,
+                    )
                     ranked_effects.append(
                         {
                             "input_id": "discovery-input", "group_id": "discovery-input", "seed": seed,
@@ -530,6 +570,7 @@ class TransformerForensicsAdapter:
                             "kl_divergence": dist["kl_divergence"],
                             "js_divergence": dist["js_divergence"],
                             "rank_change": dist["rank_change"],
+                            **site_class,
                         }
                     )
                 matrix.append(row)

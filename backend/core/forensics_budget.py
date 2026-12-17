@@ -2,8 +2,11 @@
 
 from functools import lru_cache
 import json
-from math import prod
+from math import isfinite, prod
 from pathlib import Path
+from statistics import median
+
+import psutil
 
 
 @lru_cache(maxsize=8)
@@ -137,3 +140,41 @@ def estimate_run_budget(plan, *, snapshot: Path, profile: dict, file_digests: di
     return {"device": profile["device"], "dtype": profile["dtype"], "forward_passes": forward_passes,
             "selected_activation_elements": selected_elements, "peak_context_tokens": max_tokens,
             "estimated_memory_bytes": memory_bytes, "measurement": "preflight_estimate"}
+
+
+def measure_process_rss_bytes() -> int:
+    """Return current process resident set size in bytes."""
+    return int(psutil.Process().memory_info().rss)
+
+
+def calibrate_empirical_budget(preflight: dict, *, observed_samples: list[dict] | None = None) -> dict:
+    """Calibrate preflight compute and memory estimates using empirical worker observations."""
+    valid = []
+    for sample in observed_samples or []:
+        passes = sample.get("forward_passes")
+        duration_ms = sample.get("duration_ms")
+        rss = sample.get("peak_rss_bytes")
+        if (isinstance(passes, (int, float)) and passes > 0
+                and isinstance(duration_ms, (int, float)) and isfinite(duration_ms) and duration_ms >= 0
+                and isinstance(rss, (int, float)) and isfinite(rss) and rss > 0):
+            valid.append((float(duration_ms) / float(passes), int(rss)))
+    if not valid:
+        return {
+            **preflight,
+            "empirical_samples": 0,
+            "ms_per_forward_pass": None,
+            "estimated_runtime_seconds": None,
+            "calibrated_memory_bytes": preflight["estimated_memory_bytes"],
+        }
+    ms_per_pass = median(item[0] for item in valid)
+    peak_rss = max(item[1] for item in valid)
+    est_runtime_s = (ms_per_pass * preflight["forward_passes"]) / 1000.0
+    calibrated_mem = max(int(preflight["estimated_memory_bytes"]), peak_rss)
+    return {
+        **preflight,
+        "measurement": "empirical_calibrated",
+        "empirical_samples": len(valid),
+        "ms_per_forward_pass": ms_per_pass,
+        "estimated_runtime_seconds": est_runtime_s,
+        "calibrated_memory_bytes": calibrated_mem,
+    }

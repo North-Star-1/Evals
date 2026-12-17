@@ -2,6 +2,18 @@
 
 Evidence-based release assurance for tool-using agents.
 
+## v0.4.1 scientific credibility & persistent review
+
+See the [v0.4.1 PRD](EVALS_PRD_v0.4.1.md), [execution plan](context.md#11-session-handoff--resume-state-2026-12-16),
+[scientific validation](docs/v0.4.1/scientific-validation.md), and
+[v0.4.1 release evidence](docs/v0.4.1/release-evidence.md). To initialize the
+persistent review environment (`data/review-env/evals_review.db`) with separate
+author/reviewer identities and pinned checkpoints, run:
+
+```powershell
+python scripts/setup_review_env.py
+```
+
 ## v0.4 model forensics roadmap
 
 Start with the [approved product requirements](EVALS_PRD_v0.4.md) and the

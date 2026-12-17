@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import hmac
 from io import BytesIO
 import json
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -21,6 +22,24 @@ _SAFE_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 def _sha256_bytes(data: bytes) -> str:
     return "sha256:" + sha256(data).hexdigest()
+
+
+def sign_bundle_manifest(manifest: dict, signing_secret: str) -> str:
+    """Compute an HMAC-SHA256 signature over canonical manifest JSON (excluding signature)."""
+    if not signing_secret or len(signing_secret) < 16:
+        raise ValueError("Bundle signing secret must be at least 16 characters")
+    unsigned = {key: value for key, value in manifest.items() if key != "signature"}
+    digest = hmac.new(signing_secret.encode("utf-8"), _canonical_json_bytes(unsigned), sha256).hexdigest()
+    return f"hmac-sha256:{digest}"
+
+
+def verify_manifest_signature(manifest: dict, signing_secret: str) -> bool:
+    """Verify HMAC-SHA256 signature of a bundle manifest in constant time."""
+    provided = manifest.get("signature")
+    if not isinstance(provided, str) or not provided.startswith("hmac-sha256:"):
+        return False
+    expected = sign_bundle_manifest(manifest, signing_secret)
+    return hmac.compare_digest(expected, provided)
 
 
 BUNDLE_SCHEMA = "evals-bundle-v2"
@@ -85,16 +104,24 @@ def build_investigation_bundle(record, run, *, assessment, trace, evidence, omis
     return manifest, files
 
 
-def bundle_archive(manifest: dict, files: dict[str, bytes]) -> bytes:
+def bundle_archive(manifest: dict, files: dict[str, bytes], *, signing_secret: str | None = None) -> bytes:
+    payload = dict(manifest)
+    if signing_secret:
+        payload["signature"] = sign_bundle_manifest(payload, signing_secret)
     stream = BytesIO()
     with ZipFile(stream, mode="w", compression=ZIP_DEFLATED) as archive:
         for name, raw in sorted(files.items()):
             archive.writestr(name, raw)
-        archive.writestr("manifest.json", _canonical_json_bytes(manifest))
+        archive.writestr("manifest.json", _canonical_json_bytes(payload))
     return stream.getvalue()
 
 
-def verify_bundle_archive(source, *, expected_manifest_digest: str | None = None) -> dict:
+def verify_bundle_archive(
+    source,
+    *,
+    expected_manifest_digest: str | None = None,
+    signing_secret: str | None = None,
+) -> dict:
     """Verify a saved ZIP without extracting files or executing archive contents."""
     try:
         with ZipFile(source) as archive:
@@ -135,6 +162,8 @@ def verify_bundle_archive(source, *, expected_manifest_digest: str | None = None
                     raise ValueError(f"Bundle file digest mismatch: {name}")
             if manifest.get("run_id") and manifest.get("plan_digest") != files["plan.json"].get("sha256"):
                 raise ValueError("Bundle plan digest mismatch")
+            if signing_secret is not None and not verify_manifest_signature(manifest, signing_secret):
+                raise ValueError("Bundle manifest signature invalid or missing")
             return manifest
     except (BadZipFile, UnicodeError, json.JSONDecodeError, RuntimeError) as exc:
         raise ValueError("Invalid investigation bundle ZIP") from exc
