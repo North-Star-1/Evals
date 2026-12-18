@@ -16,6 +16,7 @@ import psutil
 from backend.core.idempotency import compute_request_hash
 from backend.core.intervention_experiments import InterventionBudget
 from backend.core.investigations import ComparisonPlanSettings, Label, Prompt
+from backend.core.forensics_adapter import classify_intervention_site
 from backend.core.forensics_scoring import summarize_validation
 from backend.schemas.entities import StrictModel
 
@@ -66,6 +67,19 @@ class ValidationControls(StrictModel):
     random_component: Literal["residual", "attn", "mlp"]
     random_seed: Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)] = 7
     restoration_epsilon: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 0.001
+    bidirectional: bool = False
+    sensitivity_scales: list[Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]] = Field(
+        default_factory=list, max_length=10,
+    )
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_controls(self, serialize):
+        data = serialize(self)
+        if not data.get("bidirectional"):
+            data.pop("bidirectional", None)
+        if not data.get("sensitivity_scales"):
+            data.pop("sensitivity_scales", None)
+        return data
 
 
 class DiscoverySource(StrictModel):
@@ -73,6 +87,21 @@ class DiscoverySource(StrictModel):
     plan_version: Annotated[int, Field(strict=True, ge=1)]
     cell_id: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
     artifact_digest: Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+    discovery_search_size: Annotated[int, Field(strict=True, ge=1)] | None = None
+    selection_history: list[dict] | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_discovery(self, serialize):
+        return {key: value for key, value in serialize(self).items() if value is not None}
+
+
+class FrozenHypothesis(StrictModel):
+    predicted_direction: Literal["increase", "decrease"]
+    primary_site: Annotated[str, Field(min_length=1, max_length=64)]
+    minimum_absolute_effect: Annotated[float, Field(ge=0.0, allow_inf_nan=False)] = 0.0
+    stopping_rule: Literal["fixed_n_groups", "sequential_alpha_spending"] = "fixed_n_groups"
+    planned_groups: Annotated[int, Field(strict=True, ge=1)] = 10
+    alpha: Annotated[float, Field(gt=0.0, lt=1.0, allow_inf_nan=False)] = 0.05
 
 
 class DatasetBinding(StrictModel):
@@ -142,6 +171,7 @@ class DiagnosticPlan(ComparisonPlanSettings):
     controls: ValidationControls | None = None
     discovery: DiscoverySource | None = None
     dataset: DatasetBinding | None = None
+    frozen_hypothesis: FrozenHypothesis | None = None
     absolute_tolerance: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.001
     resource_limit: InterventionBudget
 
@@ -185,7 +215,7 @@ class DiagnosticPlan(ComparisonPlanSettings):
         if self.protocol_version == "sweep-v1":
             data.pop("mode", None)
         return {key: value for key, value in data.items()
-                if key not in {"controls", "discovery", "dataset", "runtime_fingerprint"} or value is not None}
+                if key not in {"controls", "discovery", "dataset", "frozen_hypothesis", "runtime_fingerprint"} or value is not None}
 
 
 def planned_sweep_cells(plan: DiagnosticPlan) -> list[dict]:
@@ -231,12 +261,30 @@ def validation_plan(source, cell, token_role, sample, template=None):
     sensitivity = parameters.get("analysis_role") == "sensitivity"
     if sensitivity and parameters.get("random_seed", 7) == 7 and parameters.get("restoration_epsilon", 0.001) == 0.001:
         raise ValueError("A sensitivity template must vary the frozen control seed or restoration epsilon")
+    source_cells = source.get("diagnostic", {}).get("cells", []) if isinstance(source.get("diagnostic"), dict) else []
+    ranked_history = [
+        {
+            "cell_id": row["cell_id"],
+            "component": row.get("component"),
+            "layer": row.get("layer"),
+            "token_index": row.get("token_index"),
+            "delta": row.get("delta"),
+            "trivial_output_restoration": row.get("trivial_output_restoration"),
+            "selected": row["cell_id"] == cell["cell_id"],
+        }
+        for row in sorted(
+            [c for c in source_cells if isinstance(c.get("delta"), (int, float))],
+            key=lambda item: abs(item["delta"]),
+            reverse=True,
+        )[:5]
+    ]
+    predicted_dir = (
+        previous["expected_direction"] if previous["expected_direction"] in {"increase", "decrease"}
+        else "increase" if cell["delta"] >= 0 else "decrease"
+    )
     return DiagnosticPlan.model_validate({
         "operation": "diagnostic", "protocol_version": "diagnostic-v2", "mode": "validation",
-        "input_set_version": sample["content_digest"], "expected_direction": (
-            previous["expected_direction"] if previous["expected_direction"] in {"increase", "decrease"}
-            else "increase" if cell["delta"] >= 0 else "decrease"
-        ),
+        "input_set_version": sample["content_digest"], "expected_direction": predicted_dir,
         "inputs": items, "metric": previous["metric"],
         "absolute_tolerance": previous["absolute_tolerance"],
         "selection": {"kind": "patch", "layers": [cell["layer"]], "positions": [cell["token_index"]],
@@ -245,13 +293,23 @@ def validation_plan(source, cell, token_role, sample, template=None):
                      "random_seed": parameters.get("random_seed", 7),
                      "restoration_epsilon": parameters.get("restoration_epsilon", 0.001)},
         "discovery": {"run_id": source["run_id"], "plan_version": source["plan_version"],
-                      "cell_id": cell["cell_id"], "artifact_digest": cell["artifact_digest"]},
+                      "cell_id": cell["cell_id"], "artifact_digest": cell["artifact_digest"],
+                      **({"discovery_search_size": len(source_cells)} if source_cells else {}),
+                      **({"selection_history": ranked_history} if ranked_history else {})},
         "dataset": {"dataset_id": sample["dataset_id"], "dataset_version": sample["version"],
                     "dataset_digest": sample["content_digest"], "sample_seed": sample["seed"],
                     "sample_ids": [item["id"] for item in items],
                     **({"analysis_role": "sensitivity"} if sensitivity else {}),
                     **({"template_id": template["template_id"], "template_version": template["version"],
                         "template_digest": template["content_digest"]} if template else {})},
+        "frozen_hypothesis": {
+            "predicted_direction": predicted_dir,
+            "primary_site": f"{cell['component']}:{cell['layer']}",
+            "minimum_absolute_effect": parameters.get("minimum_absolute_effect", 0.0),
+            "stopping_rule": parameters.get("stopping_rule", "fixed_n_groups"),
+            "planned_groups": len({item["group_id"] for item in items}),
+            "alpha": parameters.get("alpha", 0.05),
+        },
         "resource_limit": parameters.get("resource_limit", previous["resource_limit"]),
         "seeds": previous["seeds"], "repetitions": previous["repetitions"],
     })
@@ -353,6 +411,13 @@ def collect_sweep(service, tenant, run, plan, record):
                         measurement["delta"] = scores["intervention"] - scores["baseline"]
                         measurement["sham_effect"] = scores["sham"] - scores["baseline"]
                         measurement["control_passed"] = abs(measurement["sham_effect"]) <= plan.absolute_tolerance
+                        num_layers = len(checkpoint._blocks()) if hasattr(checkpoint, "_blocks") else None
+                        prompt_len = int(checkpoint.tokens.shape[1]) if hasattr(checkpoint, "tokens") else None
+                        measurement.update(classify_intervention_site(
+                            layer=cell["layer"], num_layers=num_layers,
+                            token_index=cell["token_index"], prompt_len=prompt_len,
+                            component=cell["component"],
+                        ))
                         if plan.protocol_version == "diagnostic-v2":
                             fields = {"token_count", "per_token_log_probs", "target_score", "foil_score", "foil_token_count",
                                       "foil_per_token_log_probs"}
@@ -399,9 +464,25 @@ def _matched_validation(checkpoint, plan, example, cell):
     seed = cell["seed"]
     site = {"layer": cell["layer"], "component": cell["component"], "token_index": position}
     arms = {}
+    reverse_patching = None
+    sensitivity_curve = None
+    monotonic_sensitivity = None
     try:
         checkpoint.set_inputs(prompt=example.donor_prompt)
         arms["clean"] = checkpoint.executor(**metric)(seed=seed, intervention=None)
+        if plan.controls and plan.controls.bidirectional:
+            checkpoint.set_inputs(prompt=example.donor_prompt, patch_prompt=example.prompt)
+            rev_out = checkpoint.executor(**metric)(seed=seed, intervention={
+                "layer": cell["layer"], "component": cell["component"],
+                "token_index": donor_position, "kind": "patch", "donor_token_index": position,
+            })
+            rev_score = rev_out["score"]
+            reverse_effect = rev_score - arms["clean"]["score"]
+            reverse_patching = {
+                "reverse_score": rev_score,
+                "clean_score": arms["clean"]["score"],
+                "reverse_effect": reverse_effect,
+            }
         checkpoint.set_inputs(prompt=example.prompt, patch_prompt=example.donor_prompt)
         execute = checkpoint.executor(**metric)
         arms["changed"] = execute(seed=seed, intervention=None)
@@ -410,6 +491,23 @@ def _matched_validation(checkpoint, plan, example, cell):
         arms["random_control"] = execute(seed=seed, intervention={
             **site, "kind": "patch", "token_index": random_position, "donor_token_index": random_donor,
         })
+        if plan.controls and plan.controls.sensitivity_scales:
+            curve = []
+            for scale in sorted(plan.controls.sensitivity_scales):
+                scaled = execute(seed=seed, intervention={
+                    **site, "kind": "patch", "donor_token_index": donor_position, "scale": scale,
+                })
+                curve.append({
+                    "scale": scale,
+                    "score": scaled["score"],
+                    "delta": scaled["score"] - arms["changed"]["score"],
+                })
+            sensitivity_curve = curve
+            deltas = [item["delta"] for item in curve]
+            if plan.expected_direction == "increase":
+                monotonic_sensitivity = all(deltas[i] <= deltas[i + 1] + 1e-6 for i in range(len(deltas) - 1))
+            else:
+                monotonic_sensitivity = all(deltas[i] >= deltas[i + 1] - 1e-6 for i in range(len(deltas) - 1))
     except (ArithmeticError, ValueError, RuntimeError):
         return {"status": "excluded", "exclusion_reason": "unavailable_arm",
                 "scores": {key: arm["score"] for key, arm in arms.items() if isfinite(arm["score"])}}
@@ -420,25 +518,64 @@ def _matched_validation(checkpoint, plan, example, cell):
         return {"status": "excluded", "exclusion_reason": "invalid_arm_score"}
     sham_effect = scores["sham"] - scores["changed"]
     passed = abs(sham_effect) <= plan.absolute_tolerance
-    return {"scores": scores, "delta": scores["patched"] - scores["changed"], "sham_effect": sham_effect,
+    num_layers = len(checkpoint._blocks()) if hasattr(checkpoint, "_blocks") else None
+    prompt_len = len(recipient)
+    site_class = classify_intervention_site(
+        layer=cell["layer"], num_layers=num_layers,
+        token_index=position, prompt_len=prompt_len,
+        component=cell["component"],
+    )
+    control_causally_reachable = not (
+        num_layers is not None and cell["layer"] == num_layers - 1 and random_position < prompt_len - 1
+    )
+    control_comparability = "causally_comparable" if control_causally_reachable else "non_causal_control"
+    epsilon = plan.controls.restoration_epsilon if plan.controls else 0.001
+    output_state_overwrite_suspect = (
+        abs(scores["patched"] - scores["clean"]) <= 1e-6
+        and abs(scores["random_control"] - scores["changed"]) <= 1e-6
+        and abs(scores["clean"] - scores["changed"]) > epsilon
+    )
+    if reverse_patching is not None:
+        fwd_delta = scores["patched"] - scores["changed"]
+        rev_delta = reverse_patching["reverse_effect"]
+        if plan.expected_direction == "increase":
+            reverse_patching["bidirectional_consistent"] = fwd_delta > 0 and rev_delta < 0
+        else:
+            reverse_patching["bidirectional_consistent"] = fwd_delta < 0 and rev_delta > 0
+    payload = {"scores": scores, "delta": scores["patched"] - scores["changed"], "sham_effect": sham_effect,
             "control_passed": passed, "status": "completed" if passed else "excluded",
             "exclusion_reason": None if passed else "sham_outside_tolerance",
             "metric": {**plan.metric.model_dump(mode="json"), "target_token": example.target_token, "foil_token": example.foil_token},
             "token_role": example.token_role, "duration_ms": (monotonic() - started) * 1000,
             "control_mapping": {"recipient": random_position, "donor": random_donor, "pool_size": len(pool),
-                                "seed": plan.controls.random_seed},
+                                "seed": plan.controls.random_seed,
+                                "control_causally_reachable": control_causally_reachable,
+                                "control_comparability": control_comparability},
+            "control_causally_reachable": control_causally_reachable,
+            "control_comparability": control_comparability,
+            "output_state_overwrite_suspect": output_state_overwrite_suspect,
+            **site_class,
             "hook_cleanup": checkpoint.verify_cleanup(),
             "score_details": {key: {name: arm[name] for name in ("token_count", "per_token_log_probs", "foil_token_count",
                                                                  "foil_per_token_log_probs") if name in arm}
                               for key, arm in arms.items()}}
+    if reverse_patching is not None:
+        payload["reverse_patching"] = reverse_patching
+    if sensitivity_curve is not None:
+        payload["sensitivity_curve"] = sensitivity_curve
+        payload["monotonic_sensitivity"] = monotonic_sensitivity
+    return payload
 
 
 def validation_result(plan, measurements):
     source_site = f"{plan.selection.components[0]}:{plan.selection.layers[0]}"
+    num_comparisons = (plan.discovery.discovery_search_size or 1) if plan.discovery else 1
+    alpha = plan.frozen_hypothesis.alpha if plan.frozen_hypothesis else 0.05
     return summarize_validation(
         [{**item, "site_id": f"{item['component']}:{item['layer']}"} for item in measurements],
         site_id=source_site, sham_tolerance=plan.absolute_tolerance,
         epsilon=plan.controls.restoration_epsilon, direction=plan.expected_direction,
+        num_comparisons=num_comparisons, alpha=alpha,
     )
 
 

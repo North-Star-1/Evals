@@ -14,8 +14,33 @@ export const EVIDENCE_LEVELS = Object.freeze({
 });
 
 export function evidenceLabel(assessment) {
+  if (assessment?.epistemic_status?.intervention_support === 'output_restoration_only') {
+    return 'Output-state restoration only (not mechanism localization)';
+  }
   return Object.values(EVIDENCE_LEVELS).find((label) => label.split(' ')[0] === assessment?.level)
     ?? 'Retained evidence unavailable';
+}
+
+export function epistemicAxesView(assessment) {
+  const status = assessment?.epistemic_status;
+  if (!status || typeof status !== 'object') {
+    return {
+      available: false,
+      interventionSupport: 'unknown',
+      statisticalReplication: 'unknown',
+      independentReproduction: 'unknown',
+      reviewerApproval: 'unknown',
+      misleadingLabelBlocked: false,
+    };
+  }
+  return {
+    available: true,
+    interventionSupport: status.intervention_support ?? 'none',
+    statisticalReplication: status.statistical_replication ?? 'not_applicable',
+    independentReproduction: status.independent_reproduction ?? 'pending',
+    reviewerApproval: status.reviewer_approval ?? 'pending',
+    misleadingLabelBlocked: status.intervention_support === 'output_restoration_only',
+  };
 }
 
 /**
@@ -149,6 +174,7 @@ export function buildCausalHeatmapView(sweepResult, component = 'residual') {
   const maxAbsDelta = flat.length > 0 ? Math.max(...flat.map((v) => Math.abs(v))) : 0;
   return {
     evidenceLevel: evidenceLabel(sweepResult.evidence_assessment),
+    epistemicAxes: epistemicAxesView(sweepResult.evidence_assessment),
     evidenceReasons: sweepResult.evidence_assessment?.reasons ?? [],
     available: true,
     modelId: sweepResult.model_id,

@@ -62,8 +62,88 @@ def observation_key(row: dict) -> tuple:
     return (row["input_id"], row["repetition"], row["seed"], row["condition"])
 
 
+def _build_epistemic_status(
+    *,
+    run: dict | None,
+    level: str | None,
+    tested: list[dict],
+    trivial_output_detected: bool,
+    reviews: list[dict] | None = None,
+    reproduction: dict | None = None,
+) -> dict:
+    """Separate intervention support, statistical replication, independent reproduction, and reviewer approval."""
+    plan = (run or {}).get("plan") or {}
+    validation = (run or {}).get("validation_result") or {}
+    mode = plan.get("mode")
+
+    if trivial_output_detected and not tested:
+        intervention_support = "output_restoration_only"
+    elif level == "L3" and mode == "validation":
+        if validation.get("mechanism_supported") is True or (
+            validation.get("outcome") == "supported" and not trivial_output_detected
+        ):
+            intervention_support = "causal_mechanism_supported"
+        elif validation.get("outcome") == "contradicted":
+            intervention_support = "contradicted"
+        elif validation.get("outcome") == "inconclusive":
+            intervention_support = "inconclusive"
+        else:
+            intervention_support = "sham_passed_single"
+    elif level == "L3":
+        intervention_support = "sham_passed_single"
+    elif validation.get("outcome") == "contradicted":
+        intervention_support = "contradicted"
+    elif validation.get("outcome") == "inconclusive":
+        intervention_support = "inconclusive"
+    else:
+        intervention_support = "none"
+
+    if validation:
+        eligible = validation.get("eligible_groups", 0)
+        outcome = validation.get("outcome")
+        if outcome == "supported" and eligible >= 10:
+            statistical_replication = "replicated"
+        elif outcome in {"inconclusive", "contradicted"} and eligible >= 10:
+            statistical_replication = "null_or_mixed"
+        else:
+            statistical_replication = "underpowered"
+    elif (run or {}).get("operation") == "diagnostic" and mode == "sweep":
+        statistical_replication = "single_input_discovery"
+    else:
+        statistical_replication = "not_applicable"
+
+    repro = reproduction or (run or {}).get("reproduction") or {}
+    if repro.get("within_tolerance") is True and repro.get("independent_actor") is True:
+        independent_reproduction = "reproduced"
+    elif repro.get("within_tolerance") is False:
+        independent_reproduction = "divergent"
+    elif repro.get("missing_measurements") or repro.get("expired"):
+        independent_reproduction = "unavailable"
+    else:
+        independent_reproduction = "pending"
+
+    review_list = reviews if reviews is not None else ((run or {}).get("reviews") or [])
+    decisions = {item.get("decision") for item in review_list if isinstance(item, dict)}
+    if "disagree" in decisions or "disagreed" in decisions:
+        reviewer_approval = "disagreed"
+    elif "agree" in decisions or "approved" in decisions:
+        reviewer_approval = "approved"
+    elif "expired" in decisions:
+        reviewer_approval = "expired"
+    else:
+        reviewer_approval = "pending"
+
+    return {
+        "intervention_support": intervention_support,
+        "statistical_replication": statistical_replication,
+        "independent_reproduction": independent_reproduction,
+        "reviewer_approval": reviewer_approval,
+    }
+
+
 def assess_evidence(run: dict | None, read_artifact=None, *, citations=None,
-                    capture=None, claim_kind="observation", cell_ids=None) -> dict:
+                    capture=None, claim_kind="observation", cell_ids=None,
+                    reviews=None, reproduction=None) -> dict:
     """Classify retained measurements and expose why stronger claims are unavailable."""
     rows = {observation_key(row): row for row in (run or {}).get("observations", [])}
     manifests = {item["id"]: item for item in (run or {}).get("artifacts", [])}
@@ -72,6 +152,7 @@ def assess_evidence(run: dict | None, read_artifact=None, *, citations=None,
                 [(key, rows.get(key, {})) for key in citations_by_key])
     missing, verified, grouped = [], [], {}
     reasons = []
+    trivial_output_detected = False
     revision = (run or {}).get("target", {}).get("requested_revision")
     level = None
     for key, row in selected:
@@ -153,13 +234,32 @@ def assess_evidence(run: dict | None, read_artifact=None, *, citations=None,
                 if (set(scores) == expected_arms
                         and all(type(value) in {int, float} and isfinite(value) for value in scores.values())
                         and abs(scores["sham"] - scores[baseline]) <= run["plan"]["absolute_tolerance"]):
-                    level = "L3"
-                    tested.append(locator)
+                    if (measurement.get("trivial_output_restoration") is True
+                            or measurement.get("localization_class") == "output_state_restoration"):
+                        trivial_output_detected = True
+                        reason = (
+                            "Final-layer residual patching at the final prompt token performs direct "
+                            "output-state restoration rather than intermediate mechanism localization."
+                        )
+                        if reason not in reasons:
+                            reasons.append(reason)
+                    else:
+                        level = "L3"
+                        tested.append(locator)
     if not verified:
         reasons.append("No retained measurement could be verified.")
+    epistemic_status = _build_epistemic_status(
+        run=run,
+        level=level,
+        tested=tested,
+        trivial_output_detected=trivial_output_detected,
+        reviews=reviews,
+        reproduction=reproduction,
+    )
     return {"level": level, "claim_kind": claim_kind, "reasons": reasons, "missing": missing,
             "coverage": {"selected": len(selected) + len(planned_cells) + int(capture is not None),
                          "retained": len(verified), "tested_pairs": len(tested)},
+            "epistemic_status": epistemic_status,
             "measurements": verified, "tested_pairs": tested}
 
 

@@ -74,7 +74,7 @@ from backend.core.drift import compare_model_versions, compute_logit_lens
 from backend.core.diagnostic_experiments import (
     DiagnosticPlan, FollowUpRequest, compare_diagnostic_runs, planned_sweep_cells, retained_collector_reports, validation_plan,
 )
-from backend.core.bundles import build_investigation_bundle, bundle_archive
+from backend.core.bundles import build_investigation_bundle, bundle_archive, sign_bundle_manifest
 from backend.core.datasets import (
     DatasetSampleRequest,
     DatasetSpec,
@@ -1171,16 +1171,38 @@ def create_app(
         reference = next((item for item in run.get("artifacts", []) if item["id"] == artifact_id), None) if run else None
         if reference is None:
             return _error_response(404, "missing", "Investigation evidence was not found")
+        def _record_export_audit(outcome: str) -> None:
+            audit_list = getattr(app.state, "artifact_export_audit", None)
+            if audit_list is None:
+                audit_list = []
+                app.state.artifact_export_audit = audit_list
+            audit_list.append({
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "actor_id": str(auth.actor_id),
+                "tenant_id": str(auth.tenant_id),
+                "investigation_id": str(investigation_id),
+                "run_id": str(run_id),
+                "artifact_id": artifact_id,
+                "redaction_class": reference["redaction_class"],
+                "outcome": outcome,
+            })
+
         if reference["redaction_class"] == "raw_tensors":
             try:
                 require_raw_artifact_access(auth, run)
             except (KeyError, PermissionError):
+                _record_export_audit("denied")
                 return _error_response(403, "forensics_scope_denied", "Raw tensor export permission is required")
         availability, content = retained_artifact(auth.tenant_id, reference, datetime.now(timezone.utc))
         if availability != "available":
+            _record_export_audit(availability)
             status = {"missing": 404, "expired": 410, "digest_mismatch": 422, "unavailable": 503}[availability]
             return _error_response(status, availability, "Investigation evidence is unavailable")
         headers = {}
+        if reference["redaction_class"] == "raw_tensors" or request.url.path.endswith("/export"):
+            _record_export_audit("allowed")
+            headers["Cache-Control"] = "no-store"
+            headers["X-Content-Type-Options"] = "nosniff"
         if request.url.path.endswith("/export"):
             headers["Content-Disposition"] = f'attachment; filename="{artifact_id}.json"'
         return Response(content, media_type=reference["content_type"], headers=headers)
@@ -1921,6 +1943,9 @@ def create_app(
             record, run, assessment=assessment, trace=trace, evidence=evidence,
             omissions=omissions, replay_reasons=replay_reasons, reviews=reviews,
         )
+        signing_secret = os.environ.get("EVALS_BUNDLE_SIGNING_SECRET")
+        if signing_secret and len(signing_secret) >= 16:
+            manifest["signature"] = sign_bundle_manifest(manifest, signing_secret)
         digest = compute_request_hash(manifest)
         try:
             run_artifacts.put_artifact(auth.tenant_id, f"bundle-manifests/{identifier}/{digest}.json", manifest,
@@ -1928,6 +1953,8 @@ def create_app(
         except EvidenceError as exc:
             return _error_response(503, "bundle_anchor_unavailable", str(exc))
         headers = {"X-Evals-Manifest-Digest": digest}
+        if "signature" in manifest:
+            headers["X-Evals-Manifest-Signature"] = manifest["signature"]
         if format == "zip":
             headers["Content-Disposition"] = f'attachment; filename="investigation-{identifier}.zip"'
             return Response(content=bundle_archive(manifest, files), media_type="application/zip", headers=headers)
