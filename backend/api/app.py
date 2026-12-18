@@ -2042,7 +2042,7 @@ def create_app(
             if reviews:
                 latest = reviews[-1]
                 result["reviewer_id"] = str(latest.reviewer_id)
-                if latest.disposition == "agree" and finding.interpretation == "supported":
+                if latest.is_current_agreement(datetime.now(timezone.utc)) and finding.interpretation == "supported":
                     result["validation_status"] = "validated"
         return redact_investigation(result)
 
@@ -2242,10 +2242,10 @@ def create_app(
         except FindingEvidenceError as exc:
             return _error_response(409, "invalid_finding_evidence", str(exc))
         reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-        if reviews and reviews[-1].disposition == "agree" and reviews[-1].comparison_run_ids:
+        now = datetime.now(timezone.utc)
+        if reviews and reviews[-1].is_current_agreement(now) and reviews[-1].comparison_run_ids:
             review = reviews[-1]
             tenant, investigation = str(auth.tenant_id), str(finding.investigation_id)
-            now = datetime.now(timezone.utc)
             for claim in claims:
                 assessment = claim["evidence_assessment"]
                 if assessment["level"] is None or assessment["reasons"]:
@@ -2364,7 +2364,10 @@ def create_app(
             if payload.finding_revision is None:
                 return _error_response(422, "finding_revision_required", "Select the exact finding revision")
             reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-            if not reviews or reviews[-1].disposition != "agree" or finding.interpretation != "supported":
+            now = datetime.now(timezone.utc)
+            if reviews and reviews[-1].expires_at is not None and reviews[-1].is_expired(now):
+                return _error_response(409, "finding_review_expired", "The selected revision's agreement expired")
+            if not reviews or not reviews[-1].is_current_agreement(now) or finding.interpretation != "supported":
                 return _error_response(409, "finding_unvalidated", "The selected revision requires independent agreement")
             project = store.get_project(payload.project_id)
             if project is None or project.tenant_id != auth.tenant_id:
@@ -2534,6 +2537,11 @@ def create_app(
 
         assert_tenant_scope(auth.to_tenant_context(), contract.tenant_id)
 
+        if source := contract.finding_source:
+            reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=source.finding_id, revision=source.revision)
+            bound_review = next((review for review in reviews if review.id == source.review_id), None)
+            if bound_review and bound_review.expires_at is not None and bound_review.is_expired(datetime.now(timezone.utc)):
+                return _error_response(409, "finding_review_expired", "The contract's source agreement expired")
         approved = approve_contract(contract, reviewer_id=auth.actor_id)
         store.save_contract(approved)
         body = approved.model_dump(mode="json")
@@ -2907,7 +2915,8 @@ def create_app(
             finding = finding_revision(auth, source.finding_id, source.revision)
             if finding:
                 reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-                if reviews and reviews[-1].id == source.review_id and reviews[-1].disposition == "agree":
+                if (reviews and reviews[-1].id == source.review_id
+                        and reviews[-1].is_current_agreement(datetime.now(timezone.utc))):
                     try:
                         finding_evidence(finding, validating=True)
                     except FindingEvidenceError:
