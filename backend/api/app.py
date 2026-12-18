@@ -1058,7 +1058,9 @@ def create_app(
         return sorted(states - {"available"})
 
     @app.get("/investigations/{investigation_id}/runs/{run_id}")
-    def investigation_run(request: Request, investigation_id: UUID, run_id: UUID) -> JSONResponse:
+    def investigation_run(
+        request: Request, investigation_id: UUID, run_id: UUID, include_epistemic_status: bool = False,
+    ) -> JSONResponse:
         auth, run = load_inspection(request, investigation_id, run_id)
         if run is None:
             return _error_response(404, "not_found", "Investigation run not found")
@@ -1087,6 +1089,8 @@ def create_app(
         if "artifacts" in run:
             run["artifacts"] = visible_artifacts
         assessment = assess_evidence(run, lambda ref: artifacts_by_id[ref["id"]])
+        if not include_epistemic_status:
+            assessment.pop("epistemic_status", None)
         if diagnostic := run.get("diagnostic"):
             if run.get("source_run_id"):
                 source = store.get_investigation_run(str(auth.tenant_id), str(investigation_id), run["source_run_id"])
@@ -1837,6 +1841,7 @@ def create_app(
         format: Literal["json", "zip"] = "json",
         run_id: UUID | None = None,
         include_raw: bool = False,
+        include_epistemic_status: bool = False,
     ) -> Response:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
@@ -1932,6 +1937,9 @@ def create_app(
                             reviews.append(view)
 
         assessment = assess_evidence(run, lambda ref: checked[ref["id"]])
+        # Project the requested view before hashing and signing the bundle manifest.
+        if not include_epistemic_status:
+            assessment.pop("epistemic_status", None)
         if run and not any(obs.get("observed_revision") for obs in (
             run["observations"] + assessment["measurements"]
         )) and run["target"].get("requested_revision"):
