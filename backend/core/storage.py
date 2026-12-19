@@ -14,7 +14,7 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import UUID, uuid4
 
 from backend.core.idempotency import (
@@ -26,6 +26,10 @@ from backend.core.idempotency import (
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.control_database import connect_control_database, is_postgres
 from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecision, RiskContract, Trial
+
+if TYPE_CHECKING:
+    from backend.core.mechanistic_contracts import MechanisticDraft
+    from backend.core.source_eligibility import SourceBinding
 
 
 class PlanInputUnavailableError(ValueError):
@@ -72,6 +76,17 @@ class ControlPlaneStore:
                     data_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_contracts_tenant ON contracts(tenant_id);
+
+                CREATE TABLE IF NOT EXISTS mechanistic_contract_versions (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    contract_slug TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, contract_id, version),
+                    UNIQUE (tenant_id, project_id, contract_slug, version)
+                );
 
                 CREATE TABLE IF NOT EXISTS idempotency_records (
                     tenant_id TEXT NOT NULL,
@@ -427,6 +442,47 @@ class ControlPlaneStore:
             return contract.model_dump(mode="json")
 
         return self._write_idempotent(str(tenant_id), key, request, 201, write)[0]
+
+    def save_mechanistic_draft(
+        self, *, binding: SourceBinding, slug: str, key: str, request: dict,
+        compile_draft: Callable[[UUID, int], MechanisticDraft],
+    ) -> dict:
+        tenant, project = str(binding.tenant_id), str(binding.project_id)
+
+        def write():
+            if self._db_path != ":memory:":
+                # Use the same write transaction as the insert so a concurrent review cannot race this check.
+                latest = self._conn.execute(
+                    "SELECT id FROM finding_reviews WHERE tenant=? AND finding_id=? AND revision=? ORDER BY rowid DESC LIMIT 1",
+                    (tenant, str(binding.finding_id), binding.finding_revision),
+                ).fetchone()
+                if latest is None or latest["id"] != str(binding.review_id):
+                    from backend.core.source_eligibility import SourceEligibilityError
+
+                    raise SourceEligibilityError("source_review_changed", "The latest source review changed during compilation")
+            previous = self._conn.execute(
+                "SELECT contract_id, version FROM mechanistic_contract_versions "
+                "WHERE tenant_id=? AND project_id=? AND contract_slug=? ORDER BY version DESC LIMIT 1",
+                (tenant, project, slug),
+            ).fetchone()
+            identifier, version = (UUID(previous["contract_id"]), previous["version"] + 1) if previous else (uuid4(), 1)
+            draft = compile_draft(identifier, version)
+            self._conn.execute(
+                "INSERT INTO mechanistic_contract_versions "
+                "(tenant_id, project_id, contract_id, contract_slug, version, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (tenant, project, str(identifier), slug, version, draft.model_dump_json()),
+            )
+            return draft.model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 201, write)[0]
+
+    def mechanistic_draft(self, tenant_id: UUID, contract_id: UUID, version: int) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM mechanistic_contract_versions WHERE tenant_id=? AND contract_id=? AND version=?",
+                (str(tenant_id), str(contract_id), version),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:

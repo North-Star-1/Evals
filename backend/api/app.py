@@ -118,6 +118,9 @@ from backend.core.investigation_worker import (
 )
 from backend.core.investigation_telemetry import export_investigation_traces
 from backend.core.intervention_experiments import InterventionPlan
+from backend.core.mechanistic_contracts import (
+    CompileMechanisticContract, MechanisticDraft, compile_mechanistic_draft, resolve_verified_source,
+)
 from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
 from backend.core.reporting import build_release_report
 from backend.core.replay import RecordedToolReplay, ReplayMiss
@@ -133,6 +136,7 @@ from backend.core.scheduler import (
     TrialResultSubmission,
 )
 from backend.core.simulator import TenantIsolationError as SimulatorTenantIsolationError
+from backend.core.source_eligibility import SourceBinding, SourceEligibilityError
 from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
 from backend.schemas.entities import (
@@ -2392,6 +2396,66 @@ def create_app(
         )
         body = store.save_finding_contract(auth.tenant_id, key, raw, draft)
         return JSONResponse(status_code=201, content=body)
+
+    @app.post("/v1/findings/{finding_id}/revisions/{revision}/mechanistic-contracts",
+              status_code=201, response_model=MechanisticDraft)
+    def compile_finding_contract(
+        request: Request, finding_id: UUID, revision: int, payload: CompileMechanisticContract,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        finding = finding_revision(auth, finding_id, revision)
+        project = store.get_project(finding.project_id) if finding and finding.project_id else None
+        if finding is None or project is None or project.tenant_id != auth.tenant_id:
+            return _error_response(404, "not_found", "Finding revision not found")
+        if (finding.claim_kind != "mechanism_hypothesis" or finding.interpretation != "supported"
+                or finding.access_mode != "white_box" or not finding.investigation_id or not finding.author_id):
+            return _error_response(409, "ineligible_finding", "A supported intervention finding is required")
+
+        raw = {"operation": "compile_mechanistic_contract", "actor_id": str(auth.actor_id),
+               "finding_id": str(finding_id), "revision": revision, **payload.model_dump(mode="json")}
+        cached = store.check_or_reserve(auth.tenant_id, key, raw)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+        now = datetime.now(timezone.utc)
+        reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding_id, revision=revision)
+        latest = reviews[-1] if reviews else None
+        if latest is not None and latest.is_expired(now):
+            return _error_response(409, "review_expired", "The source agreement expired")
+        if (latest is None or not latest.is_current_agreement(now) or latest.expires_at is None
+                or latest.reviewer_id == finding.author_id or not latest.comparison_run_ids):
+            return _error_response(409, "review_not_current", "A timed independent agreement and linked rerun are required")
+        binding = SourceBinding(
+            tenant_id=auth.tenant_id, project_id=project.id, finding_id=finding_id,
+            finding_revision=revision, review_id=latest.id,
+        )
+        try:
+            verified = resolve_verified_source(binding, now=now)
+
+            def compile_version(identifier, version):
+                return compile_mechanistic_draft(
+                    identifier=identifier, version=version, request=payload, finding=finding, review=latest,
+                    verified=verified, actor_id=auth.actor_id, now=datetime.now(timezone.utc),
+                )
+
+            body = store.save_mechanistic_draft(
+                binding=binding, slug=payload.contract_slug, key=key, request=raw, compile_draft=compile_version,
+            )
+        except SourceEligibilityError as exc:
+            status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry"} else 409
+            return _error_response(status, exc.code, str(exc))
+        return JSONResponse(status_code=201, content=body)
+
+    @app.get("/v1/mechanistic-contracts/{contract_id}/versions/{version}", response_model=MechanisticDraft)
+    def get_mechanistic_draft(request: Request, contract_id: UUID, version: int) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        draft = store.mechanistic_draft(auth.tenant_id, contract_id, version)
+        if draft is None:
+            return _error_response(404, "not_found", "Mechanistic contract version not found")
+        return JSONResponse(content=draft)
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:

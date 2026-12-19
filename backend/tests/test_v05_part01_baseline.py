@@ -364,12 +364,14 @@ def test_a01_10_legacy_source_cannot_create_mechanistic_contract(baseline):
     directory, metadata = baseline
     finding_url = metadata["routes"]["finding_history"]
     with historical_api(directory) as work:
-        denied = post(work.client, f"/v1{finding_url}/revisions/1/mechanistic-contracts", {})
-        if denied.status_code == 404 and not any(
-            route.path.endswith("/mechanistic-contracts") for route in work.client.app.routes
-        ):
-            pytest.skip("A01-10 open: no mechanistic contract compiler is available in this checkout.")
-        assert denied.status_code in {404, 409}, denied.text
+        payload = {
+            "contract_slug": "legacy-source", "policy": {
+                "F_ref": 0.5, "F_candidate": 0.4, "D": 0.25, "planned_looks": 1,
+                "evaluation_horizon": "2099-01-01T00:00:00Z", "calibration_digest": digest(b"fixture calibration"),
+            },
+        }
+        denied = body(post(work.client, f"/v1{finding_url}/revisions/1/mechanistic-contracts", payload), 409)
+        assert denied["error"] == "ineligible_finding"
         response = work.client.get(finding_url)
         assert response.status_code == 200, response.text
         assert_golden(directory, metadata, "finding_history", response.content)
