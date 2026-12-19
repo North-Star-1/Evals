@@ -16,6 +16,7 @@ from backend.core.model_registry import (
     ApprovedCheckpoint, CheckpointRevision, CheckpointTargetId, read_approved_checkpoints,
     resolve_approved_checkpoint,
 )
+from backend.core.paired_inference_results import PairedInferenceResult
 from backend.schemas.entities import Sha256Digest, StrictModel
 
 
@@ -95,6 +96,7 @@ class VerificationRun(StrictModel):
     status: Literal["queued", "running", "succeeded", "failed", "rejected"] = "queued"
     reason: str | None = None
     execution: VerificationExecution | None = None
+    paired_result: PairedInferenceResult | None = None
 
 
 @dataclass(frozen=True)
@@ -105,21 +107,27 @@ class PairedVerificationClaim:
     execution: VerificationExecution
     candidate: ModelVersion
     reference_checkpoint_digest: str
+    reference_num_layers: int
     source_manifest_digest: str
     plan: DiagnosticPlan
     matched_controls: dict[str, CapitalControl]
 
 
-def _approved_target(tenant_id: UUID, target_id: str) -> ApprovedCheckpoint:
+def operator_checkpoint_registry() -> list[ApprovedCheckpoint]:
     manifest = os.environ.get("EVALS_MODEL_REGISTRY_PATH")
     if not manifest:
         raise RegistrationError("model_registry_unavailable", "The operator checkpoint registry is unavailable", 503)
     try:
-        entries = read_approved_checkpoints(manifest)
+        return read_approved_checkpoints(manifest)
     except (OSError, ValueError) as exc:
         raise RegistrationError(
             "model_registry_unavailable", "The operator checkpoint registry could not be read", 503,
         ) from exc
+
+
+def _approved_target(
+    tenant_id: UUID, target_id: str, entries: list[ApprovedCheckpoint],
+) -> ApprovedCheckpoint:
     for entry in entries:
         if entry.target_id == target_id and entry.tenant_id == tenant_id:
             return entry
@@ -134,7 +142,7 @@ def _registration_digest(entry: ApprovedCheckpoint) -> str:
 def resolve_model_version(
     payload: CreateModelVersion, *, tenant_id: UUID, actor_id: UUID, now: datetime,
 ) -> ModelVersion:
-    entry = _approved_target(tenant_id, payload.target_id)
+    entry = _approved_target(tenant_id, payload.target_id, operator_checkpoint_registry())
     if entry.family_id is None:
         raise RegistrationError("model_family_unassigned", "The operator checkpoint has no model family")
     return ModelVersion(
@@ -145,19 +153,29 @@ def resolve_model_version(
     )
 
 
-def resolve_registered_runtime(model: ModelVersion) -> str:
-    """Recheck operator policy and cache integrity before admitting a parent to preflight."""
-    from backend.core.forensics_adapter import TransformerForensicsAdapter
-
-    entry = _approved_target(model.tenant_id, model.target_id)
+def resolve_registered_checkpoint(
+    model: ModelVersion, *, entries: list[ApprovedCheckpoint],
+) -> tuple[ApprovedCheckpoint, Path, Path, dict]:
+    """Resolve the exact currently approved candidate registration and runtime."""
+    entry = _approved_target(model.tenant_id, model.target_id, entries)
     if _registration_digest(entry) != model.registration_digest:
         raise RegistrationError("checkpoint_registration_changed", "The pinned checkpoint registration changed")
+    return entry, *resolve_operator_checkpoint(entry)
+
+
+def resolve_operator_checkpoint(entry: ApprovedCheckpoint) -> tuple[Path, Path, dict]:
+    from backend.core.forensics_adapter import TransformerForensicsAdapter
+
     if "intervention" not in entry.operations or not {"observe", "instrument", "intervene"} <= entry.rights:
         raise RegistrationError("checkpoint_rights_unavailable", "The checkpoint lacks approved intervention rights")
     hub_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
     cache = Path(os.environ.get("HF_HUB_CACHE", hub_home / "hub"))
     try:
-        _, profile = resolve_approved_checkpoint(entry, cache, TransformerForensicsAdapter.adapter_version)
+        snapshot, profile = resolve_approved_checkpoint(entry, cache, TransformerForensicsAdapter.adapter_version)
     except (OSError, ValueError) as exc:
         raise RegistrationError("checkpoint_integrity_unavailable", "The pinned checkpoint failed preflight") from exc
-    return profile["fingerprint"]
+    return cache, snapshot, profile
+
+
+def resolve_registered_runtime(model: ModelVersion) -> str:
+    return resolve_registered_checkpoint(model, entries=operator_checkpoint_registry())[-1]["fingerprint"]

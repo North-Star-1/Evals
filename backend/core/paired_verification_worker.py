@@ -6,12 +6,13 @@ import logging
 from uuid import UUID
 
 from backend.core.findings import FindingReview
+from backend.core.paired_inference_results import PairedInferenceError, PairedInferenceResult
 from backend.core.registration_dispatch import PairedVerificationClaim
 from backend.core.source_eligibility import SourceBinding
 from backend.core.storage import ControlPlaneStore
 
 
-PairedVerificationExecutor = Callable[[PairedVerificationClaim], None]
+PairedVerificationExecutor = Callable[[PairedVerificationClaim], PairedInferenceResult | None]
 
 
 class PairedVerificationWorker:
@@ -39,14 +40,17 @@ class PairedVerificationWorker:
             return False
 
         execution_id = claim.execution.id
-        failed = False
+        reason = None
+        result = None
         try:
-            self.executor(claim)
+            result = self.executor(claim)
+        except PairedInferenceError as exc:
+            reason = exc.code
         except Exception:
-            failed = True
+            reason = "paired_execution_failed"
             logging.getLogger(__name__).warning("Paired verification executor failed for run %s", run_id)
         if not self.store.finish_verification_execution(
-            tenant_id, run_id, execution_id, now=self.clock(), failed=failed,
+            tenant_id, run_id, execution_id, now=self.clock(), failed=reason is not None, reason=reason, result=result,
         ):
             raise RuntimeError("The verification execution receipt no longer owns its run")
         return True

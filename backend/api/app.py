@@ -114,6 +114,7 @@ from backend.core.benchmarks import (
     within_tolerance,
 )
 from backend.core.paired_verification_worker import PairedVerificationExecutor, PairedVerificationWorker
+from backend.core.paired_inference import configured_paired_executor
 from backend.core.investigation_worker import (
     InvestigationWorker, artifact_content, investigation_artifacts, redact_investigation,
     retention_days, run_trace,
@@ -3364,4 +3365,5 @@ def get_app() -> FastAPI:
         inline_investigation_worker=os.environ.get("EVALS_INVESTIGATION_WORKER", "inline") != "external",
         investigation_trace_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         require_external_interventions=True,
+        paired_verification_executor=configured_paired_executor(),
     )

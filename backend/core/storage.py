@@ -26,6 +26,7 @@ from backend.core.idempotency import (
 )
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.control_database import connect_control_database, is_postgres
+from backend.core.paired_inference_results import PairedInferenceResult
 from backend.core.registration_dispatch import (
     ModelRegistrationReceipt, ModelVersion, PairedVerificationClaim, RegistrationError, RegistrationEvent,
     RegistrationSkip, VerificationExecution, VerificationRun, resolve_registered_runtime,
@@ -1008,6 +1009,7 @@ class ControlPlaneStore:
         return PairedVerificationClaim(
             run=run, execution=execution, candidate=candidate, plan=source.plan,
             reference_checkpoint_digest=source.source.checkpoint_digest,
+            reference_num_layers=source.source.num_layers,
             source_manifest_digest=source.manifest_digest, matched_controls=source.source.controls,
         )
 
@@ -1026,6 +1028,7 @@ class ControlPlaneStore:
 
     def finish_verification_execution(
         self, tenant_id: UUID, run_id: UUID, execution_id: UUID, *, now: datetime, failed: bool,
+        reason: str | None = None, result: PairedInferenceResult | None = None,
     ) -> bool:
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
@@ -1035,9 +1038,12 @@ class ControlPlaneStore:
             run = VerificationRun.model_validate(raw)
             if run.execution is None or run.execution.id != execution_id:
                 return False
+            if result is not None and (failed or result.execution_id != execution_id):
+                return False
             run.execution.finished_at = now
             run.status = "failed" if failed else "succeeded"
-            run.reason = "paired_execution_failed" if failed else None
+            run.reason = (reason or "paired_execution_failed") if failed else None
+            run.paired_result = result
             self._save_verification_run(run)
         return True
 
