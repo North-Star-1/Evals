@@ -1,9 +1,12 @@
 """Immutable operator checkpoint registrations and their subscription queue records."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from datetime import datetime
 import os
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import UUID, uuid4
 
 from pydantic import AwareDatetime, Field
@@ -14,6 +17,11 @@ from backend.core.model_registry import (
     resolve_approved_checkpoint,
 )
 from backend.schemas.entities import Sha256Digest, StrictModel
+
+
+if TYPE_CHECKING:
+    from backend.core.diagnostic_experiments import DiagnosticPlan
+    from backend.core.source_eligibility import CapitalControl
 
 
 class RegistrationError(ValueError):
@@ -63,6 +71,12 @@ class RegistrationEvent(StrictModel):
     skipped: list[RegistrationSkip] = Field(default_factory=list)
 
 
+class VerificationExecution(StrictModel):
+    id: UUID
+    started_at: AwareDatetime
+    finished_at: AwareDatetime | None = None
+
+
 class VerificationRun(StrictModel):
     id: UUID
     tenant_id: UUID
@@ -78,7 +92,22 @@ class VerificationRun(StrictModel):
     requested_by: UUID
     queued_at: AwareDatetime
     trigger: Literal["registration"] = "registration"
-    status: Literal["queued"] = "queued"
+    status: Literal["queued", "running", "succeeded", "failed", "rejected"] = "queued"
+    reason: str | None = None
+    execution: VerificationExecution | None = None
+
+
+@dataclass(frozen=True)
+class PairedVerificationClaim:
+    """Worker inputs released only after the first-exposure transaction commits."""
+
+    run: VerificationRun
+    execution: VerificationExecution
+    candidate: ModelVersion
+    reference_checkpoint_digest: str
+    source_manifest_digest: str
+    plan: DiagnosticPlan
+    matched_controls: dict[str, CapitalControl]
 
 
 def _approved_target(tenant_id: UUID, target_id: str) -> ApprovedCheckpoint:

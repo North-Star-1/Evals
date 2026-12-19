@@ -27,8 +27,8 @@ from backend.core.idempotency import (
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.control_database import connect_control_database, is_postgres
 from backend.core.registration_dispatch import (
-    ModelRegistrationReceipt, ModelVersion, RegistrationError, RegistrationEvent, RegistrationSkip,
-    VerificationRun, resolve_registered_runtime,
+    ModelRegistrationReceipt, ModelVersion, PairedVerificationClaim, RegistrationError, RegistrationEvent,
+    RegistrationSkip, VerificationExecution, VerificationRun, resolve_registered_runtime,
 )
 from backend.core.verification_holdout import HoldoutGroup, VerificationHoldoutError, resolve_holdout_groups
 from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecision, RiskContract, Trial
@@ -751,6 +751,14 @@ class ControlPlaneStore:
             ).fetchone()
         return json.loads(row[0]) if row else None
 
+    def next_queued_verification(self) -> tuple[UUID, UUID] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tenant_id, id FROM verification_runs WHERE json_extract(data_json, '$.status')='queued' "
+                "ORDER BY rowid LIMIT 1",
+            ).fetchone()
+        return (UUID(row[0]), UUID(row[1])) if row else None
+
     def dispatch_registration_event(
         self, tenant_id: UUID, event_id: UUID, *, clock: Callable[[], datetime],
         memory_review: Callable[[SourceBinding], FindingReview | None],
@@ -853,7 +861,7 @@ class ControlPlaneStore:
         self._conn.execute(
             "INSERT INTO verification_runs (tenant_id, id, event_id, subscription_id, queued_day, data_json) "
             "VALUES (?, ?, ?, ?, ?, ?)",
-            (tenant, str(run.id), str(event.id), str(subscription_id), queued_day, run.model_dump_json()),
+            (tenant, str(run.id), str(event.id), str(subscription_id), queued_day, run.model_dump_json(exclude_none=True)),
         )
         self._insert_holdout_reservations(run, draft, groups, queued_at)
         event.runs.append(run.id)
@@ -905,46 +913,133 @@ class ControlPlaneStore:
         memory_review: Callable[[SourceBinding], FindingReview | None],
     ) -> datetime | None:
         """Commit first exposure before a worker can access the run's holdout."""
-        tenant, run_key = str(tenant_id), str(run_id)
-        scope = (tenant, run_key)
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             raw_run = self.verification_run(tenant_id, run_id)
             if raw_run is None:
                 return None
             run = VerificationRun.model_validate(raw_run)
-            reservations = self._conn.execute(
-                "SELECT group_id, exposed_at FROM verification_holdout_reservations WHERE tenant_id=? AND run_id=?",
+            exposed_at, _ = self._record_verification_exposure(run, clock, memory_review)
+        return exposed_at
+
+    def _record_verification_exposure(
+        self, run: VerificationRun, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> tuple[datetime, VerifiedCapitalSource]:
+        tenant = str(run.tenant_id)
+        scope = (tenant, str(run.id))
+        reservations = self._conn.execute(
+            "SELECT group_id, exposed_at FROM verification_holdout_reservations WHERE tenant_id=? AND run_id=?",
+            scope,
+        ).fetchall()
+        if any(row[1] is not None for row in reservations):
+            raise VerificationHoldoutError("holdout_already_exposed", "First access is already recorded for this run")
+        records = self._mechanistic_records(tenant, run.contract_id, run.contract_version)
+        if records is None:
+            raise VerificationHoldoutError("contract_not_found", "The run's frozen contract version is unavailable")
+        draft, events = records
+        exposed_at, source = self._check_verification_source(draft, events, run.contract_digest, clock, memory_review)
+        groups = resolve_holdout_groups(draft, source)
+        if reservations:
+            identities = self._conn.execute(
+                "SELECT group_id, identity_key FROM verification_holdout_identities WHERE tenant_id=? AND run_id=?",
                 scope,
             ).fetchall()
-            if any(row[1] is not None for row in reservations):
-                raise VerificationHoldoutError("holdout_already_exposed", "First access is already recorded for this run")
-            records = self._mechanistic_records(tenant, run.contract_id, run.contract_version)
-            if records is None:
-                raise VerificationHoldoutError("contract_not_found", "The run's frozen contract version is unavailable")
-            draft, events = records
-            exposed_at, source = self._check_verification_source(draft, events, run.contract_digest, clock, memory_review)
-            groups = resolve_holdout_groups(draft, source)
-            if reservations:
-                identities = self._conn.execute(
-                    "SELECT group_id, identity_key FROM verification_holdout_identities WHERE tenant_id=? AND run_id=?",
-                    scope,
-                ).fetchall()
-                if (
-                    {row[0] for row in reservations} != {group.id for group in groups}
-                    or {(row[0], row[1]) for row in identities}
-                    != {(group.id, key) for group in groups for key in group.identity_keys}
-                ):
-                    raise VerificationHoldoutError("holdout_reservation_mismatch", "The run lacks its complete holdout")
-            else:
-                # Runs queued before the ledger was installed need the same gate at first access.
-                self._require_holdout_available(tenant, groups)
-                self._insert_holdout_reservations(run, draft, groups, exposed_at)
-            self._conn.execute(
-                "UPDATE verification_holdout_reservations SET exposed_at=? WHERE tenant_id=? AND run_id=?",
-                (exposed_at.isoformat(), *scope),
-            )
-        return exposed_at
+            if (
+                {row[0] for row in reservations} != {group.id for group in groups}
+                or {(row[0], row[1]) for row in identities}
+                != {(group.id, key) for group in groups for key in group.identity_keys}
+            ):
+                raise VerificationHoldoutError("holdout_reservation_mismatch", "The run lacks its complete holdout")
+        else:
+            # Runs queued before the ledger was installed need the same gate at first access.
+            self._require_holdout_available(tenant, groups)
+            self._insert_holdout_reservations(run, draft, groups, exposed_at)
+        self._conn.execute(
+            "UPDATE verification_holdout_reservations SET exposed_at=? WHERE tenant_id=? AND run_id=?",
+            (exposed_at.isoformat(), *scope),
+        )
+        return exposed_at, source
+
+    def _save_verification_run(self, run: VerificationRun) -> None:
+        self._conn.execute(
+            "UPDATE verification_runs SET data_json=? WHERE tenant_id=? AND id=?",
+            (run.model_dump_json(exclude_none=True), str(run.tenant_id), str(run.id)),
+        )
+
+    def claim_verification_execution(
+        self, tenant_id: UUID, run_id: UUID, *, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> PairedVerificationClaim | None:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
+        from backend.core.source_eligibility import SourceEligibilityError
+
+        raw = self.verification_run(tenant_id, run_id)
+        if raw is None or raw["status"] != "queued":
+            return None
+        pending = VerificationRun.model_validate(raw)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM model_versions WHERE tenant_id=? AND id=?",
+                (str(tenant_id), str(pending.model_version_id)),
+            ).fetchone()
+        candidate = ModelVersion.model_validate_json(row[0]) if row else None
+        rejection = self._verification_checkpoint_rejection(pending, candidate)
+
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self.verification_run(tenant_id, run_id)
+            if current is None or current["status"] != "queued":
+                return None
+            run = VerificationRun.model_validate(current)
+            if candidate is None or rejection is not None:
+                run.status, run.reason = "rejected", rejection
+                self._save_verification_run(run)
+                return None
+            try:
+                started_at, source = self._record_verification_exposure(run, clock, memory_review)
+            except (MechanisticLifecycleError, SourceEligibilityError, VerificationHoldoutError) as exc:
+                run.status, run.reason = "rejected", exc.code
+                self._save_verification_run(run)
+                return None
+            execution = VerificationExecution(id=uuid4(), started_at=started_at)
+            run.status, run.execution = "running", execution
+            self._save_verification_run(run)
+        return PairedVerificationClaim(
+            run=run, execution=execution, candidate=candidate, plan=source.plan,
+            reference_checkpoint_digest=source.source.checkpoint_digest,
+            source_manifest_digest=source.manifest_digest, matched_controls=source.source.controls,
+        )
+
+    def _verification_checkpoint_rejection(self, run: VerificationRun, candidate: ModelVersion | None) -> str | None:
+        # Hash checkpoint files before taking the write lock for the eligibility and exposure transaction.
+        if candidate is None or (candidate.project_id, candidate.artifact_digest) != (
+            run.project_id, run.candidate_artifact_digest,
+        ):
+            return "checkpoint_registration_missing"
+        try:
+            if resolve_registered_runtime(candidate) != run.runtime_fingerprint:
+                return "checkpoint_runtime_changed"
+        except RegistrationError as exc:
+            return exc.code
+        return None
+
+    def finish_verification_execution(
+        self, tenant_id: UUID, run_id: UUID, execution_id: UUID, *, now: datetime, failed: bool,
+    ) -> bool:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            raw = self.verification_run(tenant_id, run_id)
+            if raw is None or raw["status"] != "running":
+                return False
+            run = VerificationRun.model_validate(raw)
+            if run.execution is None or run.execution.id != execution_id:
+                return False
+            run.execution.finished_at = now
+            run.status = "failed" if failed else "succeeded"
+            run.reason = "paired_execution_failed" if failed else None
+            self._save_verification_run(run)
+        return True
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:

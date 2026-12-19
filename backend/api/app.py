@@ -113,6 +113,7 @@ from backend.core.benchmarks import (
     validate_run_protocol,
     within_tolerance,
 )
+from backend.core.paired_verification_worker import PairedVerificationExecutor, PairedVerificationWorker
 from backend.core.investigation_worker import (
     InvestigationWorker, artifact_content, investigation_artifacts, redact_investigation,
     retention_days, run_trace,
@@ -366,6 +367,7 @@ def create_app(
     investigation_trace_endpoint: str | None = None,
     require_external_interventions: bool = False,
     automatic_registration_dispatch: bool = True,
+    paired_verification_executor: PairedVerificationExecutor | None = None,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     forensics = forensics_service or ForensicsService()
@@ -401,12 +403,31 @@ def create_app(
                 except asyncio.TimeoutError:
                     continue
 
-        stop_registrations = asyncio.Event()
+        async def run_paired_verification(stop: asyncio.Event, worker: PairedVerificationWorker):
+            while not stop.is_set():
+                try:
+                    if await asyncio.to_thread(worker.run_once):
+                        continue
+                except Exception:
+                    logging.getLogger(__name__).exception("Paired verification worker iteration failed")
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+
+        stop_workers = asyncio.Event()
+        verification_task = None
+        if paired_verification_executor is not None:
+            worker = PairedVerificationWorker(
+                store, paired_verification_executor, clock=lambda: datetime.now(timezone.utc),
+                memory_review=mechanistic_review_in_memory,
+            )
+            verification_task = asyncio.create_task(run_paired_verification(stop_workers, worker))
         registration_recovery = None
         if automatic_registration_dispatch and (
             os.environ.get("EVALS_MODEL_REGISTRY_PATH") or store.pending_registration_events(limit=1)
         ):
-            registration_recovery = asyncio.create_task(recover_registrations(stop_registrations))
+            registration_recovery = asyncio.create_task(recover_registrations(stop_workers))
         background = [asyncio.create_task(retain_artifacts())]
         if investigation_trace_endpoint:
             background.append(asyncio.create_task(export_traces()))
@@ -415,9 +436,11 @@ def create_app(
         try:
             yield
         finally:
-            stop_registrations.set()
+            stop_workers.set()
             if registration_recovery is not None:
                 await registration_recovery
+            if verification_task is not None:
+                await verification_task
             for task in background:
                 task.cancel()
             await asyncio.gather(*background, return_exceptions=True)
