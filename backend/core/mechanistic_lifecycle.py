@@ -170,6 +170,53 @@ def _recheck_source(draft: MechanisticDraft, review: FindingReview | None, now: 
         raise SourceEligibilityError("source_lineage_mismatch", "The signed source no longer agrees with the stored review")
 
 
+def _check_contract_digest(draft: MechanisticDraft, expected_digest: str) -> None:
+    if compute_request_hash(draft.model_dump(mode="json", exclude={"contract_digest"})) != draft.contract_digest:
+        raise MechanisticLifecycleError("contract_integrity_error", "The frozen contract content does not match its digest")
+    if expected_digest != draft.contract_digest:
+        raise MechanisticLifecycleError("mechanistic_digest_mismatch", "The requested digest does not identify this version")
+
+
+def _verify_frozen_approval(draft: MechanisticDraft, events: list[MechanisticEvent], now: datetime) -> None:
+    if len(events) != 2 or [event.status for event in events] != ["review", "approved"]:
+        raise MechanisticLifecycleError("approval_integrity_error", "The version lacks a recorded review and approval")
+    submitted, approved = events
+    proof = approved.approval
+    if (proof is None or proof.approved_by != approved.actor_id or proof.approved_at != approved.recorded_at
+            or not submitted.recorded_at <= proof.approved_at <= now
+            or proof.approved_by in {draft.created_by, submitted.actor_id}
+            or any(getattr(proof, field) != value for field, value in _approval_identity(draft, submitted).items())):
+        raise MechanisticLifecycleError("approval_integrity_error", "The approval does not bind the frozen version and review")
+    trust = load_tenant_trust("EVALS_MECHANISTIC_APPROVAL_TRUST_FILE", draft.source.binding.tenant_id)
+    verify_mechanistic_approval(proof, trust)
+
+
+def require_active_mechanistic_source(
+    draft: MechanisticDraft,
+    events: list[MechanisticEvent],
+    *,
+    expected_digest: str,
+    latest_review: FindingReview | None,
+    clock: Callable[[], datetime],
+) -> datetime:
+    """Return the provisioning time after checking an active version and its current source."""
+    _check_contract_digest(draft, expected_digest)
+    current = events[-1].status if events else "draft"
+    if current != "active":
+        raise MechanisticLifecycleError(
+            "mechanistic_contract_inactive", f"Subscriptions require an active contract version. This version is {current}",
+        )
+
+    now = clock()
+    if len(events) != 3 or not events[-2].recorded_at <= events[-1].recorded_at <= now:
+        raise MechanisticLifecycleError("activation_integrity_error", "The version lacks a current activation event")
+    _verify_frozen_approval(draft, events[:-1], now)
+    _recheck_source(draft, latest_review, clock())
+    now = clock()
+    _check_current_source_time(draft, latest_review, now)
+    return now
+
+
 def build_mechanistic_event(
     draft: MechanisticDraft,
     events: list[MechanisticEvent],
@@ -180,10 +227,7 @@ def build_mechanistic_event(
     latest_review: FindingReview | None,
     clock: Callable[[], datetime],
 ) -> MechanisticEvent:
-    if compute_request_hash(draft.model_dump(mode="json", exclude={"contract_digest"})) != draft.contract_digest:
-        raise MechanisticLifecycleError("contract_integrity_error", "The frozen contract content does not match its digest")
-    if expected_digest != draft.contract_digest:
-        raise MechanisticLifecycleError("mechanistic_digest_mismatch", "The requested digest does not identify this version")
+    _check_contract_digest(draft, expected_digest)
     required, next_status = _TRANSITIONS[action]
     current = events[-1].status if events else "draft"
     if current != required:
@@ -202,16 +246,7 @@ def build_mechanistic_event(
         approval = _sign_approval(draft, submitted, approver=actor_id, now=now)
         _check_current_source_time(draft, latest_review, clock())
     elif action == "activate":
-        approved = events[-1]
-        proof = approved.approval
-        if (len(events) != 2 or events[0].status != "review" or proof is None
-                or proof.approved_by != approved.actor_id or proof.approved_at != approved.recorded_at
-                or not events[0].recorded_at <= proof.approved_at <= now
-                or proof.approved_by in {draft.created_by, events[0].actor_id}
-                or any(getattr(proof, field) != value for field, value in _approval_identity(draft, events[0]).items())):
-            raise MechanisticLifecycleError("approval_integrity_error", "The approval does not bind the frozen version and review")
-        trust = load_tenant_trust("EVALS_MECHANISTIC_APPROVAL_TRUST_FILE", draft.source.binding.tenant_id)
-        verify_mechanistic_approval(proof, trust)
+        _verify_frozen_approval(draft, events, now)
         _recheck_source(draft, latest_review, clock())
         now = clock()
         _check_current_source_time(draft, latest_review, now)

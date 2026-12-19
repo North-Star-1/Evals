@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from backend.core.mechanistic_contracts import MechanisticDraft
     from backend.core.mechanistic_lifecycle import Action, MechanisticEvent
     from backend.core.source_eligibility import SourceBinding
+    from backend.core.verification_subscriptions import CreateVerificationSubscription, VerificationSubscription
 
 
 class PlanInputUnavailableError(ValueError):
@@ -98,6 +99,19 @@ class ControlPlaneStore:
                     data_json TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, contract_id, version, status),
                     FOREIGN KEY (tenant_id, contract_id, version)
+                        REFERENCES mechanistic_contract_versions (tenant_id, contract_id, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_subscriptions (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    contract_version INTEGER NOT NULL,
+                    family_id TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id),
+                    UNIQUE (tenant_id, contract_id, contract_version, family_id),
+                    FOREIGN KEY (tenant_id, contract_id, contract_version)
                         REFERENCES mechanistic_contract_versions (tenant_id, contract_id, version)
                 );
 
@@ -550,6 +564,50 @@ class ControlPlaneStore:
             return mechanistic_version(draft, [*events, event]).model_dump(mode="json")
 
         return self._write_idempotent(tenant, key, request, 200, write)[0]
+
+    def save_verification_subscription(
+        self, *, tenant_id: UUID, selection: CreateVerificationSubscription, key: str, request: dict,
+        build_subscription: Callable[[MechanisticDraft, list[MechanisticEvent], FindingReview | None], VerificationSubscription],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> dict:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
+
+        tenant = str(tenant_id)
+        identity = (tenant, str(selection.contract_id), selection.contract_version, str(selection.family_id))
+
+        def write():
+            records = self._mechanistic_records(tenant, selection.contract_id, selection.contract_version)
+            if records is None:
+                raise MechanisticLifecycleError("not_found", "Mechanistic contract version not found", status=404)
+            draft, events = records
+            review = None
+            if events and events[-1].status == "active":
+                resolve_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+                review = resolve_review(draft.source.binding)
+            # Check eligibility while holding the same transaction as the subscription insert.
+            subscription = build_subscription(draft, events, review)
+            existing = self._conn.execute(
+                "SELECT id FROM verification_subscriptions WHERE tenant_id=? AND contract_id=? "
+                "AND contract_version=? AND family_id=?", identity,
+            ).fetchone()
+            if existing is not None:
+                raise MechanisticLifecycleError("subscription_exists", "This contract version already subscribes to the family")
+            self._conn.execute(
+                "INSERT INTO verification_subscriptions "
+                "(tenant_id, contract_id, contract_version, family_id, id, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (*identity, str(subscription.id), subscription.model_dump_json()),
+            )
+            return subscription.model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 201, write)[0]
+
+    def verification_subscription(self, tenant_id: UUID, subscription_id: UUID) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM verification_subscriptions WHERE tenant_id=? AND id=?",
+                (str(tenant_id), str(subscription_id)),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:

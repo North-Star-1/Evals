@@ -142,6 +142,9 @@ from backend.core.simulator import TenantIsolationError as SimulatorTenantIsolat
 from backend.core.source_eligibility import SourceBinding, SourceEligibilityError
 from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
+from backend.core.verification_subscriptions import (
+    CreateVerificationSubscription, VerificationSubscription, provision_subscription,
+)
 from backend.schemas.entities import (
     CandidateManifest,
     CommitSha,
@@ -318,6 +321,11 @@ def _error_response(
             "details": details or {},
         },
     )
+
+
+def _source_eligibility_response(exc: SourceEligibilityError) -> JSONResponse:
+    status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry"} else 409
+    return _error_response(status, exc.code, str(exc))
 
 
 def _extract_bearer_token(authorization: str | None) -> str | None:
@@ -2447,8 +2455,7 @@ def create_app(
                 binding=binding, slug=payload.contract_slug, key=key, request=raw, compile_draft=compile_version,
             )
         except SourceEligibilityError as exc:
-            status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry"} else 409
-            return _error_response(status, exc.code, str(exc))
+            return _source_eligibility_response(exc)
         return JSONResponse(status_code=201, content=body)
 
     @app.get("/v1/mechanistic-contracts/{contract_id}/versions/{version}", response_model=MechanisticVersion)
@@ -2459,6 +2466,12 @@ def create_app(
         if record is None:
             return _error_response(404, "not_found", "Mechanistic contract version not found")
         return JSONResponse(content=record)
+
+    def mechanistic_review_in_memory(binding: SourceBinding):
+        reviews = findings.reviews(
+            tenant_id=binding.tenant_id, finding_id=binding.finding_id, revision=binding.finding_revision,
+        )
+        return reviews[-1] if reviews else None
 
     @app.post("/v1/mechanistic-contracts/{contract_id}/versions/{version}/{action}", response_model=MechanisticVersion)
     def transition_mechanistic_contract(
@@ -2472,12 +2485,6 @@ def create_app(
                "contract_id": str(contract_id), "version": version, "action": action,
                "expected_digest": payload.expected_digest}
 
-        def memory_review(binding: SourceBinding):
-            reviews = findings.reviews(
-                tenant_id=binding.tenant_id, finding_id=binding.finding_id, revision=binding.finding_revision,
-            )
-            return reviews[-1] if reviews else None
-
         def event(draft, events, latest_review):
             return build_mechanistic_event(
                 draft, events, action=action, expected_digest=payload.expected_digest, actor_id=auth.actor_id,
@@ -2487,14 +2494,47 @@ def create_app(
         try:
             body = store.transition_mechanistic_version(
                 tenant_id=auth.tenant_id, contract_id=contract_id, version=version, action=action,
-                key=key, request=raw, build_event=event, memory_review=memory_review,
+                key=key, request=raw, build_event=event, memory_review=mechanistic_review_in_memory,
             )
         except MechanisticLifecycleError as exc:
             return _error_response(exc.status, exc.code, str(exc))
         except SourceEligibilityError as exc:
-            status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry"} else 409
-            return _error_response(status, exc.code, str(exc))
+            return _source_eligibility_response(exc)
         return JSONResponse(content=body)
+
+    @app.post("/v1/subscriptions", status_code=201, response_model=VerificationSubscription)
+    def create_verification_subscription(request: Request, payload: CreateVerificationSubscription) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        raw = {"operation": "create_verification_subscription", "actor_id": str(auth.actor_id),
+               **payload.model_dump(mode="json")}
+
+        def build(draft, events, latest_review):
+            return provision_subscription(
+                payload, draft, events, latest_review, actor_id=auth.actor_id,
+                clock=lambda: datetime.now(timezone.utc),
+            )
+
+        try:
+            body = store.save_verification_subscription(
+                tenant_id=auth.tenant_id, selection=payload, key=key, request=raw,
+                build_subscription=build, memory_review=mechanistic_review_in_memory,
+            )
+        except MechanisticLifecycleError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        return JSONResponse(status_code=201, content=body, headers={"Location": f"/v1/subscriptions/{body['id']}"})
+
+    @app.get("/v1/subscriptions/{subscription_id}", response_model=VerificationSubscription)
+    def get_verification_subscription(request: Request, subscription_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        subscription = store.verification_subscription(auth.tenant_id, subscription_id)
+        if subscription is None:
+            return _error_response(404, "not_found", "Subscription not found")
+        return JSONResponse(content=subscription)
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:
