@@ -140,9 +140,13 @@ class CheckpointCaps(StrictModel):
     max_memory_mb: Annotated[int, Field(strict=True, ge=32, le=262144)] = 8192
 
 
+CheckpointTargetId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+
+
 class ApprovedCheckpoint(StrictModel):
-    target_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
+    target_id: CheckpointTargetId
     tenant_id: UUID
+    family_id: UUID | None = None
     model_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")]
     revision: CheckpointRevision
     tokenizer_revision: CheckpointRevision
@@ -194,8 +198,8 @@ def resolve_approved_checkpoint(entry: ApprovedCheckpoint, cache: Path, adapter_
         if not path.resolve().is_relative_to(cache.resolve()) or not path.is_file() or file_digest(path) != digest:
             raise ValueError(f"The cached checkpoint digest differs for {name}")
     configuration = json.loads((snapshot / "config.json").read_bytes())
-    family = configuration.get("model_type")
-    if family not in DEFAULT_ARCHITECTURES:
+    family = configuration.get("model_type") if isinstance(configuration, dict) else None
+    if not isinstance(family, str) or family not in DEFAULT_ARCHITECTURES:
         raise ValueError("The pinned checkpoint has an unsupported architecture")
     site = DEFAULT_ARCHITECTURES[family]
     dimensions = {field: configuration.get(key) for field, key in {
@@ -212,7 +216,7 @@ def resolve_approved_checkpoint(entry: ApprovedCheckpoint, cache: Path, adapter_
                "dependencies": libraries, "architecture": {"family": family, **dimensions},
                "caps": entry.caps.model_dump(),
                "inference_settings": {"attention": "eager", "use_cache": False, "training": False}}
-    scope = entry.model_dump(mode="json", exclude={"rights", "operations"})
+    scope = entry.model_dump(mode="json", exclude={"rights", "operations", "family_id"})
     scope.update(rights=sorted(entry.rights), operations=sorted(entry.operations))
     profile["fingerprint"] = compute_request_hash({**profile, "registration": scope})
     return snapshot, profile

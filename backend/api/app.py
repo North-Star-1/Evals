@@ -15,12 +15,13 @@ import base64
 import os
 import hashlib
 import json
+import logging
 from time import monotonic, sleep
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import FastAPI, Path as ApiPath, Request
+from fastapi import BackgroundTasks, FastAPI, Path as ApiPath, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -144,6 +145,10 @@ from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
 from backend.core.verification_subscriptions import (
     CreateVerificationSubscription, VerificationSubscription, provision_subscription,
+)
+from backend.core.registration_dispatch import (
+    CreateModelVersion, ModelRegistrationReceipt, RegistrationError, RegistrationEvent, VerificationRun,
+    resolve_model_version,
 )
 from backend.schemas.entities import (
     CandidateManifest,
@@ -360,6 +365,7 @@ def create_app(
     inline_investigation_worker: bool = True,
     investigation_trace_endpoint: str | None = None,
     require_external_interventions: bool = False,
+    automatic_registration_dispatch: bool = True,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     forensics = forensics_service or ForensicsService()
@@ -384,6 +390,23 @@ def create_app(
                 await asyncio.to_thread(export)
                 await asyncio.sleep(5)
 
+        async def recover_registrations(stop: asyncio.Event):
+            while not stop.is_set():
+                for tenant_id, event_id in await asyncio.to_thread(store.pending_registration_events):
+                    if stop.is_set():
+                        return
+                    await asyncio.to_thread(dispatch_registration_safely, tenant_id, event_id)
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    continue
+
+        stop_registrations = asyncio.Event()
+        registration_recovery = None
+        if automatic_registration_dispatch and (
+            os.environ.get("EVALS_MODEL_REGISTRY_PATH") or store.pending_registration_events(limit=1)
+        ):
+            registration_recovery = asyncio.create_task(recover_registrations(stop_registrations))
         background = [asyncio.create_task(retain_artifacts())]
         if investigation_trace_endpoint:
             background.append(asyncio.create_task(export_traces()))
@@ -392,6 +415,9 @@ def create_app(
         try:
             yield
         finally:
+            stop_registrations.set()
+            if registration_recovery is not None:
+                await registration_recovery
             for task in background:
                 task.cancel()
             await asyncio.gather(*background, return_exceptions=True)
@@ -2535,6 +2561,68 @@ def create_app(
         if subscription is None:
             return _error_response(404, "not_found", "Subscription not found")
         return JSONResponse(content=subscription)
+
+    def dispatch_registration(tenant_id: UUID, event_id: UUID) -> dict | None:
+        return store.dispatch_registration_event(
+            tenant_id, event_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+        )
+
+    def dispatch_registration_safely(tenant_id: UUID, event_id: UUID) -> None:
+        try:
+            dispatch_registration(tenant_id, event_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Registration dispatch failed. The outbox event remains pending.")
+
+    @app.post("/v1/model-versions", status_code=202, response_model=ModelRegistrationReceipt)
+    def register_model_version(
+        request: Request, payload: CreateModelVersion, background_tasks: BackgroundTasks,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CANDIDATE_WRITE)
+        key = _require_idempotency_key(request)
+        project = store.get_project(payload.project_id)
+        if project is None or project.tenant_id != auth.tenant_id:
+            return _error_response(404, "not_found", "Project not found")
+        raw = {"operation": "register_model_version", "actor_id": str(auth.actor_id), **payload.model_dump(mode="json")}
+        try:
+            receipt = store.register_model_version(
+                tenant_id=auth.tenant_id, key=key, request=raw,
+                build=lambda: resolve_model_version(
+                    payload, tenant_id=auth.tenant_id, actor_id=auth.actor_id, now=datetime.now(timezone.utc),
+                ),
+            )
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        if automatic_registration_dispatch:
+            background_tasks.add_task(dispatch_registration_safely, auth.tenant_id, UUID(receipt["event_id"]))
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
+    @app.get("/v1/registration-events/{event_id}", response_model=RegistrationEvent)
+    def get_registration_event(request: Request, event_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        event = store.registration_event(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Registration event not found")
+        return JSONResponse(content=event)
+
+    @app.post("/v1/registration-events/{event_id}/dispatch", response_model=RegistrationEvent)
+    def redeliver_registration_event(request: Request, event_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CANDIDATE_WRITE)
+        event = dispatch_registration(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Registration event not found")
+        return JSONResponse(content=event)
+
+    @app.get("/v1/verifications/{run_id}", response_model=VerificationRun)
+    def get_verification_run(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        run = store.verification_run(auth.tenant_id, run_id)
+        if run is None:
+            return _error_response(404, "not_found", "Verification run not found")
+        return JSONResponse(content=run)
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:

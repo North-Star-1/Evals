@@ -44,7 +44,8 @@ def write_state(database):
 
 
 @pytest.fixture
-def compiler_source(tmp_path, monkeypatch, signed_source):
+def compiler_source(tmp_path, monkeypatch, signed_source, request):
+    automatic_registration_dispatch = getattr(request, "param", True)
     documents, package, public_keys, _ = signed_source
     source = documents["source_eligibility.json"]
     binding = source["binding"]
@@ -140,10 +141,13 @@ def compiler_source(tmp_path, monkeypatch, signed_source):
             "calibration_digest": _sha256_digest(b"fixture calibration"),
         },
     }
-    server = create_app(token_service=tokens, db_path=database, inline_investigation_worker=False)
+    server = create_app(
+        token_service=tokens, db_path=database, inline_investigation_worker=False,
+        automatic_registration_dispatch=automatic_registration_dispatch,
+    )
     with TestClient(server, headers=auth) as client:
         yield SimpleNamespace(
-            client=client, url=f"/v1/findings/{finding_id}/revisions/1/mechanistic-contracts",
+            client=client, tokens=tokens, url=f"/v1/findings/{finding_id}/revisions/1/mechanistic-contracts",
             request=request, database=database, install_package=install_package, foreign=foreign,
             finding=finding, reviewer=reviewer, reviewer_auth=reviewer_auth, author_admin=author_admin,
             clock=Clock, archive_path=directory / "bundle.zip", source_trust_file=trust_file,
