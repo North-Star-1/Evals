@@ -100,11 +100,21 @@ def _read_evidence(path: Path, limit: int) -> bytes | None:
     return content
 
 
+def load_tenant_trust(setting: str, tenant_id: UUID) -> TenantSourceTrust | None:
+    if trust_file := getenv(setting):
+        raw = _read_evidence(Path(trust_file), 256 * 1024)
+        if raw is not None:
+            try:
+                return _TRUST_REGISTRY.validate_json(raw).get(tenant_id)
+            except ValidationError as exc:
+                raise SourceEligibilityError("invalid_trust_registry", "The configured public trust registry is invalid") from exc
+    return None
+
+
 def resolve_verified_source(binding: SourceBinding, *, now: datetime) -> VerifiedCapitalSource:
     """Read an operator-provisioned package using only the resolved source identity."""
     archive = None
     signature = None
-    trust = None
     if root_setting := getenv("EVALS_CAPITAL_SOURCE_DIR"):
         root = Path(root_setting).resolve()
         directory = root.joinpath(
@@ -124,14 +134,7 @@ def resolve_verified_source(binding: SourceBinding, *, now: datetime) -> Verifie
             except ValidationError as exc:
                 raise SourceEligibilityError("invalid_signature", "The detached source signature record is invalid") from exc
 
-    if signature is not None and (trust_setting := getenv("EVALS_CAPITAL_SOURCE_TRUST_FILE")):
-        try:
-            raw_trust = _read_evidence(Path(trust_setting), 256 * 1024)
-            if raw_trust is not None:
-                trust = _TRUST_REGISTRY.validate_json(raw_trust).get(binding.tenant_id)
-        except ValidationError as exc:
-            raise SourceEligibilityError("invalid_trust_registry", "The configured public trust registry is invalid") from exc
-
+    trust = load_tenant_trust("EVALS_CAPITAL_SOURCE_TRUST_FILE", binding.tenant_id) if signature is not None else None
     return verify_capital_source(
         archive, signature, expected=binding, now=now,
         trusted_public_keys={key: bytes.fromhex(value) for key, value in trust.public_keys.items()} if trust else {},

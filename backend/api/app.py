@@ -121,6 +121,9 @@ from backend.core.intervention_experiments import InterventionPlan
 from backend.core.mechanistic_contracts import (
     CompileMechanisticContract, MechanisticDraft, compile_mechanistic_draft, resolve_verified_source,
 )
+from backend.core.mechanistic_lifecycle import (
+    Action, MechanisticLifecycleError, MechanisticTransition, MechanisticVersion, build_mechanistic_event,
+)
 from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
 from backend.core.reporting import build_release_report
 from backend.core.replay import RecordedToolReplay, ReplayMiss
@@ -2448,14 +2451,50 @@ def create_app(
             return _error_response(status, exc.code, str(exc))
         return JSONResponse(status_code=201, content=body)
 
-    @app.get("/v1/mechanistic-contracts/{contract_id}/versions/{version}", response_model=MechanisticDraft)
-    def get_mechanistic_draft(request: Request, contract_id: UUID, version: int) -> JSONResponse:
+    @app.get("/v1/mechanistic-contracts/{contract_id}/versions/{version}", response_model=MechanisticVersion)
+    def get_mechanistic_version(request: Request, contract_id: UUID, version: int) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_READ)
-        draft = store.mechanistic_draft(auth.tenant_id, contract_id, version)
-        if draft is None:
+        record = store.mechanistic_version(auth.tenant_id, contract_id, version)
+        if record is None:
             return _error_response(404, "not_found", "Mechanistic contract version not found")
-        return JSONResponse(content=draft)
+        return JSONResponse(content=record)
+
+    @app.post("/v1/mechanistic-contracts/{contract_id}/versions/{version}/{action}", response_model=MechanisticVersion)
+    def transition_mechanistic_contract(
+        request: Request, contract_id: UUID, version: int, action: Action, payload: MechanisticTransition,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        permission = Permission.CONTRACT_WRITE if action == "review" else Permission.CONTRACT_APPROVE
+        assert_permission(auth, permission)
+        key = _require_idempotency_key(request)
+        raw = {"operation": "transition_mechanistic_contract", "actor_id": str(auth.actor_id),
+               "contract_id": str(contract_id), "version": version, "action": action,
+               "expected_digest": payload.expected_digest}
+
+        def memory_review(binding: SourceBinding):
+            reviews = findings.reviews(
+                tenant_id=binding.tenant_id, finding_id=binding.finding_id, revision=binding.finding_revision,
+            )
+            return reviews[-1] if reviews else None
+
+        def event(draft, events, latest_review):
+            return build_mechanistic_event(
+                draft, events, action=action, expected_digest=payload.expected_digest, actor_id=auth.actor_id,
+                latest_review=latest_review, clock=lambda: datetime.now(timezone.utc),
+            )
+
+        try:
+            body = store.transition_mechanistic_version(
+                tenant_id=auth.tenant_id, contract_id=contract_id, version=version, action=action,
+                key=key, request=raw, build_event=event, memory_review=memory_review,
+            )
+        except MechanisticLifecycleError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry"} else 409
+            return _error_response(status, exc.code, str(exc))
+        return JSONResponse(content=body)
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:

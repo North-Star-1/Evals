@@ -17,6 +17,7 @@ import threading
 from typing import TYPE_CHECKING, Any, Callable
 from uuid import UUID, uuid4
 
+from backend.core.findings import FindingReview
 from backend.core.idempotency import (
     IdempotencyConflictError,
     IdempotencyRecord,
@@ -29,6 +30,7 @@ from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecisio
 
 if TYPE_CHECKING:
     from backend.core.mechanistic_contracts import MechanisticDraft
+    from backend.core.mechanistic_lifecycle import Action, MechanisticEvent
     from backend.core.source_eligibility import SourceBinding
 
 
@@ -86,6 +88,17 @@ class ControlPlaneStore:
                     data_json TEXT NOT NULL,
                     PRIMARY KEY (tenant_id, contract_id, version),
                     UNIQUE (tenant_id, project_id, contract_slug, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS mechanistic_contract_events (
+                    tenant_id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('review', 'approved', 'active', 'retired')),
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, contract_id, version, status),
+                    FOREIGN KEY (tenant_id, contract_id, version)
+                        REFERENCES mechanistic_contract_versions (tenant_id, contract_id, version)
                 );
 
                 CREATE TABLE IF NOT EXISTS idempotency_records (
@@ -452,11 +465,8 @@ class ControlPlaneStore:
         def write():
             if self._db_path != ":memory:":
                 # Use the same write transaction as the insert so a concurrent review cannot race this check.
-                latest = self._conn.execute(
-                    "SELECT id FROM finding_reviews WHERE tenant=? AND finding_id=? AND revision=? ORDER BY rowid DESC LIMIT 1",
-                    (tenant, str(binding.finding_id), binding.finding_revision),
-                ).fetchone()
-                if latest is None or latest["id"] != str(binding.review_id):
+                latest = self._latest_source_review(binding)
+                if latest is None or latest.id != binding.review_id:
                     from backend.core.source_eligibility import SourceEligibilityError
 
                     raise SourceEligibilityError("source_review_changed", "The latest source review changed during compilation")
@@ -476,13 +486,70 @@ class ControlPlaneStore:
 
         return self._write_idempotent(tenant, key, request, 201, write)[0]
 
-    def mechanistic_draft(self, tenant_id: UUID, contract_id: UUID, version: int) -> dict | None:
+    def _latest_source_review(self, binding: SourceBinding) -> FindingReview | None:
+        row = self._conn.execute(
+            "SELECT data FROM finding_reviews WHERE tenant=? AND finding_id=? AND revision=? ORDER BY rowid DESC LIMIT 1",
+            (str(binding.tenant_id), str(binding.finding_id), binding.finding_revision),
+        ).fetchone()
+        return FindingReview.model_validate_json(row[0]) if row is not None else None
+
+    def _mechanistic_records(
+        self, tenant: str, contract_id: UUID, version: int,
+    ) -> tuple[MechanisticDraft, list[MechanisticEvent]] | None:
+        from backend.core.mechanistic_contracts import MechanisticDraft
+        from backend.core.mechanistic_lifecycle import MechanisticEvent
+
+        identity = (tenant, str(contract_id), version)
+        row = self._conn.execute(
+            "SELECT data_json FROM mechanistic_contract_versions WHERE tenant_id=? AND contract_id=? AND version=?",
+            identity,
+        ).fetchone()
+        if row is None:
+            return None
+        events = self._conn.execute(
+            "SELECT data_json FROM mechanistic_contract_events "
+            "WHERE tenant_id=? AND contract_id=? AND version=? ORDER BY rowid",
+            identity,
+        ).fetchall()
+        return MechanisticDraft.model_validate_json(row[0]), [MechanisticEvent.model_validate_json(event[0]) for event in events]
+
+    def mechanistic_version(self, tenant_id: UUID, contract_id: UUID, version: int) -> dict | None:
+        from backend.core.mechanistic_lifecycle import mechanistic_version
+
         with self._lock:
-            row = self._conn.execute(
-                "SELECT data_json FROM mechanistic_contract_versions WHERE tenant_id=? AND contract_id=? AND version=?",
-                (str(tenant_id), str(contract_id), version),
-            ).fetchone()
-        return json.loads(row[0]) if row else None
+            records = self._mechanistic_records(str(tenant_id), contract_id, version)
+        return mechanistic_version(*records).model_dump(mode="json") if records is not None else None
+
+    def transition_mechanistic_version(
+        self, *, tenant_id: UUID, contract_id: UUID, version: int, action: Action, key: str, request: dict,
+        build_event: Callable[[MechanisticDraft, list[MechanisticEvent], FindingReview | None], MechanisticEvent],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> dict:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError, mechanistic_version
+
+        tenant = str(tenant_id)
+
+        def write():
+            records = self._mechanistic_records(tenant, contract_id, version)
+            if records is None:
+                raise MechanisticLifecycleError("not_found", "Mechanistic contract version not found", status=404)
+            draft, events = records
+            review = None
+            if action in {"approve", "activate"}:
+                binding = draft.source.binding
+                # A durable store reads the review in the same transaction as the transition.
+                # The two local in-memory registries use separate SQLite connections.
+                resolve_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+                review = resolve_review(binding)
+            event = build_event(draft, events, review)
+            self._conn.execute(
+                "INSERT INTO mechanistic_contract_events (tenant_id, contract_id, version, status, data_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (tenant, str(contract_id), version, event.status, event.model_dump_json()),
+            )
+            return mechanistic_version(draft, [*events, event]).model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 200, write)[0]
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:
