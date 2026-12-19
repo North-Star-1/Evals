@@ -14,9 +14,10 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import threading
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import UUID, uuid4
 
+from backend.core.findings import FindingReview
 from backend.core.idempotency import (
     IdempotencyConflictError,
     IdempotencyRecord,
@@ -25,7 +26,19 @@ from backend.core.idempotency import (
 )
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.control_database import connect_control_database, is_postgres
+from backend.core.paired_inference_results import PairedInferenceResult
+from backend.core.registration_dispatch import (
+    ModelRegistrationReceipt, ModelVersion, PairedVerificationClaim, RegistrationError, RegistrationEvent,
+    RegistrationSkip, VerificationExecution, VerificationRun, resolve_registered_runtime,
+)
+from backend.core.verification_holdout import HoldoutGroup, VerificationHoldoutError, resolve_holdout_groups
 from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecision, RiskContract, Trial
+
+if TYPE_CHECKING:
+    from backend.core.mechanistic_contracts import MechanisticDraft
+    from backend.core.mechanistic_lifecycle import Action, MechanisticEvent
+    from backend.core.source_eligibility import SourceBinding, VerifiedCapitalSource
+    from backend.core.verification_subscriptions import CreateVerificationSubscription, VerificationSubscription
 
 
 class PlanInputUnavailableError(ValueError):
@@ -72,6 +85,110 @@ class ControlPlaneStore:
                     data_json TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_contracts_tenant ON contracts(tenant_id);
+
+                CREATE TABLE IF NOT EXISTS mechanistic_contract_versions (
+                    tenant_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    contract_slug TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, contract_id, version),
+                    UNIQUE (tenant_id, project_id, contract_slug, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS mechanistic_contract_events (
+                    tenant_id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('review', 'approved', 'active', 'retired')),
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, contract_id, version, status),
+                    FOREIGN KEY (tenant_id, contract_id, version)
+                        REFERENCES mechanistic_contract_versions (tenant_id, contract_id, version)
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_subscriptions (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    contract_id TEXT NOT NULL,
+                    contract_version INTEGER NOT NULL,
+                    family_id TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id),
+                    UNIQUE (tenant_id, contract_id, contract_version, family_id),
+                    FOREIGN KEY (tenant_id, contract_id, contract_version)
+                        REFERENCES mechanistic_contract_versions (tenant_id, contract_id, version)
+                );
+                CREATE INDEX IF NOT EXISTS idx_verification_subscriptions_family
+                    ON verification_subscriptions(tenant_id, family_id);
+
+                CREATE TABLE IF NOT EXISTS model_versions (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    registration_digest TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id),
+                    UNIQUE (tenant_id, project_id, target_id, registration_digest)
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_outbox (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    model_version_id TEXT NOT NULL,
+                    status TEXT NOT NULL CHECK (status IN ('pending', 'completed')),
+                    subscription_ids_json TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id),
+                    UNIQUE (tenant_id, model_version_id),
+                    FOREIGN KEY (tenant_id, model_version_id) REFERENCES model_versions (tenant_id, id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_verification_outbox_status ON verification_outbox(status, id);
+
+                CREATE TABLE IF NOT EXISTS verification_runs (
+                    tenant_id TEXT NOT NULL,
+                    id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    subscription_id TEXT NOT NULL,
+                    queued_day TEXT NOT NULL,
+                    data_json TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, id),
+                    UNIQUE (tenant_id, event_id, subscription_id),
+                    FOREIGN KEY (tenant_id, event_id) REFERENCES verification_outbox (tenant_id, id),
+                    FOREIGN KEY (tenant_id, subscription_id) REFERENCES verification_subscriptions (tenant_id, id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_verification_runs_quota
+                    ON verification_runs(tenant_id, subscription_id, queued_day);
+
+                CREATE TABLE IF NOT EXISTS verification_holdout_reservations (
+                    tenant_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    dataset_id TEXT NOT NULL,
+                    dataset_version INTEGER NOT NULL,
+                    dataset_digest TEXT NOT NULL,
+                    split TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    planned_looks INTEGER NOT NULL,
+                    reserved_at TEXT NOT NULL,
+                    exposed_at TEXT,
+                    PRIMARY KEY (tenant_id, run_id, group_id),
+                    FOREIGN KEY (tenant_id, run_id) REFERENCES verification_runs (tenant_id, id)
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_holdout_identities (
+                    tenant_id TEXT NOT NULL,
+                    identity_key TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, identity_key),
+                    FOREIGN KEY (tenant_id, run_id, group_id)
+                        REFERENCES verification_holdout_reservations (tenant_id, run_id, group_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_verification_holdout_identity_run
+                    ON verification_holdout_identities(tenant_id, run_id);
 
                 CREATE TABLE IF NOT EXISTS idempotency_records (
                     tenant_id TEXT NOT NULL,
@@ -427,6 +544,508 @@ class ControlPlaneStore:
             return contract.model_dump(mode="json")
 
         return self._write_idempotent(str(tenant_id), key, request, 201, write)[0]
+
+    def save_mechanistic_draft(
+        self, *, binding: SourceBinding, slug: str, key: str, request: dict,
+        compile_draft: Callable[[UUID, int], MechanisticDraft],
+    ) -> dict:
+        tenant, project = str(binding.tenant_id), str(binding.project_id)
+
+        def write():
+            if self._db_path != ":memory:":
+                # Use the same write transaction as the insert so a concurrent review cannot race this check.
+                latest = self._latest_source_review(binding)
+                if latest is None or latest.id != binding.review_id:
+                    from backend.core.source_eligibility import SourceEligibilityError
+
+                    raise SourceEligibilityError("source_review_changed", "The latest source review changed during compilation")
+            previous = self._conn.execute(
+                "SELECT contract_id, version FROM mechanistic_contract_versions "
+                "WHERE tenant_id=? AND project_id=? AND contract_slug=? ORDER BY version DESC LIMIT 1",
+                (tenant, project, slug),
+            ).fetchone()
+            identifier, version = (UUID(previous["contract_id"]), previous["version"] + 1) if previous else (uuid4(), 1)
+            draft = compile_draft(identifier, version)
+            self._conn.execute(
+                "INSERT INTO mechanistic_contract_versions "
+                "(tenant_id, project_id, contract_id, contract_slug, version, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (tenant, project, str(identifier), slug, version, draft.model_dump_json()),
+            )
+            return draft.model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 201, write)[0]
+
+    def _latest_source_review(self, binding: SourceBinding) -> FindingReview | None:
+        row = self._conn.execute(
+            "SELECT data FROM finding_reviews WHERE tenant=? AND finding_id=? AND revision=? ORDER BY rowid DESC LIMIT 1",
+            (str(binding.tenant_id), str(binding.finding_id), binding.finding_revision),
+        ).fetchone()
+        return FindingReview.model_validate_json(row[0]) if row is not None else None
+
+    def _mechanistic_records(
+        self, tenant: str, contract_id: UUID, version: int,
+    ) -> tuple[MechanisticDraft, list[MechanisticEvent]] | None:
+        from backend.core.mechanistic_contracts import MechanisticDraft
+        from backend.core.mechanistic_lifecycle import MechanisticEvent
+
+        identity = (tenant, str(contract_id), version)
+        row = self._conn.execute(
+            "SELECT data_json FROM mechanistic_contract_versions WHERE tenant_id=? AND contract_id=? AND version=?",
+            identity,
+        ).fetchone()
+        if row is None:
+            return None
+        events = self._conn.execute(
+            "SELECT data_json FROM mechanistic_contract_events "
+            "WHERE tenant_id=? AND contract_id=? AND version=? ORDER BY rowid",
+            identity,
+        ).fetchall()
+        return MechanisticDraft.model_validate_json(row[0]), [MechanisticEvent.model_validate_json(event[0]) for event in events]
+
+    def mechanistic_version(self, tenant_id: UUID, contract_id: UUID, version: int) -> dict | None:
+        from backend.core.mechanistic_lifecycle import mechanistic_version
+
+        with self._lock:
+            records = self._mechanistic_records(str(tenant_id), contract_id, version)
+        return mechanistic_version(*records).model_dump(mode="json") if records is not None else None
+
+    def transition_mechanistic_version(
+        self, *, tenant_id: UUID, contract_id: UUID, version: int, action: Action, key: str, request: dict,
+        build_event: Callable[[MechanisticDraft, list[MechanisticEvent], FindingReview | None], MechanisticEvent],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> dict:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError, mechanistic_version
+
+        tenant = str(tenant_id)
+
+        def write():
+            records = self._mechanistic_records(tenant, contract_id, version)
+            if records is None:
+                raise MechanisticLifecycleError("not_found", "Mechanistic contract version not found", status=404)
+            draft, events = records
+            review = None
+            if action in {"approve", "activate"}:
+                binding = draft.source.binding
+                # A durable store reads the review in the same transaction as the transition.
+                # The two local in-memory registries use separate SQLite connections.
+                resolve_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+                review = resolve_review(binding)
+            event = build_event(draft, events, review)
+            self._conn.execute(
+                "INSERT INTO mechanistic_contract_events (tenant_id, contract_id, version, status, data_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (tenant, str(contract_id), version, event.status, event.model_dump_json()),
+            )
+            return mechanistic_version(draft, [*events, event]).model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 200, write)[0]
+
+    def save_verification_subscription(
+        self, *, tenant_id: UUID, selection: CreateVerificationSubscription, key: str, request: dict,
+        build_subscription: Callable[[MechanisticDraft, list[MechanisticEvent], FindingReview | None], VerificationSubscription],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> dict:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
+
+        tenant = str(tenant_id)
+        identity = (tenant, str(selection.contract_id), selection.contract_version, str(selection.family_id))
+
+        def write():
+            records = self._mechanistic_records(tenant, selection.contract_id, selection.contract_version)
+            if records is None:
+                raise MechanisticLifecycleError("not_found", "Mechanistic contract version not found", status=404)
+            draft, events = records
+            review = None
+            if events and events[-1].status == "active":
+                resolve_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+                review = resolve_review(draft.source.binding)
+            # Check eligibility while holding the same transaction as the subscription insert.
+            subscription = build_subscription(draft, events, review)
+            existing = self._conn.execute(
+                "SELECT id FROM verification_subscriptions WHERE tenant_id=? AND contract_id=? "
+                "AND contract_version=? AND family_id=?", identity,
+            ).fetchone()
+            if existing is not None:
+                raise MechanisticLifecycleError("subscription_exists", "This contract version already subscribes to the family")
+            self._conn.execute(
+                "INSERT INTO verification_subscriptions "
+                "(tenant_id, contract_id, contract_version, family_id, id, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+                (*identity, str(subscription.id), subscription.model_dump_json()),
+            )
+            return subscription.model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 201, write)[0]
+
+    def verification_subscription(self, tenant_id: UUID, subscription_id: UUID) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM verification_subscriptions WHERE tenant_id=? AND id=?",
+                (str(tenant_id), str(subscription_id)),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def register_model_version(
+        self, *, tenant_id: UUID, key: str, request: dict, build: Callable[[], ModelVersion],
+    ) -> dict:
+        from backend.core.verification_subscriptions import VerificationSubscription
+
+        tenant = str(tenant_id)
+
+        def write():
+            model = build()
+            previous = self._conn.execute(
+                "SELECT m.data_json, e.id FROM model_versions m JOIN verification_outbox e "
+                "ON e.tenant_id=m.tenant_id AND e.model_version_id=m.id "
+                "WHERE m.tenant_id=? AND m.project_id=? AND m.target_id=? AND m.registration_digest=?",
+                (tenant, str(model.project_id), model.target_id, model.registration_digest),
+            ).fetchone()
+            if previous:
+                model = ModelVersion.model_validate_json(previous[0])
+                event_id = UUID(previous[1])
+            else:
+                event_id = uuid4()
+                event = RegistrationEvent(id=event_id, model_version_id=model.id)
+                rows = self._conn.execute(
+                    "SELECT s.data_json FROM verification_subscriptions s JOIN mechanistic_contract_versions c "
+                    "ON c.tenant_id=s.tenant_id AND c.contract_id=s.contract_id AND c.version=s.contract_version "
+                    "WHERE s.tenant_id=? AND c.project_id=? AND s.family_id=? ORDER BY s.id",
+                    (tenant, str(model.project_id), str(model.family_id)),
+                ).fetchall()
+                subscriptions = [VerificationSubscription.model_validate_json(row[0]) for row in rows]
+                selected = [str(item.id) for item in subscriptions if "registration" in item.trigger_types]
+                self._conn.execute(
+                    "INSERT INTO model_versions (tenant_id, id, project_id, target_id, registration_digest, data_json) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (tenant, str(model.id), str(model.project_id), model.target_id, model.registration_digest,
+                     model.model_dump_json()),
+                )
+                self._conn.execute(
+                    "INSERT INTO verification_outbox "
+                    "(tenant_id, id, model_version_id, status, subscription_ids_json, data_json) VALUES (?, ?, ?, ?, ?, ?)",
+                    (tenant, str(event_id), str(model.id), event.status, json.dumps(selected), event.model_dump_json()),
+                )
+            return ModelRegistrationReceipt(
+                model_version=model, event_id=event_id, status_url=f"/v1/registration-events/{event_id}",
+            ).model_dump(mode="json")
+
+        return self._write_idempotent(tenant, key, request, 202, write)[0]
+
+    def registration_event(self, tenant_id: UUID, event_id: UUID) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM verification_outbox WHERE tenant_id=? AND id=?",
+                (str(tenant_id), str(event_id)),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def pending_registration_events(self, limit: int = 32) -> list[tuple[UUID, UUID]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT tenant_id, id FROM verification_outbox WHERE status='pending' ORDER BY rowid LIMIT ?", (limit,),
+            ).fetchall()
+        return [(UUID(row[0]), UUID(row[1])) for row in rows]
+
+    def verification_run(self, tenant_id: UUID, run_id: UUID) -> dict | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM verification_runs WHERE tenant_id=? AND id=?", (str(tenant_id), str(run_id)),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def next_queued_verification(self) -> tuple[UUID, UUID] | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT tenant_id, id FROM verification_runs WHERE json_extract(data_json, '$.status')='queued' "
+                "ORDER BY rowid LIMIT 1",
+            ).fetchone()
+        return (UUID(row[0]), UUID(row[1])) if row else None
+
+    def dispatch_registration_event(
+        self, tenant_id: UUID, event_id: UUID, *, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> dict | None:
+        tenant = str(tenant_id)
+        identity = (tenant, str(event_id))
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT e.data_json, m.data_json FROM verification_outbox e JOIN model_versions m "
+                "ON e.tenant_id=m.tenant_id AND e.model_version_id=m.id WHERE e.tenant_id=? AND e.id=?", identity,
+            ).fetchone()
+        if row is None:
+            return None
+        event = RegistrationEvent.model_validate_json(row[0])
+        if event.status == "completed":
+            return event.model_dump(mode="json")
+        model = ModelVersion.model_validate_json(row[1])
+        checkpoint_error = None
+        runtime_fingerprint = None
+        try:
+            runtime_fingerprint = resolve_registered_runtime(model)
+        except RegistrationError as exc:
+            checkpoint_error = exc.code
+
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self._conn.execute(
+                "SELECT data_json, subscription_ids_json FROM verification_outbox WHERE tenant_id=? AND id=?", identity,
+            ).fetchone()
+            event = RegistrationEvent.model_validate_json(current[0])
+            if event.status == "completed":
+                return event.model_dump(mode="json")
+            if runtime_fingerprint is not None:
+                for subscription_id in json.loads(current[1]):
+                    self._queue_registration_run(
+                        event, model, UUID(subscription_id), runtime_fingerprint, clock, memory_review,
+                    )
+            event.status = "completed"
+            event.checkpoint_error = checkpoint_error
+            self._conn.execute(
+                "UPDATE verification_outbox SET status=?, data_json=? WHERE tenant_id=? AND id=?",
+                (event.status, event.model_dump_json(), *identity),
+            )
+        return event.model_dump(mode="json")
+
+    def _queue_registration_run(
+        self, event: RegistrationEvent, model: ModelVersion, subscription_id: UUID, runtime_fingerprint: str,
+        clock: Callable[[], datetime], memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> None:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
+        from backend.core.source_eligibility import SourceEligibilityError
+        from backend.core.verification_subscriptions import VerificationSubscription
+
+        tenant = str(model.tenant_id)
+        row = self.verification_subscription(model.tenant_id, subscription_id)
+        if row is None:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason="subscription_not_found"))
+            return
+        subscription = VerificationSubscription.model_validate(row)
+        if (subscription.tenant_id, subscription.project_id, subscription.family_id) != (
+            model.tenant_id, model.project_id, model.family_id,
+        ) or "registration" not in subscription.trigger_types:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason="subscription_scope_changed"))
+            return
+        records = self._mechanistic_records(tenant, subscription.contract_id, subscription.contract_version)
+        if records is None:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason="contract_not_found"))
+            return
+        draft, events = records
+        try:
+            queued_at, source = self._check_verification_source(
+                draft, events, subscription.contract_digest, clock, memory_review,
+            )
+        except (MechanisticLifecycleError, SourceEligibilityError) as exc:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason=exc.code))
+            return
+        queued_day = queued_at.astimezone(timezone.utc).date().isoformat()
+        if subscription.max_runs_per_day is not None:
+            count = self._conn.execute(
+                "SELECT COUNT(*) FROM verification_runs WHERE tenant_id=? AND subscription_id=? AND queued_day=?",
+                (tenant, str(subscription_id), queued_day),
+            ).fetchone()[0]
+            if count >= subscription.max_runs_per_day:
+                event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason="daily_run_limit"))
+                return
+
+        run = VerificationRun(
+            id=uuid4(), tenant_id=model.tenant_id, project_id=model.project_id, event_id=event.id,
+            subscription_id=subscription_id, model_version_id=model.id, contract_id=draft.id,
+            contract_version=draft.version, contract_digest=draft.contract_digest,
+            candidate_artifact_digest=model.artifact_digest, runtime_fingerprint=runtime_fingerprint,
+            requested_by=model.registered_by, queued_at=queued_at,
+        )
+        try:
+            groups = resolve_holdout_groups(draft, source)
+            self._require_holdout_available(tenant, groups)
+        except VerificationHoldoutError as exc:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason=exc.code))
+            return
+        self._conn.execute(
+            "INSERT INTO verification_runs (tenant_id, id, event_id, subscription_id, queued_day, data_json) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (tenant, str(run.id), str(event.id), str(subscription_id), queued_day, run.model_dump_json(exclude_none=True)),
+        )
+        self._insert_holdout_reservations(run, draft, groups, queued_at)
+        event.runs.append(run.id)
+
+    def _check_verification_source(
+        self, draft: MechanisticDraft, events: list[MechanisticEvent], expected_digest: str,
+        clock: Callable[[], datetime], memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> tuple[datetime, VerifiedCapitalSource]:
+        from backend.core.mechanistic_lifecycle import require_active_mechanistic_source
+
+        read_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+        return require_active_mechanistic_source(
+            draft, events, expected_digest=expected_digest,
+            latest_review=read_review(draft.source.binding) if events and events[-1].status == "active" else None,
+            clock=clock,
+        )
+
+    def _require_holdout_available(self, tenant: str, groups: list[HoldoutGroup]) -> None:
+        keys = [key for group in groups for key in group.identity_keys]
+        placeholders = ", ".join("?" for _ in keys)
+        conflict = self._conn.execute(
+            f"SELECT 1 FROM verification_holdout_identities "
+            f"WHERE tenant_id=? AND identity_key IN ({placeholders}) LIMIT 1", (tenant, *keys),
+        ).fetchone()
+        if conflict:
+            raise VerificationHoldoutError("holdout_unavailable", "A frozen holdout group is already assigned")
+
+    def _insert_holdout_reservations(
+        self, run: VerificationRun, draft: MechanisticDraft, groups: list[HoldoutGroup], reserved_at: datetime,
+    ) -> None:
+        dataset = draft.experiment.dataset
+        scope = (str(run.tenant_id), str(run.id))
+        for group in groups:
+            self._conn.execute(
+                "INSERT INTO verification_holdout_reservations "
+                "(tenant_id, run_id, group_id, dataset_id, dataset_version, dataset_digest, split, purpose, "
+                "planned_looks, reserved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*scope, group.id, dataset.dataset_id, dataset.dataset_version, dataset.dataset_digest,
+                 dataset.split, "fixture_surveillance", draft.policy.planned_looks, reserved_at.isoformat()),
+            )
+            for key in group.identity_keys:
+                self._conn.execute(
+                    "INSERT INTO verification_holdout_identities (tenant_id, run_id, group_id, identity_key) "
+                    "VALUES (?, ?, ?, ?)", (*scope, group.id, key),
+                )
+
+    def record_verification_exposure(
+        self, tenant_id: UUID, run_id: UUID, *, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> datetime | None:
+        """Commit first exposure before a worker can access the run's holdout."""
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            raw_run = self.verification_run(tenant_id, run_id)
+            if raw_run is None:
+                return None
+            run = VerificationRun.model_validate(raw_run)
+            exposed_at, _ = self._record_verification_exposure(run, clock, memory_review)
+        return exposed_at
+
+    def _record_verification_exposure(
+        self, run: VerificationRun, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> tuple[datetime, VerifiedCapitalSource]:
+        tenant = str(run.tenant_id)
+        scope = (tenant, str(run.id))
+        reservations = self._conn.execute(
+            "SELECT group_id, exposed_at FROM verification_holdout_reservations WHERE tenant_id=? AND run_id=?",
+            scope,
+        ).fetchall()
+        if any(row[1] is not None for row in reservations):
+            raise VerificationHoldoutError("holdout_already_exposed", "First access is already recorded for this run")
+        records = self._mechanistic_records(tenant, run.contract_id, run.contract_version)
+        if records is None:
+            raise VerificationHoldoutError("contract_not_found", "The run's frozen contract version is unavailable")
+        draft, events = records
+        exposed_at, source = self._check_verification_source(draft, events, run.contract_digest, clock, memory_review)
+        groups = resolve_holdout_groups(draft, source)
+        if reservations:
+            identities = self._conn.execute(
+                "SELECT group_id, identity_key FROM verification_holdout_identities WHERE tenant_id=? AND run_id=?",
+                scope,
+            ).fetchall()
+            if (
+                {row[0] for row in reservations} != {group.id for group in groups}
+                or {(row[0], row[1]) for row in identities}
+                != {(group.id, key) for group in groups for key in group.identity_keys}
+            ):
+                raise VerificationHoldoutError("holdout_reservation_mismatch", "The run lacks its complete holdout")
+        else:
+            # Runs queued before the ledger was installed need the same gate at first access.
+            self._require_holdout_available(tenant, groups)
+            self._insert_holdout_reservations(run, draft, groups, exposed_at)
+        self._conn.execute(
+            "UPDATE verification_holdout_reservations SET exposed_at=? WHERE tenant_id=? AND run_id=?",
+            (exposed_at.isoformat(), *scope),
+        )
+        return exposed_at, source
+
+    def _save_verification_run(self, run: VerificationRun) -> None:
+        self._conn.execute(
+            "UPDATE verification_runs SET data_json=? WHERE tenant_id=? AND id=?",
+            (run.model_dump_json(exclude_none=True), str(run.tenant_id), str(run.id)),
+        )
+
+    def claim_verification_execution(
+        self, tenant_id: UUID, run_id: UUID, *, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> PairedVerificationClaim | None:
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
+        from backend.core.source_eligibility import SourceEligibilityError
+
+        raw = self.verification_run(tenant_id, run_id)
+        if raw is None or raw["status"] != "queued":
+            return None
+        pending = VerificationRun.model_validate(raw)
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT data_json FROM model_versions WHERE tenant_id=? AND id=?",
+                (str(tenant_id), str(pending.model_version_id)),
+            ).fetchone()
+        candidate = ModelVersion.model_validate_json(row[0]) if row else None
+        rejection = self._verification_checkpoint_rejection(pending, candidate)
+
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            current = self.verification_run(tenant_id, run_id)
+            if current is None or current["status"] != "queued":
+                return None
+            run = VerificationRun.model_validate(current)
+            if candidate is None or rejection is not None:
+                run.status, run.reason = "rejected", rejection
+                self._save_verification_run(run)
+                return None
+            try:
+                started_at, source = self._record_verification_exposure(run, clock, memory_review)
+            except (MechanisticLifecycleError, SourceEligibilityError, VerificationHoldoutError) as exc:
+                run.status, run.reason = "rejected", exc.code
+                self._save_verification_run(run)
+                return None
+            execution = VerificationExecution(id=uuid4(), started_at=started_at)
+            run.status, run.execution = "running", execution
+            self._save_verification_run(run)
+        return PairedVerificationClaim(
+            run=run, execution=execution, candidate=candidate, plan=source.plan,
+            reference_checkpoint_digest=source.source.checkpoint_digest,
+            reference_num_layers=source.source.num_layers,
+            source_manifest_digest=source.manifest_digest, matched_controls=source.source.controls,
+        )
+
+    def _verification_checkpoint_rejection(self, run: VerificationRun, candidate: ModelVersion | None) -> str | None:
+        # Hash checkpoint files before taking the write lock for the eligibility and exposure transaction.
+        if candidate is None or (candidate.project_id, candidate.artifact_digest) != (
+            run.project_id, run.candidate_artifact_digest,
+        ):
+            return "checkpoint_registration_missing"
+        try:
+            if resolve_registered_runtime(candidate) != run.runtime_fingerprint:
+                return "checkpoint_runtime_changed"
+        except RegistrationError as exc:
+            return exc.code
+        return None
+
+    def finish_verification_execution(
+        self, tenant_id: UUID, run_id: UUID, execution_id: UUID, *, now: datetime, failed: bool,
+        reason: str | None = None, result: PairedInferenceResult | None = None,
+    ) -> bool:
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            raw = self.verification_run(tenant_id, run_id)
+            if raw is None or raw["status"] != "running":
+                return False
+            run = VerificationRun.model_validate(raw)
+            if run.execution is None or run.execution.id != execution_id:
+                return False
+            if result is not None and (failed or result.execution_id != execution_id):
+                return False
+            run.execution.finished_at = now
+            run.status = "failed" if failed else "succeeded"
+            run.reason = (reason or "paired_execution_failed") if failed else None
+            run.paired_result = result
+            self._save_verification_run(run)
+        return True
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:
