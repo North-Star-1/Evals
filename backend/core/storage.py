@@ -30,12 +30,13 @@ from backend.core.registration_dispatch import (
     ModelRegistrationReceipt, ModelVersion, RegistrationError, RegistrationEvent, RegistrationSkip,
     VerificationRun, resolve_registered_runtime,
 )
+from backend.core.verification_holdout import HoldoutGroup, VerificationHoldoutError, resolve_holdout_groups
 from backend.schemas.entities import Campaign, Evidence, Project, ReleaseDecision, RiskContract, Trial
 
 if TYPE_CHECKING:
     from backend.core.mechanistic_contracts import MechanisticDraft
     from backend.core.mechanistic_lifecycle import Action, MechanisticEvent
-    from backend.core.source_eligibility import SourceBinding
+    from backend.core.source_eligibility import SourceBinding, VerifiedCapitalSource
     from backend.core.verification_subscriptions import CreateVerificationSubscription, VerificationSubscription
 
 
@@ -159,6 +160,34 @@ class ControlPlaneStore:
                 );
                 CREATE INDEX IF NOT EXISTS idx_verification_runs_quota
                     ON verification_runs(tenant_id, subscription_id, queued_day);
+
+                CREATE TABLE IF NOT EXISTS verification_holdout_reservations (
+                    tenant_id TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    dataset_id TEXT NOT NULL,
+                    dataset_version INTEGER NOT NULL,
+                    dataset_digest TEXT NOT NULL,
+                    split TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    planned_looks INTEGER NOT NULL,
+                    reserved_at TEXT NOT NULL,
+                    exposed_at TEXT,
+                    PRIMARY KEY (tenant_id, run_id, group_id),
+                    FOREIGN KEY (tenant_id, run_id) REFERENCES verification_runs (tenant_id, id)
+                );
+
+                CREATE TABLE IF NOT EXISTS verification_holdout_identities (
+                    tenant_id TEXT NOT NULL,
+                    identity_key TEXT NOT NULL,
+                    run_id TEXT NOT NULL,
+                    group_id TEXT NOT NULL,
+                    PRIMARY KEY (tenant_id, identity_key),
+                    FOREIGN KEY (tenant_id, run_id, group_id)
+                        REFERENCES verification_holdout_reservations (tenant_id, run_id, group_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_verification_holdout_identity_run
+                    ON verification_holdout_identities(tenant_id, run_id);
 
                 CREATE TABLE IF NOT EXISTS idempotency_records (
                     tenant_id TEXT NOT NULL,
@@ -771,7 +800,7 @@ class ControlPlaneStore:
         self, event: RegistrationEvent, model: ModelVersion, subscription_id: UUID, runtime_fingerprint: str,
         clock: Callable[[], datetime], memory_review: Callable[[SourceBinding], FindingReview | None],
     ) -> None:
-        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError, require_active_mechanistic_source
+        from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
         from backend.core.source_eligibility import SourceEligibilityError
         from backend.core.verification_subscriptions import VerificationSubscription
 
@@ -791,12 +820,9 @@ class ControlPlaneStore:
             event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason="contract_not_found"))
             return
         draft, events = records
-        read_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
         try:
-            queued_at = require_active_mechanistic_source(
-                draft, events, expected_digest=subscription.contract_digest,
-                latest_review=read_review(draft.source.binding) if events and events[-1].status == "active" else None,
-                clock=clock,
+            queued_at, source = self._check_verification_source(
+                draft, events, subscription.contract_digest, clock, memory_review,
             )
         except (MechanisticLifecycleError, SourceEligibilityError) as exc:
             event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason=exc.code))
@@ -818,12 +844,107 @@ class ControlPlaneStore:
             candidate_artifact_digest=model.artifact_digest, runtime_fingerprint=runtime_fingerprint,
             requested_by=model.registered_by, queued_at=queued_at,
         )
+        try:
+            groups = resolve_holdout_groups(draft, source)
+            self._require_holdout_available(tenant, groups)
+        except VerificationHoldoutError as exc:
+            event.skipped.append(RegistrationSkip(subscription_id=subscription_id, reason=exc.code))
+            return
         self._conn.execute(
             "INSERT INTO verification_runs (tenant_id, id, event_id, subscription_id, queued_day, data_json) "
             "VALUES (?, ?, ?, ?, ?, ?)",
             (tenant, str(run.id), str(event.id), str(subscription_id), queued_day, run.model_dump_json()),
         )
+        self._insert_holdout_reservations(run, draft, groups, queued_at)
         event.runs.append(run.id)
+
+    def _check_verification_source(
+        self, draft: MechanisticDraft, events: list[MechanisticEvent], expected_digest: str,
+        clock: Callable[[], datetime], memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> tuple[datetime, VerifiedCapitalSource]:
+        from backend.core.mechanistic_lifecycle import require_active_mechanistic_source
+
+        read_review = memory_review if self._db_path == ":memory:" else self._latest_source_review
+        return require_active_mechanistic_source(
+            draft, events, expected_digest=expected_digest,
+            latest_review=read_review(draft.source.binding) if events and events[-1].status == "active" else None,
+            clock=clock,
+        )
+
+    def _require_holdout_available(self, tenant: str, groups: list[HoldoutGroup]) -> None:
+        keys = [key for group in groups for key in group.identity_keys]
+        placeholders = ", ".join("?" for _ in keys)
+        conflict = self._conn.execute(
+            f"SELECT 1 FROM verification_holdout_identities "
+            f"WHERE tenant_id=? AND identity_key IN ({placeholders}) LIMIT 1", (tenant, *keys),
+        ).fetchone()
+        if conflict:
+            raise VerificationHoldoutError("holdout_unavailable", "A frozen holdout group is already assigned")
+
+    def _insert_holdout_reservations(
+        self, run: VerificationRun, draft: MechanisticDraft, groups: list[HoldoutGroup], reserved_at: datetime,
+    ) -> None:
+        dataset = draft.experiment.dataset
+        scope = (str(run.tenant_id), str(run.id))
+        for group in groups:
+            self._conn.execute(
+                "INSERT INTO verification_holdout_reservations "
+                "(tenant_id, run_id, group_id, dataset_id, dataset_version, dataset_digest, split, purpose, "
+                "planned_looks, reserved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (*scope, group.id, dataset.dataset_id, dataset.dataset_version, dataset.dataset_digest,
+                 dataset.split, "fixture_surveillance", draft.policy.planned_looks, reserved_at.isoformat()),
+            )
+            for key in group.identity_keys:
+                self._conn.execute(
+                    "INSERT INTO verification_holdout_identities (tenant_id, run_id, group_id, identity_key) "
+                    "VALUES (?, ?, ?, ?)", (*scope, group.id, key),
+                )
+
+    def record_verification_exposure(
+        self, tenant_id: UUID, run_id: UUID, *, clock: Callable[[], datetime],
+        memory_review: Callable[[SourceBinding], FindingReview | None],
+    ) -> datetime | None:
+        """Commit first exposure before a worker can access the run's holdout."""
+        tenant, run_key = str(tenant_id), str(run_id)
+        scope = (tenant, run_key)
+        with self._lock, self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            raw_run = self.verification_run(tenant_id, run_id)
+            if raw_run is None:
+                return None
+            run = VerificationRun.model_validate(raw_run)
+            reservations = self._conn.execute(
+                "SELECT group_id, exposed_at FROM verification_holdout_reservations WHERE tenant_id=? AND run_id=?",
+                scope,
+            ).fetchall()
+            if any(row[1] is not None for row in reservations):
+                raise VerificationHoldoutError("holdout_already_exposed", "First access is already recorded for this run")
+            records = self._mechanistic_records(tenant, run.contract_id, run.contract_version)
+            if records is None:
+                raise VerificationHoldoutError("contract_not_found", "The run's frozen contract version is unavailable")
+            draft, events = records
+            exposed_at, source = self._check_verification_source(draft, events, run.contract_digest, clock, memory_review)
+            groups = resolve_holdout_groups(draft, source)
+            if reservations:
+                identities = self._conn.execute(
+                    "SELECT group_id, identity_key FROM verification_holdout_identities WHERE tenant_id=? AND run_id=?",
+                    scope,
+                ).fetchall()
+                if (
+                    {row[0] for row in reservations} != {group.id for group in groups}
+                    or {(row[0], row[1]) for row in identities}
+                    != {(group.id, key) for group in groups for key in group.identity_keys}
+                ):
+                    raise VerificationHoldoutError("holdout_reservation_mismatch", "The run lacks its complete holdout")
+            else:
+                # Runs queued before the ledger was installed need the same gate at first access.
+                self._require_holdout_available(tenant, groups)
+                self._insert_holdout_reservations(run, draft, groups, exposed_at)
+            self._conn.execute(
+                "UPDATE verification_holdout_reservations SET exposed_at=? WHERE tenant_id=? AND run_id=?",
+                (exposed_at.isoformat(), *scope),
+            )
+        return exposed_at
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:

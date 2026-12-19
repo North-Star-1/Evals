@@ -60,7 +60,7 @@ def provision_subscription(
     actor_id: UUID,
     clock: Callable[[], datetime],
 ) -> VerificationSubscription:
-    created_at = require_active_mechanistic_source(
+    created_at, _ = require_active_mechanistic_source(
         draft, events, expected_digest=request.expected_digest, latest_review=latest_review, clock=clock,
     )
     binding = draft.source.binding

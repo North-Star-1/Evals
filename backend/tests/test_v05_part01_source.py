@@ -88,11 +88,13 @@ def signed_source(v041_plan):
         records = deepcopy(records)
         raw_plan = _canonical_json_bytes(records["plan.json"])
         plan = DiagnosticPlan.model_validate_json(raw_plan)
-        cell, = planned_sweep_cells(plan)
+        cells = planned_sweep_cells(plan)
         for member in ("run.json", "rerun.json"):
             records[member]["plan_digest"] = _sha256_digest(raw_plan)
-            for measurement in records[member]["measurements"]:
-                measurement["cell_id"] = cell["cell_id"]
+            records[member]["measurements"] = [
+                {**measurement, "cell_id": cell["cell_id"]}
+                for cell in cells for measurement in records[member]["measurements"]
+            ]
         files = {name: _canonical_json_bytes(value) for name, value in records.items()}
         manifest = {
             "schema_version": BUNDLE_SCHEMA, "run_id": records["run.json"]["run_id"], "plan_version": 1,

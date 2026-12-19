@@ -113,12 +113,14 @@ def compiler_source(tmp_path, monkeypatch, signed_source, request):
 
     directory = root / str(tenant) / str(project_id) / str(finding_id) / "1" / str(review.id)
 
-    def install_package(*, reviewed=False, corrupt_signature=False, evidence_expires_at=None):
+    def install_package(*, reviewed=False, corrupt_signature=False, evidence_expires_at=None, edit_records=None):
         # Only the isolated test key can simulate a reviewed operator attestation.
         records = deepcopy(documents)
         records["source_eligibility.json"]["evidence_scope"] = "reviewed" if reviewed else "synthetic"
         if evidence_expires_at is not None:
             records["source_eligibility.json"]["evidence_expires_at"] = evidence_expires_at.isoformat()
+        if edit_records is not None:
+            edit_records(records)
         archive, signature = package(records)
         if corrupt_signature:
             first = "1" if signature.signature[0] == "0" else "0"

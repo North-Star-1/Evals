@@ -17,7 +17,7 @@ from backend.core.idempotency import compute_request_hash
 from backend.core.mechanistic_contracts import (
     MechanisticDraft, TenantSourceTrust, _read_evidence, load_tenant_trust, resolve_verified_source,
 )
-from backend.core.source_eligibility import SourceEligibilityError
+from backend.core.source_eligibility import SourceEligibilityError, VerifiedCapitalSource
 from backend.schemas.entities import Sha256Digest, StrictModel
 
 
@@ -161,13 +161,14 @@ def _check_current_source_time(draft: MechanisticDraft, review: FindingReview | 
         raise MechanisticLifecycleError("evaluation_horizon_expired", "The evaluation horizon expired")
 
 
-def _recheck_source(draft: MechanisticDraft, review: FindingReview | None, now: datetime) -> None:
+def _recheck_source(draft: MechanisticDraft, review: FindingReview | None, now: datetime) -> VerifiedCapitalSource:
     _check_current_source_time(draft, review, now)
     verified = resolve_verified_source(draft.source.binding, now=now)
     if verified.manifest_digest != draft.source.manifest_digest:
         raise SourceEligibilityError("source_manifest_changed", "The available source differs from the signed draft source")
     if verified.source.review != review:
         raise SourceEligibilityError("source_lineage_mismatch", "The signed source no longer agrees with the stored review")
+    return verified
 
 
 def _check_contract_digest(draft: MechanisticDraft, expected_digest: str) -> None:
@@ -198,8 +199,8 @@ def require_active_mechanistic_source(
     expected_digest: str,
     latest_review: FindingReview | None,
     clock: Callable[[], datetime],
-) -> datetime:
-    """Return the provisioning time after checking an active version and its current source."""
+) -> tuple[datetime, VerifiedCapitalSource]:
+    """Return the check time and verified source for the active contract version."""
     _check_contract_digest(draft, expected_digest)
     current = events[-1].status if events else "draft"
     if current != "active":
@@ -211,10 +212,10 @@ def require_active_mechanistic_source(
     if len(events) != 3 or not events[-2].recorded_at <= events[-1].recorded_at <= now:
         raise MechanisticLifecycleError("activation_integrity_error", "The version lacks a current activation event")
     _verify_frozen_approval(draft, events[:-1], now)
-    _recheck_source(draft, latest_review, clock())
+    verified = _recheck_source(draft, latest_review, clock())
     now = clock()
     _check_current_source_time(draft, latest_review, now)
-    return now
+    return now, verified
 
 
 def build_mechanistic_event(
