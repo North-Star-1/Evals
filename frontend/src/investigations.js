@@ -4,7 +4,7 @@ import { mountDiagnostics } from "./diagnostics.js";
 import { buildLayerInspectorView, evidenceLabel } from "./explorer.js";
 
 const $ = (id) => document.getElementById(id);
-const runUrl = (investigationId, runId) => `/investigations/${investigationId}/runs/${runId}`;
+const runUrl = (investigationId, runId) => `/investigations/${investigationId}/runs/${runId}?include_epistemic_status=true`;
 const waiting = (status) => status === "queued" || status === "running";
 const date = (value) => new Date(value).toLocaleString();
 const outcome = (value) => (value ?? "No run").replaceAll("_", " ");

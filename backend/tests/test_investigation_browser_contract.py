@@ -284,7 +284,7 @@ def test_section_08_new_viewer_reopens_paired_evidence(browser_server, playwrigh
                 run.update(status="interrupted", observations=run["observations"][:1])
                 route.fulfill(response=response, json=run)
 
-            reader.route(f"**/investigations/*/runs/{saved_run_id}", interrupted_run)
+            reader.route(f"**/investigations/*/runs/{saved_run_id}?include_epistemic_status=true", interrupted_run)
             reader.locator("#investigation-history").get_by_role("button", name=QUESTION, exact=True).click()
             missing = "No observation was recorded before the run ended."
             playwright_api.expect(complete.locator(".comparison-columns pre")).to_have_text([

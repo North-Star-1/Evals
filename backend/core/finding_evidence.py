@@ -4,6 +4,9 @@ import json
 from math import isfinite
 from typing import Callable
 
+from pydantic import ValidationError
+
+from backend.core.paired_inference_results import CapitalArmScores
 from backend.schemas.entities import Finding, FindingClaim
 
 
@@ -231,9 +234,19 @@ def assess_evidence(run: dict | None, read_artifact=None, *, citations=None,
                 baseline = "changed" if (run["plan"].get("mode") == "validation") else "baseline"
                 expected_arms = ({"clean", "changed", "sham", "patched", "random_control"} if baseline == "changed"
                                  else {"baseline", "sham", "intervention"})
-                if (set(scores) == expected_arms
-                        and all(type(value) in {int, float} and isfinite(value) for value in scores.values())
-                        and abs(scores["sham"] - scores[baseline]) <= run["plan"]["absolute_tolerance"]):
+                tolerance = run["plan"]["absolute_tolerance"]
+                if run.get("capital_reference_freeze"):
+                    try:
+                        passed = (run["capital_reference_freeze"] == measurement.get("capital_reference_freeze")
+                                  and measurement.get("hook_cleanup", {}).get("forward_hooks_restored") is True
+                                  and CapitalArmScores.model_validate(scores).shams_pass(tolerance))
+                    except ValidationError:
+                        passed = False
+                else:
+                    passed = (set(scores) == expected_arms
+                              and all(type(value) in {int, float} and isfinite(value) for value in scores.values())
+                              and abs(scores["sham"] - scores[baseline]) <= tolerance)
+                if passed:
                     if (measurement.get("trivial_output_restoration") is True
                             or measurement.get("localization_class") == "output_state_restoration"):
                         trivial_output_detected = True

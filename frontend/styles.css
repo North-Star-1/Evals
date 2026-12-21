@@ -437,3 +437,10 @@ aside nav a:hover svg{color:var(--pr);transform:translateX(1px)}
   .pipe-pulse,.pipe-sweep,.ambient .glow,.comparison-result[data-state="running"]:after{display:none}
 }
 
+.reference-card { padding: 1.25rem; margin-block: 1rem; }
+.reference-card form { max-width: 44rem; margin-block: 0.75rem; }
+.reference-card h2 { margin-block-start: 0; }
+.reference-card p { overflow-wrap: anywhere; }
+.reference-table { overflow-x: auto; margin-block: 0.75rem; }
+.reference-table th, .reference-table td { white-space: nowrap; }
+.reference-table caption { text-align: left; padding: 0.5rem; }

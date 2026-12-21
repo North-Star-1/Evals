@@ -22,7 +22,19 @@ def _float32_weight_bytes(path: Path) -> int:
         if not 0 < header_length <= 8 * 1024 * 1024:
             raise ValueError("The cached safetensors header exceeds the preflight limit")
         metadata = json.loads(handle.read(header_length))
-    return 4 * sum(prod(tensor["shape"]) for name, tensor in metadata.items() if name != "__metadata__")
+    if not isinstance(metadata, dict):
+        raise ValueError("The checkpoint weight header is invalid")
+    elements = 0
+    for name, tensor in metadata.items():
+        if name == "__metadata__":
+            continue
+        shape = tensor.get("shape") if isinstance(tensor, dict) else None
+        if not isinstance(shape, list) or any(type(dimension) is not int or dimension < 0 for dimension in shape):
+            raise ValueError("The checkpoint weight header contains an invalid tensor shape")
+        elements += prod(shape)
+    if not elements:
+        raise ValueError("The checkpoint weight header declares no model weights")
+    return 4 * elements
 
 
 def estimate_run_budget(plan, *, snapshot: Path, profile: dict, file_digests: dict, caps: dict) -> dict:

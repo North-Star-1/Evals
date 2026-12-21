@@ -1,11 +1,13 @@
 """Dedicated bounded execution pool for operator-approved forensics targets."""
+from __future__ import annotations
+
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from os import getpid
 from socket import gethostname
 from threading import Event, Lock, Thread
 import time
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from uuid import UUID, uuid4
 
 import psutil
@@ -13,8 +15,10 @@ import psutil
 from backend.core.forensics import CapturePlan, resolve_capabilities
 from backend.core.forensics_worker import execute_job, run_isolated
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter
-from backend.core.storage import ControlPlaneStore
 from backend.core.tenancy import TenantIsolationError
+
+if TYPE_CHECKING:
+    from backend.core.storage import ControlPlaneStore
 
 
 @dataclass(frozen=True)
@@ -109,7 +113,11 @@ class ForensicsService:
         self._shutdown_lock = Lock()
         self._closed = False
         self._store_explicit = store is not None
-        self._store = store if store is not None else ControlPlaneStore(":memory:")
+        self._store = store
+        if self._store is None:
+            from backend.core.storage import ControlPlaneStore
+
+            self._store = ControlPlaneStore(":memory:")
         self._stop = Event()
         self._sweeper = None
         self.signal_check_lookup = None

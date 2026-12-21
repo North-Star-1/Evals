@@ -65,7 +65,7 @@ def adapter(monkeypatch):
         return load
 
     monkeypatch.setattr(transformers.AutoTokenizer, "from_pretrained", loader(Tokenizer))
-    monkeypatch.setattr(transformers.GPT2LMHeadModel, "from_pretrained", loader(Model))
+    monkeypatch.setattr(transformers.AutoModelForCausalLM, "from_pretrained", loader(Model))
     instance = Gpt2ForensicsAdapter(revision=TRAINED_REVISION, prompt="recipient", patch_prompt="donor")
     assert loads.count(Tokenizer) == loads.count(Model) == 1
     return instance

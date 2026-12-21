@@ -15,12 +15,13 @@ import base64
 import os
 import hashlib
 import json
+import logging
 from time import monotonic, sleep
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import FastAPI, Path as ApiPath, Request
+from fastapi import BackgroundTasks, FastAPI, Path as ApiPath, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -35,6 +36,10 @@ from backend.core.auth import (
     TokenService,
     assert_permission,
 )
+from backend.core.behavioral_comparison_models import (
+    CheckpointComparisonRun, ComparisonBenchmarkBinding, ComparisonReceipt, ComparisonRowsPage,
+)
+from backend.core.behavioral_comparison_worker import CheckpointComparisonWorker
 from backend.core.ci_adapter import CiPolicyViolationError, GitHubCiAdapter
 from backend.core.contracts import (
     ContractImmutabilityError,
@@ -55,6 +60,10 @@ from backend.core.evidence import (
     EvidenceError,
     MissingEvidenceError,
     SqliteArtifactStore,
+)
+from backend.core.capital_reference import (
+    FREEZE_DIGEST as GPT2_CAPITAL_FREEZE_DIGEST, PLAN_DIGEST as GPT2_CAPITAL_PLAN_DIGEST,
+    capital_reference_estimate, export_capital_source, load_capital_freeze, validate_capital_runtime,
 )
 from backend.core.idempotency import (
     IdempotencyConflictError,
@@ -102,6 +111,10 @@ from backend.core.investigations import (
     target_snapshot,
 )
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter, GrayBoxConfiguration, SignalCheckRequest
+from backend.core.ad3_benchmark import (
+    AD3_COLLECTOR, AD3_VALIDATOR, AD3RunRequest, AD3Spec, approved_preflight, check_export_rights, is_bound_run,
+    registered_spec, score_retained_run, verify_reproduction,
+)
 from backend.core.benchmarks import (
     BenchmarkPromotion,
     BenchmarkRunRequest,
@@ -112,12 +125,28 @@ from backend.core.benchmarks import (
     validate_run_protocol,
     within_tolerance,
 )
+from backend.core.paired_verification_worker import PairedVerificationExecutor, PairedVerificationWorker
+from backend.core.paired_inference_results import PairedInferenceError
+from backend.core.mechanistic_bundle import export_bundle
+from backend.core.paired_plan import SubmitVerification, VerificationPlanView, VerificationSubmissionReceipt
+from backend.core.paired_inference import configured_paired_executor
 from backend.core.investigation_worker import (
     InvestigationWorker, artifact_content, investigation_artifacts, redact_investigation,
     retention_days, run_trace,
 )
 from backend.core.investigation_telemetry import export_investigation_traces
 from backend.core.intervention_experiments import InterventionPlan
+from backend.core.mechanistic_contracts import (
+    CompileMechanisticContract, MechanisticDraft, calibrate_mechanistic_policy, compile_mechanistic_draft, freeze_mechanistic_execution,
+    resolve_verified_source,
+)
+from backend.core.decision_calibration import CalibrationEvidence, CalibrationRequest, calibrate_decision
+from backend.core.mechanistic_decisions import (
+    DecisionError, MechanisticDecisionView, ReleaseSelection, SignedMechanisticDecision,
+)
+from backend.core.mechanistic_lifecycle import (
+    Action, MechanisticLifecycleError, MechanisticTransition, MechanisticVersion, build_mechanistic_event,
+)
 from backend.core.release_gate import ReleaseGateEvaluator, StratumSummary
 from backend.core.reporting import build_release_report
 from backend.core.replay import RecordedToolReplay, ReplayMiss
@@ -133,8 +162,21 @@ from backend.core.scheduler import (
     TrialResultSubmission,
 )
 from backend.core.simulator import TenantIsolationError as SimulatorTenantIsolationError
+from backend.core.source_eligibility import SourceBinding, SourceEligibilityError
 from backend.core.storage import ControlPlaneStore, PlanInputUnavailableError
+from backend.core.checkpoint_compatibility import ComparisonPreflight, ComparisonPreflightRequest, preflight_registered_pair
 from backend.core.tenancy import TenantIsolationError, assert_tenant_scope
+from backend.core.verification_subscriptions import (
+    CreateVerificationSubscription, SubscriptionRevision, UpdateVerificationSubscription, VerificationSubscription,
+    provision_subscription,
+)
+from backend.core.verification_triggers import CiTrigger, TriggerError, VerificationTriggerEvent
+from backend.core.verification_holdout import VerificationHoldoutError
+from backend.core.verification_recovery import VerificationCancellation, VerificationProgress
+from backend.core.registration_dispatch import (
+    CreateModelVersion, ModelFamilyHistory, ModelRegistrationReceipt, ModelVersionLineage, RegistrationError,
+    RegistrationEvent, VerificationRun, resolve_model_version,
+)
 from backend.schemas.entities import (
     CandidateManifest,
     CommitSha,
@@ -313,6 +355,11 @@ def _error_response(
     )
 
 
+def _source_eligibility_response(exc: SourceEligibilityError) -> JSONResponse:
+    status = 503 if exc.code in {"source_store_unavailable", "invalid_trust_registry", "source_signing_unavailable"} else 409
+    return _error_response(status, exc.code, str(exc))
+
+
 def _extract_bearer_token(authorization: str | None) -> str | None:
     if not authorization:
         return None
@@ -343,11 +390,16 @@ def create_app(
     artifact_store: ArtifactStore | None = None,
     forensics_service: ForensicsService | None = None,
     inline_investigation_worker: bool = True,
+    inline_checkpoint_comparison_worker: bool | None = None,
     investigation_trace_endpoint: str | None = None,
     require_external_interventions: bool = False,
+    automatic_registration_dispatch: bool = True,
+    paired_verification_executor: PairedVerificationExecutor | None = None,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     forensics = forensics_service or ForensicsService()
+    if inline_checkpoint_comparison_worker is None:
+        inline_checkpoint_comparison_worker = inline_investigation_worker
     @asynccontextmanager
     async def lifespan(_app):
         async def retain_artifacts():
@@ -369,6 +421,62 @@ def create_app(
                 await asyncio.to_thread(export)
                 await asyncio.sleep(5)
 
+        async def recover_registrations(stop: asyncio.Event):
+            while not stop.is_set():
+                for tenant_id, event_id in await asyncio.to_thread(store.pending_registration_events):
+                    if stop.is_set():
+                        return
+                    await asyncio.to_thread(dispatch_registration_safely, tenant_id, event_id)
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    continue
+
+        async def recover_verification_triggers(stop: asyncio.Event):
+            while not stop.is_set():
+                try:
+                    await asyncio.to_thread(store.collect_due_schedules, clock=lambda: datetime.now(timezone.utc))
+                    for tenant_id, event_id in await asyncio.to_thread(store.pending_verification_triggers):
+                        if stop.is_set():
+                            return
+                        await asyncio.to_thread(deliver_verification_trigger_safely, tenant_id, event_id)
+                except Exception:
+                    logging.getLogger(__name__).exception("Verification trigger recovery failed")
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    continue
+
+        async def run_control_worker(stop: asyncio.Event, worker):
+            while not stop.is_set():
+                try:
+                    if await asyncio.to_thread(worker.run_once):
+                        continue
+                except Exception:
+                    logging.getLogger(__name__).exception("%s iteration failed", type(worker).__name__)
+                try:
+                    await asyncio.wait_for(stop.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+
+        stop_workers = asyncio.Event()
+        control_workers = []
+        if inline_checkpoint_comparison_worker:
+            comparison_worker = CheckpointComparisonWorker(store, stopping=stop_workers.is_set)
+            control_workers.append(asyncio.create_task(run_control_worker(stop_workers, comparison_worker)))
+        if paired_verification_executor is not None:
+            worker = PairedVerificationWorker(
+                store, paired_verification_executor, clock=lambda: datetime.now(timezone.utc),
+                memory_review=mechanistic_review_in_memory, stopping=stop_workers.is_set,
+            )
+            control_workers.append(asyncio.create_task(run_control_worker(stop_workers, worker)))
+        registration_recovery = None
+        if automatic_registration_dispatch:
+            control_workers.append(asyncio.create_task(recover_verification_triggers(stop_workers)))
+        if automatic_registration_dispatch and (
+            os.environ.get("EVALS_MODEL_REGISTRY_PATH") or store.pending_registration_events(limit=1)
+        ):
+            registration_recovery = asyncio.create_task(recover_registrations(stop_workers))
         background = [asyncio.create_task(retain_artifacts())]
         if investigation_trace_endpoint:
             background.append(asyncio.create_task(export_traces()))
@@ -377,6 +485,11 @@ def create_app(
         try:
             yield
         finally:
+            stop_workers.set()
+            if registration_recovery is not None:
+                await registration_recovery
+            for task in control_workers:
+                await task
             for task in background:
                 task.cancel()
             await asyncio.gather(*background, return_exceptions=True)
@@ -689,15 +802,65 @@ def create_app(
         assert_permission(auth, Permission.CAMPAIGN_WRITE)
         return queue_investigation_run(auth, investigation_id, payload, _require_idempotency_key(request))
 
+    @app.post("/investigations/{investigation_id}/capital-reference/plans", status_code=201)
+    def save_capital_reference_plan(request: Request, investigation_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+
+        def freeze_plan(record, _):
+            if record["creator_id"] != str(auth.actor_id) or not record.get("project_id"):
+                raise PermissionError("The investigation author and an authorized project are required")
+            freeze = load_capital_freeze(auth.tenant_id, UUID(record["project_id"]))
+            if (record["target_id"] != freeze.reference.target_id or record["question"] != freeze.plan.question
+                    or record["target"]["requested_revision"] != freeze.reference.revision):
+                raise ValueError("Investigation scope differs from the frozen GPT-2 reference")
+            return freeze.plan.model_dump(mode="json")
+
+        try:
+            record = store.get_investigation(str(auth.tenant_id), str(investigation_id))
+            if record is None:
+                return _error_response(404, "not_found", "Investigation not found")
+            # Recheck the tenant and author even when the request key already has a response.
+            frozen = freeze_plan(record, None)
+            body = store.save_investigation_plan(
+                str(auth.tenant_id), str(investigation_id), key,
+                {"capital_reference_freeze": GPT2_CAPITAL_FREEZE_DIGEST, "actor_id": str(auth.actor_id)},
+                lambda _record, _payload: frozen, retention_days=evidence_retention,
+            )
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except PermissionError as exc:
+            return _error_response(403, "capital_reference_scope_denied", str(exc))
+        except IdempotencyConflictError:
+            raise
+        except ValueError as exc:
+            return _error_response(409, "capital_plan_mismatch", str(exc))
+        return JSONResponse(status_code=201, content=redact_investigation(body))
+
+    @app.post("/investigations/{investigation_id}/capital-reference/runs", status_code=202)
+    def submit_capital_reference(request: Request, investigation_id: UUID, payload: InvestigationRunRequest) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        if payload.source_run_id is not None:
+            return _error_response(409, "capital_finding_rerun_required", "Submit a capital rerun through its finding")
+        return queue_investigation_run(auth, investigation_id, payload, _require_idempotency_key(request), capital=True)
+
     def queue_investigation_run(
         auth: AuthContext, investigation_id: UUID, payload: InvestigationRunRequest | None, key: str,
-        *, benchmark: BenchmarkSpec | None = None,
+        *, benchmark: BenchmarkSpec | None = None, capital: bool = False, capital_finding: Finding | None = None,
     ) -> JSONResponse:
         tenant, investigation = str(auth.tenant_id), str(investigation_id)
         data = (
             {"benchmark_id": benchmark.id, "benchmark_version": benchmark.version}
             if benchmark else payload.model_dump(mode="json")
         )
+        if capital:
+            data.update(capital_reference_freeze=GPT2_CAPITAL_FREEZE_DIGEST, actor_id=str(auth.actor_id))
+            if capital_finding:
+                data.update(finding_id=str(capital_finding.id), finding_revision=capital_finding.revision)
 
         def new_run(record, plan, plan_version, source_run):
             operation = plan.get("operation", "behavioral")
@@ -730,13 +893,31 @@ def create_app(
                 raise ValueError("Trained checkpoints require EVALS_INVESTIGATION_WORKER=external")
             if target.model_id != record["target"]["model_id"]:
                 raise ValueError("Configured target identity changed")
-            if plan.get("runtime_fingerprint") != (target.runtime_profile or {}).get("fingerprint"):
+            if not capital and plan.get("runtime_fingerprint") != (target.runtime_profile or {}).get("fingerprint"):
                 raise ValueError("The approved runtime profile changed since the plan was frozen")
             estimate = None
             original = store.execution_plan(tenant, investigation, plan_version, plan) if (
                 target.resource_preflight or operation == "diagnostic"
             ) else plan
-            if operation == "diagnostic" and plan.get("mode") == "validation":
+            if capital:
+                if inline_investigation_worker or not record.get("project_id"):
+                    raise ValueError("The capital reference requires an external worker and an authorized project")
+                freeze = load_capital_freeze(auth.tenant_id, UUID(record["project_id"]))
+                if (compute_request_hash(original) != GPT2_CAPITAL_PLAN_DIGEST
+                        or record["target_id"] != freeze.reference.target_id
+                        or target.revision != freeze.reference.revision or target.model_id != freeze.reference.model_id):
+                    raise ValueError("The approved checkpoint or ordered capital reference plan differs from the freeze")
+                validate_capital_runtime(freeze, target.runtime_profile)
+                if capital_finding:
+                    if (not source_run or source_run["status"] != "succeeded"
+                            or source_run.get("capital_reference_freeze") != GPT2_CAPITAL_FREEZE_DIGEST
+                            or source_run.get("source_run_id") is not None
+                            or source_run.get("submitted_by") != str(capital_finding.author_id)
+                            or auth.actor_id == capital_finding.author_id):
+                        raise PermissionError("Capital reruns require an independent reviewer and the author's reference")
+                elif record["creator_id"] != str(auth.actor_id):
+                    raise PermissionError("The investigation author must submit the capital reference")
+            elif operation == "diagnostic" and plan.get("mode") == "validation":
                 binding = DiagnosticPlan.model_validate(original)
                 discovery, dataset = binding.discovery, binding.dataset
                 source, cell = load_discovery_cell(auth, investigation, str(discovery.run_id), discovery.cell_id)
@@ -751,6 +932,8 @@ def create_app(
                     raise ValueError("Validation must use its frozen source, sample, metric and control settings")
             if target.resource_preflight:
                 estimate = target.resource_preflight(original)
+                if capital:
+                    estimate = capital_reference_estimate(original, estimate)
             benchmark_snapshot = source_run.get("benchmark") if source_run else None
             if benchmark:
                 if target.model_id not in benchmark.supported_models:
@@ -778,6 +961,8 @@ def create_app(
                 "created_at": now.isoformat(), "status_url": status_url,
                 "target": snapshot, "observations": [], "operation": operation,
                 "submitted_by": str(auth.actor_id),
+                **({"capital_reference_freeze": GPT2_CAPITAL_FREEZE_DIGEST,
+                    "capital_reference_project_id": record["project_id"]} if capital else {}),
                 **({"diagnostic": diagnostic} if diagnostic is not None else {}),
                 **({"resource_estimate": estimate} if estimate is not None else {}),
                 **({"_runtime_caps": target.runtime_profile["caps"]} if target.resource_preflight else {}),
@@ -800,6 +985,10 @@ def create_app(
             return _error_response(403, "forensics_scope_denied", str(exc))
         except IdempotencyConflictError:
             raise
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
         except EvidenceError as exc:
             return _error_response(409, "investigation_evidence_unavailable", str(exc))
         except ValueError as exc:
@@ -908,14 +1097,26 @@ def create_app(
         return JSONResponse(content={"source": "synthetic", "results": run_suite()})
 
     @app.post("/benchmarks", status_code=201)
-    def register_benchmark(request: Request, payload: BenchmarkSpec) -> JSONResponse:
+    def register_benchmark(request: Request, payload: BenchmarkSpec | AD3Spec) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_WRITE)
         key = _require_idempotency_key(request)
         try:
-            spec = store.register_benchmark(str(auth.tenant_id), key, payload.model_dump(mode="json"))
+            raw = payload.model_dump(mode="json")
+            if isinstance(payload, AD3Spec):
+                identity = ["register-ad3", raw]
+                replay = store.check_or_reserve(auth.tenant_id, key, identity)
+                if replay is not None:
+                    spec = replay.body
+                else:
+                    _, scope = approved_preflight(store, auth.tenant_id, payload)
+                    spec = store.register_benchmark(str(auth.tenant_id), key, {**raw, **scope}, identity=identity)
+            else:
+                spec = store.register_benchmark(str(auth.tenant_id), key, raw)
         except IdempotencyConflictError:
             raise
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
         except ValueError as exc:
             return _error_response(409, "benchmark_conflict", str(exc))
         return JSONResponse(status_code=201, content=redact_investigation(present_benchmark(spec)))
@@ -934,18 +1135,72 @@ def create_app(
     @app.post("/benchmarks/{benchmark_id}/versions/{version}/runs", status_code=202)
     def run_benchmark(
         request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
-        payload: BenchmarkRunRequest,
+        payload: BenchmarkRunRequest | AD3RunRequest,
     ) -> JSONResponse:
         auth = _authenticate(request)
-        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        is_reproduction = isinstance(payload, AD3RunRequest) and payload.reference_run_id is not None
+        assert_permission(auth, Permission.CONTRACT_APPROVE if is_reproduction else Permission.CAMPAIGN_WRITE)
         key = _require_idempotency_key(request)
         spec = store.get_benchmark(str(auth.tenant_id), benchmark_id, version)
         if spec is None:
             return _error_response(404, "not_found", "Benchmark version not found")
+        if spec.get("collector") == AD3_COLLECTOR and isinstance(payload, AD3RunRequest):
+            return queue_ad3(auth, registered_spec(spec), payload, key)
+        if spec.get("collector") == AD3_COLLECTOR or isinstance(payload, AD3RunRequest):
+            return _error_response(409, "benchmark_conflict", "Run request does not match the registered collector")
         benchmark = BenchmarkSpec.model_validate({
             field: spec[field] for field in BenchmarkSpec.model_fields
         })
         return queue_investigation_run(auth, payload.investigation_id, None, key, benchmark=benchmark)
+
+    def queue_ad3(auth, spec: AD3Spec, payload: AD3RunRequest, key: str) -> JSONResponse:
+        identity = ["run-ad3", str(auth.actor_id), spec.digest, payload.model_dump(mode="json")]
+        previous = store.check_or_reserve(auth.tenant_id, key, identity)
+        if previous is not None:
+            receipt = previous.body
+        else:
+            try:
+                if payload.reference_run_id is not None:
+                    raw = store.checkpoint_comparison(auth.tenant_id, payload.reference_run_id)
+                    if raw is None:
+                        return _error_response(404, "not_found", "AD3 reference run not found")
+                    source = CheckpointComparisonRun.model_validate(raw)
+                    if (not is_bound_run(source, spec) or source.benchmark.source_run_id is not None
+                            or source.status != "succeeded" or source.requested_by == auth.actor_id):
+                        raise ValueError("AD3 requires a completed original run and a different reviewer")
+                frozen, _ = approved_preflight(store, auth.tenant_id, spec)
+                run = CheckpointComparisonRun(
+                    id=uuid4(), project_id=spec.comparison.project_id, requested_by=auth.actor_id,
+                    submitted_at=datetime.now(timezone.utc), preflight=frozen,
+                    benchmark=ComparisonBenchmarkBinding(version=spec.version, spec_digest=spec.digest,
+                                                         source_run_id=payload.reference_run_id),
+                )
+                receipt = store.submit_checkpoint_comparison(auth.tenant_id, key, identity, spec.comparison, run)
+            except IdempotencyConflictError:
+                raise
+            except RegistrationError as exc:
+                return _error_response(exc.status, exc.code, str(exc))
+            except ValueError as exc:
+                return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
+    @app.get("/benchmarks/AD3/versions/{version}/runs/{run_id}")
+    def get_ad3_score(request: Request, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)], run_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        saved = store.get_benchmark(str(auth.tenant_id), "AD3", version)
+        raw = store.checkpoint_comparison(auth.tenant_id, run_id)
+        if saved is None or saved.get("collector") != AD3_COLLECTOR or raw is None:
+            return _error_response(404, "not_found", "AD3 benchmark run not found")
+        spec = registered_spec(saved)
+        run = CheckpointComparisonRun.model_validate(raw)
+        if not is_bound_run(run, spec):
+            return _error_response(404, "not_found", "AD3 benchmark run not found")
+        try:
+            result, _, _ = score_retained_run(store, auth.tenant_id, spec, run)
+        except (KeyError, TypeError, ValueError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return result
 
     @app.post("/benchmarks/{benchmark_id}/versions/{version}/promote")
     def promote_benchmark(
@@ -959,6 +1214,8 @@ def create_app(
         saved = store.get_benchmark(str(auth.tenant_id), benchmark_id, version)
         if saved is None:
             return _error_response(404, "not_found", "Benchmark version not found")
+        if saved.get("collector") == AD3_COLLECTOR:
+            return promote_ad3(auth, saved, data, key)
         spec = BenchmarkSpec.model_validate({field: saved[field] for field in BenchmarkSpec.model_fields})
 
         def verify(reference, reproduction):
@@ -1003,6 +1260,35 @@ def create_app(
         except PermissionError as exc:
             return _error_response(403, "forensics_scope_denied", str(exc))
         except (ValueError, ArtifactNotFoundError, EvidenceTamperError, ArtifactUnavailableError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(content=redact_investigation(present_benchmark(promoted)))
+
+    def promote_ad3(auth, saved, data: dict, key: str) -> JSONResponse:
+        spec = registered_spec(saved)
+        review = {**data, "reviewed_by": str(auth.actor_id)}
+
+        def verify(reference, reproduction):
+            original, repeat, maximum_error = verify_reproduction(
+                store, auth.tenant_id, spec, reference, reproduction, auth.actor_id,
+            )
+            return {
+                **review, "decision": "qualified", "reviewed_at": datetime.now(timezone.utc).isoformat(),
+                "validator": AD3_VALIDATOR, "spec_digest": spec.digest, "absolute_tolerance": spec.absolute_tolerance,
+                "maximum_absolute_error": maximum_error, "reference_result": original, "reproduction_result": repeat,
+            }
+
+        try:
+            promoted = store.promote_benchmark(
+                str(auth.tenant_id), "AD3", spec.version, key, review, verify,
+                load_run=lambda run_id: store.checkpoint_comparison(auth.tenant_id, UUID(run_id)),
+            )
+        except IdempotencyConflictError:
+            raise
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except KeyError:
+            return _error_response(404, "not_found", "AD3 run or retained evidence not found")
+        except (TypeError, ValueError) as exc:
             return _error_response(409, "benchmark_conflict", str(exc))
         return JSONResponse(content=redact_investigation(present_benchmark(promoted)))
 
@@ -1058,7 +1344,9 @@ def create_app(
         return sorted(states - {"available"})
 
     @app.get("/investigations/{investigation_id}/runs/{run_id}")
-    def investigation_run(request: Request, investigation_id: UUID, run_id: UUID) -> JSONResponse:
+    def investigation_run(
+        request: Request, investigation_id: UUID, run_id: UUID, include_epistemic_status: bool = False,
+    ) -> JSONResponse:
         auth, run = load_inspection(request, investigation_id, run_id)
         if run is None:
             return _error_response(404, "not_found", "Investigation run not found")
@@ -1087,6 +1375,8 @@ def create_app(
         if "artifacts" in run:
             run["artifacts"] = visible_artifacts
         assessment = assess_evidence(run, lambda ref: artifacts_by_id[ref["id"]])
+        if not include_epistemic_status:
+            assessment.pop("epistemic_status", None)
         if diagnostic := run.get("diagnostic"):
             if run.get("source_run_id"):
                 source = store.get_investigation_run(str(auth.tenant_id), str(investigation_id), run["source_run_id"])
@@ -1837,6 +2127,7 @@ def create_app(
         format: Literal["json", "zip"] = "json",
         run_id: UUID | None = None,
         include_raw: bool = False,
+        include_epistemic_status: bool = False,
     ) -> Response:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_READ)
@@ -1910,9 +2201,17 @@ def create_app(
                     target = forensics.comparison_target(auth.tenant_id, snapshot["target_id"], snapshot["access_mode"],
                                                          plan.get("requested_signals", []))
                 metadata = target.plan_metadata(run.get("operation", "behavioral"))
+                runtime_matches = (target.runtime_profile or {}).get("fingerprint") == plan.get("runtime_fingerprint")
+                if run.get("capital_reference_freeze") == GPT2_CAPITAL_FREEZE_DIGEST and record.get("project_id"):
+                    try:
+                        freeze = load_capital_freeze(auth.tenant_id, UUID(record["project_id"]))
+                        validate_capital_runtime(freeze, target.runtime_profile)
+                        runtime_matches = True
+                    except (SourceEligibilityError, RegistrationError):
+                        runtime_matches = False
                 if ((target.model_id, target.revision) != (snapshot["model_id"], snapshot["requested_revision"])
                         or target.gray_box_configuration != run.get("_collector_configuration")
-                        or (target.runtime_profile or {}).get("fingerprint") != plan.get("runtime_fingerprint")
+                        or not runtime_matches
                         or any(metadata[key] != plan[key]
                                for key in ("tokenizer_version", "model_config_version", "adapter_version", "generation_settings")
                                if plan.get(key) is not None)):
@@ -1932,6 +2231,9 @@ def create_app(
                             reviews.append(view)
 
         assessment = assess_evidence(run, lambda ref: checked[ref["id"]])
+        # Project the requested view before hashing and signing the bundle manifest.
+        if not include_epistemic_status:
+            assessment.pop("epistemic_status", None)
         if run and not any(obs.get("observed_revision") for obs in (
             run["observations"] + assessment["measurements"]
         )) and run["target"].get("requested_revision"):
@@ -2034,7 +2336,7 @@ def create_app(
             if reviews:
                 latest = reviews[-1]
                 result["reviewer_id"] = str(latest.reviewer_id)
-                if latest.disposition == "agree" and finding.interpretation == "supported":
+                if latest.is_current_agreement(datetime.now(timezone.utc)) and finding.interpretation == "supported":
                     result["validation_status"] = "validated"
         return redact_investigation(result)
 
@@ -2057,7 +2359,19 @@ def create_app(
             run = runs[claim.run_id]
             if claim.diagnostic_cells:
                 result = resolve_diagnostic_claim(finding, claim, run, read_artifact, validating=validating)
-                if source := result.get("discovery"):
+                if run and run.get("capital_reference_freeze") == GPT2_CAPITAL_FREEZE_DIGEST:
+                    try:
+                        freeze = load_capital_freeze(finding.tenant_id, finding.project_id)
+                        if compute_request_hash(run["plan"]) != GPT2_CAPITAL_PLAN_DIGEST:
+                            raise ValueError("Capital discovery plan differs")
+                        result["discovery"] = {**freeze.provenance(), "availability": "available", "run_url": None}
+                    except (RegistrationError, ValueError):
+                        if validating:
+                            raise FindingEvidenceError("The pinned local discovery evidence is unavailable") from None
+                        result["discovery"] = {**result["discovery"], "availability": "unavailable", "run_url": None}
+                        result["evidence_assessment"]["level"] = None
+                        result["evidence_assessment"]["reasons"].append("The pinned local discovery evidence is unavailable.")
+                elif source := result.get("discovery"):
                     source_run = store.get_investigation_run(str(finding.tenant_id), str(finding.investigation_id), source["run_id"])
                     source_result = next((row for row in (source_run or {}).get("diagnostic", {}).get("results", [])
                                           if row["cell_id"] == source["cell_id"]), {})
@@ -2234,10 +2548,10 @@ def create_app(
         except FindingEvidenceError as exc:
             return _error_response(409, "invalid_finding_evidence", str(exc))
         reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-        if reviews and reviews[-1].disposition == "agree" and reviews[-1].comparison_run_ids:
+        now = datetime.now(timezone.utc)
+        if reviews and reviews[-1].is_current_agreement(now) and reviews[-1].comparison_run_ids:
             review = reviews[-1]
             tenant, investigation = str(auth.tenant_id), str(finding.investigation_id)
-            now = datetime.now(timezone.utc)
             for claim in claims:
                 assessment = claim["evidence_assessment"]
                 if assessment["level"] is None or assessment["reasons"]:
@@ -2318,10 +2632,77 @@ def create_app(
         claim = next((item for item in finding.claims if item.run_id == payload.run_id), None) if finding else None
         if finding is None or finding.investigation_id is None or claim is None:
             return _error_response(404, "not_found", "Finding source run not found")
+        source = store.get_investigation_run(str(auth.tenant_id), str(finding.investigation_id), str(claim.run_id))
+        capital = bool(source and source.get("capital_reference_freeze") == GPT2_CAPITAL_FREEZE_DIGEST)
+        if capital:
+            assert_permission(auth, Permission.CONTRACT_APPROVE)
+            if finding.author_id == auth.actor_id:
+                return _error_response(403, "finding_self_review", "An independent reviewer must submit the capital rerun")
         return queue_investigation_run(
             auth, finding.investigation_id,
             InvestigationRunRequest(plan_version=claim.plan_version, source_run_id=claim.run_id), key,
+            capital=capital, capital_finding=finding if capital else None,
         )
+
+    @app.get("/v1/findings/{finding_id}/revisions/{revision}/capital-source")
+    def download_capital_source(request: Request, finding_id: UUID, revision: int) -> Response:
+        auth = _authenticate(request)
+        if auth.role != Role.ADMIN:
+            return _error_response(403, "source_signer_required", "An independent source operator is required")
+        history = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
+        finding = history[-1] if history else None
+        if finding is None or finding.revision != revision or not finding.project_id or not finding.investigation_id:
+            return _error_response(404, "not_found", "Current capital finding revision not found")
+        if (finding.claim_kind != "mechanism_hypothesis" or finding.interpretation != "supported"
+                or finding.access_mode != "white_box"):
+            return _error_response(409, "ineligible_finding", "A supported capital finding is required")
+        reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding_id, revision=revision)
+        review = reviews[-1] if reviews else None
+        now = datetime.now(timezone.utc)
+        if (review is None or review.expires_at is None or not review.is_current_agreement(now)
+                or review.created_at > now or review.reviewer_id == finding.author_id):
+            return _error_response(409, "review_not_current", "A current independent agreement with expiry is required")
+        if auth.actor_id in {finding.author_id, review.reviewer_id}:
+            return _error_response(403, "source_signer_required", "A separate operator must sign the reviewed source")
+
+        tenant, identifier = str(auth.tenant_id), str(finding.investigation_id)
+        sources = {claim.run_id for claim in finding.claims if claim.diagnostic_cells}
+        if len(sources) != 1 or any(not claim.diagnostic_cells for claim in finding.claims):
+            return _error_response(409, "capital_run_unavailable", "The finding must cite one capital reference")
+        investigation = store.get_investigation(tenant, identifier)
+        reference = store.get_investigation_run(tenant, identifier, str(next(iter(sources))))
+        if not investigation or not reference:
+            return _error_response(409, "capital_run_unavailable", "The authenticated reference is unavailable")
+
+        def read_artifact(ref):
+            return retained_artifact(auth.tenant_id, ref, now)
+
+        try:
+            finding_evidence(finding, validating=True)
+            freeze = load_capital_freeze(auth.tenant_id, finding.project_id)
+            reruns = [store.get_investigation_run(tenant, identifier, str(identifier_))
+                      for identifier_ in review.comparison_run_ids]
+            rerun = next((run for run in reruns if run
+                          and run.get("submitted_by") == str(review.reviewer_id)
+                          and compare_diagnostic_runs(reference, run, read_artifact)["status"] == "reproduced"), None)
+            archive, digest = export_capital_source(
+                finding, review, investigation, reference, rerun, freeze, read_artifact, now=now, signer_id=auth.actor_id,
+            )
+            current_revisions = findings.history(tenant_id=auth.tenant_id, finding_id=finding_id)
+            current_reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding_id, revision=revision)
+            if (current_revisions[-1].revision != revision or not current_reviews or current_reviews[-1] != review
+                    or not review.is_current_agreement(datetime.now(timezone.utc))):
+                return _error_response(409, "review_not_current", "The finding agreement changed during export")
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except FindingEvidenceError as exc:
+            return _error_response(409, "invalid_finding_evidence", str(exc))
+        return Response(archive, media_type="application/zip", headers={
+            "Content-Disposition": 'attachment; filename="gpt2-capital-source.zip"',
+            "Cache-Control": "no-store", "X-Source-Manifest-Digest": digest,
+        })
 
     @app.post("/findings/{finding_id}/contracts", status_code=201)
     async def draft_finding_contract(finding_id: UUID, request: Request) -> JSONResponse:
@@ -2356,7 +2737,10 @@ def create_app(
             if payload.finding_revision is None:
                 return _error_response(422, "finding_revision_required", "Select the exact finding revision")
             reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-            if not reviews or reviews[-1].disposition != "agree" or finding.interpretation != "supported":
+            now = datetime.now(timezone.utc)
+            if reviews and reviews[-1].expires_at is not None and reviews[-1].is_expired(now):
+                return _error_response(409, "finding_review_expired", "The selected revision's agreement expired")
+            if not reviews or not reviews[-1].is_current_agreement(now) or finding.interpretation != "supported":
                 return _error_response(409, "finding_unvalidated", "The selected revision requires independent agreement")
             project = store.get_project(payload.project_id)
             if project is None or project.tenant_id != auth.tenant_id:
@@ -2381,6 +2765,544 @@ def create_app(
         )
         body = store.save_finding_contract(auth.tenant_id, key, raw, draft)
         return JSONResponse(status_code=201, content=body)
+
+    @app.post("/v1/findings/{finding_id}/revisions/{revision}/mechanistic-contracts",
+              status_code=201, response_model=MechanisticDraft)
+    def compile_finding_contract(
+        request: Request, finding_id: UUID, revision: int, payload: CompileMechanisticContract,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        finding = finding_revision(auth, finding_id, revision)
+        project = store.get_project(finding.project_id) if finding and finding.project_id else None
+        if finding is None or project is None or project.tenant_id != auth.tenant_id:
+            return _error_response(404, "not_found", "Finding revision not found")
+        if (finding.claim_kind != "mechanism_hypothesis" or finding.interpretation != "supported"
+                or finding.access_mode != "white_box" or not finding.investigation_id or not finding.author_id):
+            return _error_response(409, "ineligible_finding", "A supported intervention finding is required")
+
+        raw = {"operation": "compile_mechanistic_contract", "actor_id": str(auth.actor_id),
+               "finding_id": str(finding_id), "revision": revision, **payload.model_dump(mode="json")}
+        cached = store.check_or_reserve(auth.tenant_id, key, raw)
+        if cached is not None:
+            return JSONResponse(status_code=cached.status_code, content=cached.body)
+
+        now = datetime.now(timezone.utc)
+        reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding_id, revision=revision)
+        latest = reviews[-1] if reviews else None
+        if latest is not None and latest.is_expired(now):
+            return _error_response(409, "review_expired", "The source agreement expired")
+        if (latest is None or not latest.is_current_agreement(now) or latest.expires_at is None
+                or latest.reviewer_id == finding.author_id or not latest.comparison_run_ids):
+            return _error_response(409, "review_not_current", "A timed independent agreement and linked rerun are required")
+        binding = SourceBinding(
+            tenant_id=auth.tenant_id, project_id=project.id, finding_id=finding_id,
+            finding_revision=revision, review_id=latest.id,
+        )
+        try:
+            verified = resolve_verified_source(binding, now=now)
+            calibration = calibrate_mechanistic_policy(payload.policy, verified.plan)
+
+            def compile_version(identifier, version, current_review):
+                execution = None if payload.reference_version_id is None else freeze_mechanistic_execution(
+                    store, binding, verified, payload.reference_version_id,
+                )
+                return compile_mechanistic_draft(
+                    identifier=identifier, version=version, request=payload, finding=finding, review=current_review,
+                    verified=verified, execution=execution, calibration=calibration,
+                    actor_id=auth.actor_id, now=datetime.now(timezone.utc),
+                )
+
+            body = store.save_mechanistic_draft(
+                binding=binding, slug=payload.contract_slug, key=key, request=raw, compile_draft=compile_version,
+                memory_review=mechanistic_review_in_memory,
+            )
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        return JSONResponse(status_code=201, content=body)
+
+    @app.get("/v1/mechanistic-contracts/{contract_id}/versions/{version}", response_model=MechanisticVersion)
+    def get_mechanistic_version(request: Request, contract_id: UUID, version: int) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        record = store.mechanistic_version(auth.tenant_id, contract_id, version)
+        if record is None:
+            return _error_response(404, "not_found", "Mechanistic contract version not found")
+        return JSONResponse(content=record)
+
+    def mechanistic_review_in_memory(binding: SourceBinding):
+        reviews = findings.reviews(
+            tenant_id=binding.tenant_id, finding_id=binding.finding_id, revision=binding.finding_revision,
+        )
+        return reviews[-1] if reviews else None
+
+    @app.post("/v1/mechanistic-contracts/{contract_id}/versions/{version}/{action}", response_model=MechanisticVersion)
+    def transition_mechanistic_contract(
+        request: Request, contract_id: UUID, version: int, action: Action, payload: MechanisticTransition,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        permission = Permission.CONTRACT_WRITE if action == "review" else Permission.CONTRACT_APPROVE
+        assert_permission(auth, permission)
+        key = _require_idempotency_key(request)
+        raw = {"operation": "transition_mechanistic_contract", "actor_id": str(auth.actor_id),
+               "contract_id": str(contract_id), "version": version, "action": action,
+               "expected_digest": payload.expected_digest}
+
+        def event(draft, events, latest_review):
+            def check_execution(source):
+                if draft.execution is not None and freeze_mechanistic_execution(
+                    store, draft.source.binding, source, draft.execution.reference.model_version_id,
+                ) != draft.execution:
+                    raise MechanisticLifecycleError("reference_profile_changed", "The current reference differs from the frozen execution")
+
+            return build_mechanistic_event(
+                draft, events, action=action, expected_digest=payload.expected_digest, actor_id=auth.actor_id,
+                latest_review=latest_review, clock=lambda: datetime.now(timezone.utc),
+                check_execution=check_execution,
+            )
+
+        try:
+            body = store.transition_mechanistic_version(
+                tenant_id=auth.tenant_id, contract_id=contract_id, version=version, action=action,
+                key=key, request=raw, build_event=event, memory_review=mechanistic_review_in_memory,
+            )
+        except MechanisticLifecycleError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        return JSONResponse(content=body)
+
+    @app.post("/v1/subscriptions", status_code=201, response_model=VerificationSubscription)
+    def create_verification_subscription(request: Request, payload: CreateVerificationSubscription) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        key = _require_idempotency_key(request)
+        raw = {"operation": "create_verification_subscription", "actor_id": str(auth.actor_id),
+               **payload.model_dump(mode="json")}
+
+        def build(draft, events, latest_review):
+            return provision_subscription(
+                payload, draft, events, latest_review, actor_id=auth.actor_id,
+                clock=lambda: datetime.now(timezone.utc),
+            )
+
+        try:
+            body = store.save_verification_subscription(
+                tenant_id=auth.tenant_id, selection=payload, key=key, request=raw,
+                build_subscription=build, memory_review=mechanistic_review_in_memory,
+            )
+        except MechanisticLifecycleError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        return JSONResponse(status_code=201, content=body, headers={"Location": f"/v1/subscriptions/{body['id']}"})
+
+    @app.get("/v1/subscriptions/{subscription_id}", response_model=VerificationSubscription)
+    def get_verification_subscription(request: Request, subscription_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        subscription = store.verification_subscription(auth.tenant_id, subscription_id)
+        if subscription is None:
+            return _error_response(404, "not_found", "Subscription not found")
+        return JSONResponse(content=subscription)
+
+    @app.patch("/v1/subscriptions/{subscription_id}", response_model=VerificationSubscription)
+    def update_verification_subscription(request: Request, subscription_id: UUID, payload: UpdateVerificationSubscription):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        try:
+            return store.update_verification_subscription(
+                auth.tenant_id, subscription_id, auth.actor_id, payload, _require_idempotency_key(request),
+                clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+            )
+        except (TriggerError, MechanisticLifecycleError) as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+
+    @app.get("/v1/subscriptions/{subscription_id}/history", response_model=list[SubscriptionRevision])
+    def verification_subscription_history(request: Request, subscription_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        try:
+            return JSONResponse(content=store.verification_subscription_history(auth.tenant_id, subscription_id))
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+
+    @app.get("/v1/subscriptions/{subscription_id}/slots", response_model=list[VerificationTriggerEvent])
+    def verification_schedule_history(request: Request, subscription_id: UUID, limit: Annotated[int, Query(ge=1, le=200)] = 100):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        try:
+            return JSONResponse(content=store.verification_schedule_history(auth.tenant_id, subscription_id, limit=limit))
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+
+    @app.post("/v1/subscriptions/{subscription_id}/schedule/dispatch", response_model=VerificationTriggerEvent | None)
+    def dispatch_verification_schedule(request: Request, subscription_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        try:
+            return JSONResponse(content=store.schedule_subscription(
+                auth.tenant_id, subscription_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+            ))
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+
+    def deliver_verification_trigger(tenant_id, event_id):
+        return store.deliver_verification_trigger(
+            tenant_id, event_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+        )
+
+    def deliver_verification_trigger_safely(tenant_id, event_id):
+        try:
+            deliver_verification_trigger(tenant_id, event_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Verification trigger remains pending")
+
+    @app.post("/v1/ci-verifications", status_code=202)
+    def submit_ci_verification(request: Request, payload: CiTrigger, background_tasks: BackgroundTasks):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        try:
+            receipt = store.submit_ci_verification(
+                auth.tenant_id, auth.actor_id, payload, _require_idempotency_key(request),
+                clock=lambda: datetime.now(timezone.utc),
+            )
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        if automatic_registration_dispatch:
+            background_tasks.add_task(deliver_verification_trigger_safely, auth.tenant_id, UUID(receipt["event_id"]))
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
+    @app.get("/v1/verification-trigger-events/{event_id}", response_model=VerificationTriggerEvent)
+    def get_verification_trigger_event(request: Request, event_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        event = store.verification_trigger_event(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Verification trigger not found")
+        return JSONResponse(content=event)
+
+    @app.post("/v1/verification-trigger-events/{event_id}/dispatch", response_model=VerificationTriggerEvent)
+    def redeliver_verification_trigger(request: Request, event_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        event = deliver_verification_trigger(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Verification trigger not found")
+        return JSONResponse(content=event)
+
+    def dispatch_registration(tenant_id: UUID, event_id: UUID) -> dict | None:
+        return store.dispatch_registration_event(
+            tenant_id, event_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+        )
+
+    def dispatch_registration_safely(tenant_id: UUID, event_id: UUID) -> None:
+        try:
+            dispatch_registration(tenant_id, event_id)
+        except Exception:
+            logging.getLogger(__name__).exception("Registration dispatch failed. The outbox event remains pending.")
+
+    @app.post("/v1/model-versions", status_code=202, response_model=ModelRegistrationReceipt)
+    def register_model_version(
+        request: Request, payload: CreateModelVersion, background_tasks: BackgroundTasks,
+    ) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CANDIDATE_WRITE)
+        key = _require_idempotency_key(request)
+        project = store.get_project(payload.project_id)
+        if project is None or project.tenant_id != auth.tenant_id:
+            return _error_response(404, "not_found", "Project not found")
+        raw = {
+            "operation": "register_model_version", "actor_id": str(auth.actor_id),
+            **payload.model_dump(mode="json", exclude_none=True),
+        }
+        try:
+            receipt = store.register_model_version(
+                tenant_id=auth.tenant_id, key=key, request=raw, parents=payload.parents,
+                build=lambda: resolve_model_version(
+                    payload, tenant_id=auth.tenant_id, actor_id=auth.actor_id, now=datetime.now(timezone.utc),
+                ),
+            )
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        if automatic_registration_dispatch:
+            background_tasks.add_task(dispatch_registration_safely, auth.tenant_id, UUID(receipt["event_id"]))
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
+    @app.post("/v1/checkpoint-comparisons/preflight", response_model=ComparisonPreflight)
+    def preflight_checkpoint_comparison(request: Request, payload: ComparisonPreflightRequest):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        try:
+            return preflight_registered_pair(store, auth.tenant_id, payload)
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+
+    @app.post("/v1/checkpoint-comparisons", status_code=202, response_model=ComparisonReceipt)
+    def submit_checkpoint_comparison(request: Request, payload: ComparisonPreflightRequest):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        identity = ["submit-checkpoint-comparison", str(auth.actor_id), payload.model_dump(mode="json")]
+        previous = store.check_or_reserve(auth.tenant_id, key, identity)
+        if previous is None:
+            try:
+                frozen = preflight_registered_pair(store, auth.tenant_id, payload)
+            except RegistrationError as exc:
+                return _error_response(exc.status, exc.code, str(exc))
+            run = CheckpointComparisonRun(
+                id=uuid4(), project_id=payload.project_id, requested_by=auth.actor_id,
+                submitted_at=datetime.now(timezone.utc), preflight=frozen,
+            )
+            receipt = store.submit_checkpoint_comparison(auth.tenant_id, key, identity, payload, run)
+        else:
+            receipt = previous.body
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
+    @app.get("/v1/checkpoint-comparisons/{run_id}", response_model=CheckpointComparisonRun)
+    def get_checkpoint_comparison(request: Request, run_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        run = store.checkpoint_comparison(auth.tenant_id, run_id)
+        return run if run is not None else _error_response(404, "not_found", "Checkpoint comparison not found")
+
+    @app.get("/v1/checkpoint-comparisons/{run_id}/results", response_model=ComparisonRowsPage)
+    def get_checkpoint_comparison_results(
+        request: Request, run_id: UUID, after: Annotated[int, Query(ge=-1)] = -1,
+        limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    ):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        run = store.checkpoint_comparison(auth.tenant_id, run_id)
+        if run is None:
+            return _error_response(404, "not_found", "Checkpoint comparison not found")
+        if run.get("benchmark"):
+            assert_permission(auth, Permission.TENSOR_EXPORT)
+            try:
+                check_export_rights(store, auth.tenant_id, run)
+            except (PermissionError, RegistrationError):
+                return _error_response(403, "forensics_scope_denied", "AD3 tensor export rights are unavailable")
+        rows = store.checkpoint_comparison_rows(auth.tenant_id, run_id, after=after, limit=limit + 1)
+        return {"run_id": run_id, "rows": rows[:limit], "next_after": rows[limit - 1]["ordinal"] if len(rows) > limit else None}
+
+    @app.get("/v1/model-versions/{version_id}", response_model=ModelVersionLineage)
+    def get_model_version_lineage(request: Request, version_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        version = store.model_version_lineage(auth.tenant_id, version_id)
+        return version if version is not None else _error_response(404, "not_found", "Model version not found")
+
+    @app.get("/v1/model-versions/{version_id}/capability-proofs")
+    def get_model_capability_proofs(request: Request, version_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        if store.model_version_lineage(auth.tenant_id, version_id) is None:
+            return _error_response(404, "not_found", "Model version not found")
+        return store.model_capability_proofs(auth.tenant_id, version_id)
+
+    @app.get("/v1/model-versions/{version_id}/capability-status")
+    def get_model_capability_status(request: Request, version_id: UUID):
+        from backend.core.capability_probes import operation_is_approved
+        from backend.core.registration_dispatch import operator_checkpoint_registry, resolve_registration_entry
+
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        version = store.model_version_lineage(auth.tenant_id, version_id)
+        if version is None:
+            return _error_response(404, "not_found", "Model version not found")
+        proofs = store.model_capability_proofs(auth.tenant_id, version_id)
+        approved = None
+        reason = None
+        try:
+            entries = operator_checkpoint_registry()
+            approved = next((item for item in entries if item.tenant_id == version.tenant_id
+                             and item.target_id == version.target_id), None)
+            resolve_registration_entry(version, entries=entries)
+        except RegistrationError as exc:
+            reason = exc.code
+        by_operation = {proof.operation: proof for proof in proofs}
+        operations = sorted(set(by_operation) | (approved.operations if approved else set()))
+        event = store.model_registration_event(auth.tenant_id, version_id)
+        statuses = []
+        for operation in operations:
+            proof = by_operation.get(operation)
+            if reason == "approved_checkpoint_not_found" or (approved and not operation_is_approved(approved, operation)):
+                status = "revoked" if proof and proof.status == "eligible" else "unavailable"
+                why = "checkpoint_rights_unavailable"
+            elif reason:
+                status, why = "unavailable", reason
+            elif proof:
+                status, why = proof.status, proof.reason
+            elif event and event["status"] == "completed":
+                status, why = "unavailable", event["checkpoint_error"] or "capability_proof_missing"
+            else:
+                status, why = ("probing" if event and event["probing"] else "registered"), None
+            statuses.append({"operation": operation, "state": status, "reason": why,
+                             "proof_id": proof.id if proof else None})
+        return statuses
+
+    @app.get("/v1/projects/{project_id}/model-families/{family_id}", response_model=ModelFamilyHistory)
+    def get_model_family_history(request: Request, project_id: UUID, family_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        family = store.model_family_history(auth.tenant_id, project_id, family_id)
+        return family if family is not None else _error_response(404, "not_found", "Model family not found")
+
+    @app.get("/v1/registration-events/{event_id}", response_model=RegistrationEvent)
+    def get_registration_event(request: Request, event_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.PROJECT_READ)
+        event = store.registration_event(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Registration event not found")
+        return JSONResponse(content=event)
+
+    @app.post("/v1/registration-events/{event_id}/dispatch", response_model=RegistrationEvent)
+    def redeliver_registration_event(request: Request, event_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CANDIDATE_WRITE)
+        event = dispatch_registration(auth.tenant_id, event_id)
+        if event is None:
+            return _error_response(404, "not_found", "Registration event not found")
+        return JSONResponse(content=event)
+
+    def _submit_verification(auth: AuthContext, payload: SubmitVerification, key: str) -> JSONResponse:
+        try:
+            receipt = store.submit_manual_verification(
+                auth.tenant_id, auth.actor_id, payload, key,
+                clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+            )
+        except (MechanisticLifecycleError, RegistrationError) as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        except VerificationHoldoutError as exc:
+            return _error_response(409, exc.code, str(exc))
+        return JSONResponse(content=receipt, status_code=202, headers={"Location": receipt["status_url"]})
+
+    @app.post("/v1/verifications", status_code=202, response_model=VerificationSubmissionReceipt)
+    def submit_verification(request: Request, payload: SubmitVerification) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        return _submit_verification(auth, payload, _require_idempotency_key(request))
+
+    @app.post("/v1/verifications/{run_id}/rerun", status_code=202, response_model=VerificationSubmissionReceipt)
+    def rerun_verification(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        key = _require_idempotency_key(request)
+        previous = store.verification_run(auth.tenant_id, run_id)
+        if previous is None:
+            return _error_response(404, "verification_not_found", "Original verification run not found")
+        payload = SubmitVerification(
+            contract_id=previous["contract_id"], contract_version=previous["contract_version"],
+            contract_digest=previous["contract_digest"], candidate_version_id=previous["model_version_id"], rerun_of=run_id,
+        )
+        return _submit_verification(auth, payload, key)
+
+    @app.get("/v1/verifications/{run_id}/plan", response_model=VerificationPlanView)
+    def get_verification_plan(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        try:
+            view = store.verification_plan(auth.tenant_id, run_id)
+        except PairedInferenceError as exc:
+            return _error_response(409, exc.code, str(exc))
+        if view is None:
+            return _error_response(404, "not_found", "Verification plan not found")
+        return JSONResponse(content=view.model_dump(mode="json"))
+
+    @app.post("/v1/verifications/{run_id}/cancel", response_model=VerificationCancellation)
+    def cancel_verification(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        try:
+            body = store.cancel_verification(
+                auth.tenant_id, run_id, auth.actor_id, _require_idempotency_key(request), now=datetime.now(timezone.utc),
+            )
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        return JSONResponse(content=body)
+
+    @app.get("/v1/verifications/{run_id}/progress", response_model=VerificationProgress)
+    def get_verification_progress(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        try:
+            view = store.verification_progress(auth.tenant_id, run_id)
+        except PairedInferenceError as exc:
+            return _error_response(409, exc.code, str(exc))
+        if view is None:
+            return _error_response(404, "not_found", "Verification run not found")
+        return JSONResponse(content=view.model_dump(mode="json"))
+
+    @app.get("/v1/verifications/{run_id}", response_model=VerificationRun)
+    def get_verification_run(request: Request, run_id: UUID) -> JSONResponse:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        run = store.verification_run(auth.tenant_id, run_id)
+        if run is None:
+            return _error_response(404, "not_found", "Verification run not found")
+        return JSONResponse(content=run)
+
+    @app.post("/v1/mechanistic-calibrations", response_model=CalibrationEvidence)
+    def preview_mechanistic_calibration(request: Request, payload: CalibrationRequest):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_WRITE)
+        return calibrate_decision(payload)
+
+    @app.post("/v1/release-decisions", status_code=201, response_model=SignedMechanisticDecision)
+    def publish_mechanistic_release(request: Request, payload: ReleaseSelection):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_APPROVE)
+        try:
+            signed = store.publish_mechanistic_release(
+                auth.tenant_id, auth.actor_id, payload, _require_idempotency_key(request),
+                clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+            )
+        except DecisionError as exc:
+            return _error_response(exc.status, exc.code, "The mechanistic release report could not be published")
+        return JSONResponse(status_code=201, content=signed, headers={
+            "Location": f"/v1/release-decisions/{signed['report']['id']}",
+        })
+
+    @app.get("/v1/release-decisions/{decision_id}", response_model=MechanisticDecisionView)
+    def read_mechanistic_release(request: Request, decision_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        view = store.mechanistic_release(
+            auth.tenant_id, decision_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+        )
+        if view is None:
+            return _error_response(404, "not_found", "Mechanistic release decision not found")
+        return view
+
+    @app.get("/v1/release-decisions/{decision_id}/bundle")
+    def download_mechanistic_release(request: Request, decision_id: UUID) -> Response:
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        try:
+            data = export_bundle(
+                store, auth.tenant_id, decision_id, clock=lambda: datetime.now(timezone.utc),
+                memory_review=mechanistic_review_in_memory,
+            )
+        except SourceEligibilityError as exc:
+            return _source_eligibility_response(exc)
+        except (DecisionError, PairedInferenceError, MechanisticLifecycleError) as exc:
+            return _error_response(getattr(exc, "status", 409), exc.code, "Release evidence could not be exported")
+        return Response(content=data, media_type="application/json", headers={
+            "Content-Disposition": f'attachment; filename="mechanistic-release-{decision_id}.json"',
+            "Cache-Control": "no-store",
+        })
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:
@@ -2526,6 +3448,11 @@ def create_app(
 
         assert_tenant_scope(auth.to_tenant_context(), contract.tenant_id)
 
+        if source := contract.finding_source:
+            reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=source.finding_id, revision=source.revision)
+            bound_review = next((review for review in reviews if review.id == source.review_id), None)
+            if bound_review and bound_review.expires_at is not None and bound_review.is_expired(datetime.now(timezone.utc)):
+                return _error_response(409, "finding_review_expired", "The contract's source agreement expired")
         approved = approve_contract(contract, reviewer_id=auth.actor_id)
         store.save_contract(approved)
         body = approved.model_dump(mode="json")
@@ -2899,7 +3826,8 @@ def create_app(
             finding = finding_revision(auth, source.finding_id, source.revision)
             if finding:
                 reviews = findings.reviews(tenant_id=auth.tenant_id, finding_id=finding.id, revision=finding.revision)
-                if reviews and reviews[-1].id == source.review_id and reviews[-1].disposition == "agree":
+                if (reviews and reviews[-1].id == source.review_id
+                        and reviews[-1].is_current_agreement(datetime.now(timezone.utc))):
                     try:
                         finding_evidence(finding, validating=True)
                     except FindingEvidenceError:
@@ -3091,6 +4019,8 @@ def get_app() -> FastAPI:
         db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"),
         forensics_service=configured_forensics(),
         inline_investigation_worker=os.environ.get("EVALS_INVESTIGATION_WORKER", "inline") != "external",
+        inline_checkpoint_comparison_worker=True,
         investigation_trace_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         require_external_interventions=True,
+        paired_verification_executor=configured_paired_executor(),
     )

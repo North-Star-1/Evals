@@ -120,6 +120,8 @@ export function mountFindings(notice, showRun, openContract) {
     share.search = new URLSearchParams({ finding: finding.id, revision: String(finding.revision) });
     share.hash = "investigations";
     $("share-finding").href = share.href;
+    $("open-reference-finding").href = share.pathname + share.search + "#reference";
+    $("open-reference-finding").hidden = finding.claim_kind !== "mechanism_hypothesis";
     const panel = $("finding-evidence");
     panel.replaceChildren(node("h3", finding.hypothesis),
       node("p", `Revision ${finding.revision} · Author ${finding.author_id} · Target ${finding.target_version}`),

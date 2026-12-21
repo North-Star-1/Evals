@@ -10,7 +10,7 @@ import threading
 from typing import Annotated, Any, Callable, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, model_serializer
+from pydantic import AwareDatetime, Field, model_serializer, model_validator
 from backend.core.idempotency import IdempotencyConflictError, compute_request_hash
 
 from backend.core.tenancy import TenantIsolationError
@@ -21,6 +21,7 @@ from backend.schemas.entities import Finding, SafeRef, Sha256Digest, StrictModel
 class FindingReviewRequest(StrictModel):
     disposition: Literal["agree", "disagree", "expired"]
     rationale: Annotated[str, Field(min_length=1, max_length=4096)]
+    expires_at: AwareDatetime | None = None
 
 
 class FindingReview(FindingReviewRequest):
@@ -31,11 +32,27 @@ class FindingReview(FindingReviewRequest):
     created_at: datetime
     comparison_run_ids: list[UUID] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def validate_expiry(self):
+        if self.expires_at is not None and (
+            self.disposition != "agree" or self.created_at.utcoffset() is None or self.expires_at <= self.created_at
+        ):
+            raise ValueError("Review expiry must follow the start of an agreement")
+        return self
+
+    def is_expired(self, now: datetime) -> bool:
+        return self.disposition == "expired" or (self.expires_at is not None and now >= self.expires_at)
+
+    def is_current_agreement(self, now: datetime) -> bool:
+        return self.disposition == "agree" and not self.is_expired(now)
+
     @model_serializer(mode="wrap")
     def preserve_legacy_reviews(self, serialize):
         result = serialize(self)
         if not result.get("comparison_run_ids"):
             result.pop("comparison_run_ids", None)
+        if self.expires_at is None:
+            result.pop("expires_at", None)
         return result
 
 
@@ -104,16 +121,16 @@ class FindingsRegistry:
     ) -> FindingReview:
         if finding.author_id == reviewer_id:
             raise PermissionError("An independent actor must review this finding")
-        review = FindingReview(
-            **payload.model_dump(), id=uuid4(), finding_id=finding.id, finding_revision=finding.revision,
-            reviewer_id=reviewer_id, created_at=datetime.now(timezone.utc),
-            comparison_run_ids=comparison_run_ids or [],
-        )
         request_hash = self._review_hash(finding, reviewer_id, payload)
         with self._lock, self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
             if cached := self._replay(finding.tenant_id, key, request_hash):
                 return FindingReview.model_validate_json(cached)
+            review = FindingReview(
+                **payload.model_dump(), id=uuid4(), finding_id=finding.id, finding_revision=finding.revision,
+                reviewer_id=reviewer_id, created_at=datetime.now(timezone.utc),
+                comparison_run_ids=comparison_run_ids or [],
+            )
             data = review.model_dump_json()
             self._conn.execute(
                 "INSERT INTO finding_reviews VALUES (?, ?, ?, ?, ?)",
@@ -144,7 +161,8 @@ class FindingsRegistry:
     @staticmethod
     def _review_hash(finding: Finding, reviewer_id: UUID, payload: FindingReviewRequest) -> str:
         return compute_request_hash([
-            "finding-review", str(finding.id), finding.revision, str(reviewer_id), payload.model_dump(mode="json"),
+            "finding-review", str(finding.id), finding.revision, str(reviewer_id),
+            payload.model_dump(mode="json", exclude_none=True),
         ])
 
     def _replay(self, tenant_id: UUID, key: str, request_hash: str) -> str | None:

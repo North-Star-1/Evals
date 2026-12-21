@@ -17,6 +17,7 @@
       <a href="#investigations"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></svg>Investigations</a>
       <a href="#forensics"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="3.5" r="1.6"/><circle cx="8" cy="12.5" r="1.6"/><circle cx="13" cy="8" r="1.6"/><path d="M4.4 7.1 6.6 4.4M4.4 8.9 6.6 11.6M9.4 4.4 11.6 7.1M9.4 11.6 11.6 8.9"/></svg>Model forensics</a>
       <a href="#projects"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/><path d="M5.8 8 7.3 9.5 10.4 6.3"/></svg>Deployment assurance</a>
+      <a href="#reference">Reference verification</a>
     </nav>
     <form id="connection" class="conn">
       <label for="token">Access token</label>
@@ -40,6 +41,78 @@
       </div>
     </div>
     <p id="notice" role="status" aria-live="polite">Ready to connect.</p>
+    <section id="reference-workspace" aria-label="Reference verification" hidden>
+      <p id="reference-status" class="hint" role="status"></p>
+      <section class="card reference-card" aria-labelledby="reference-source-heading">
+        <h2 id="reference-source-heading">Reviewed finding</h2>
+        <form id="reference-source">
+          <div class="field"><label for="reference-finding">Finding ID</label><input id="reference-finding" required></div>
+          <div class="field"><label for="reference-revision">Revision</label><input id="reference-revision" type="number" min="1" required></div>
+          <button class="btn secondary">Open finding revision</button>
+        </form>
+        <div id="reference-finding-summary"></div>
+        <button id="reference-source-download" class="btn secondary" type="button" hidden>Download signed source</button>
+        <form id="reference-compile" hidden>
+          <div class="field"><label for="reference-slug">Contract slug</label><input id="reference-slug" required></div>
+          <div class="field"><label for="reference-model">Registered reference version ID</label><input id="reference-model" required></div>
+          <div class="field"><label for="reference-policy">Frozen decision policy (JSON)</label>
+            <textarea id="reference-policy" rows="6" spellcheck="false" required></textarea></div>
+          <button class="btn primary">Compile contract</button>
+        </form>
+      </section>
+      <section class="card reference-card" aria-labelledby="reference-contract-heading">
+        <h2 id="reference-contract-heading">Mechanistic contract</h2>
+        <form id="reference-contract">
+          <div class="field"><label for="reference-contract-id">Contract ID</label><input id="reference-contract-id" required></div>
+          <div class="field"><label for="reference-contract-version">Contract version</label><input id="reference-contract-version" type="number" min="1" required></div>
+          <button class="btn secondary">Open contract version</button>
+        </form>
+        <div id="reference-contract-summary"></div>
+        <div class="actions">
+          <button id="reference-review" class="btn secondary" type="button" hidden>Submit for review</button>
+          <button id="reference-approve" class="btn primary" type="button" hidden>Approve contract</button>
+          <button id="reference-activate" class="btn primary" type="button" hidden>Activate contract</button>
+          <button id="reference-subscribe" class="btn secondary" type="button" hidden>Subscribe for fixture surveillance</button>
+        </div>
+      </section>
+      <section class="card reference-card" aria-labelledby="reference-comparison-heading">
+        <h2 id="reference-comparison-heading">Paired comparison</h2>
+        <form id="reference-register" hidden>
+          <div class="field"><label for="reference-target">Approved candidate target</label><input id="reference-target" required></div>
+          <button class="btn secondary">Register candidate</button>
+        </form>
+        <form id="reference-registration" hidden>
+          <div class="field"><label for="reference-event-id">Registration event ID</label><input id="reference-event-id" required></div>
+          <button class="btn secondary">Check registration</button>
+        </form>
+        <form id="reference-submit" hidden>
+          <div class="field"><label for="reference-candidate">Candidate version ID</label><input id="reference-candidate" required></div>
+          <div class="actions">
+            <button class="btn primary" value="submit">Submit paired verification</button>
+            <button class="btn secondary" value="challenge">Challenge compatibility</button>
+          </div>
+        </form>
+        <form id="reference-run">
+          <div class="field"><label for="reference-run-id">Verification run ID</label><input id="reference-run-id" required></div>
+          <button class="btn secondary">Open verification run</button>
+        </form>
+        <div id="reference-run-summary"></div>
+        <div id="reference-group-fields" hidden>
+          <label for="reference-group">Inspect group</label><select id="reference-group"></select>
+          <div id="reference-arms" class="reference-table" tabindex="0" aria-label="Retained arm measurements"></div>
+        </div>
+        <button id="reference-publish" class="btn primary" type="button" hidden>Publish signed decision</button>
+      </section>
+      <section class="card reference-card" aria-labelledby="reference-release-heading">
+        <h2 id="reference-release-heading">Signed release</h2>
+        <form id="reference-release">
+          <div class="field"><label for="reference-decision-id">Decision ID</label><input id="reference-decision-id" required></div>
+          <button class="btn secondary">Open signed decision</button>
+        </form>
+        <div id="reference-decision-summary"></div>
+        <button id="reference-bundle" class="btn secondary" type="button" hidden>Download signed bundle</button>
+      </section>
+    </section>
     <section id="investigations" aria-label="Investigations">
       <div id="instrument" class="instrument card" data-state="idle" role="img" aria-label="Investigation pipeline: target, plan, run, challenge, finding">
         <div class="inst-hd">
@@ -309,6 +382,7 @@
             <div id="finding-record" class="panel" hidden>
               <div class="actions"><button id="revise-finding" type="button" class="secondary btn small">Append revision</button><a id="share-finding" class="link">Link to this revision</a></div>
               <div id="finding-evidence"></div>
+              <p><a id="open-reference-finding" class="link" href="#reference" hidden>Open reference verification</a></p>
               <form id="finding-review" hidden>
                 <div class="comparison-columns">
                   <div><label for="finding-disposition">Review disposition</label><select id="finding-disposition"><option value="agree">Agree</option><option value="disagree">Disagree</option><option value="expired">Expired</option></select></div>

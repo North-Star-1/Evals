@@ -19,6 +19,7 @@ from backend.core.evidence import (
     S3ArtifactStore, SqliteArtifactStore, _canonical_json_bytes,
 )
 from backend.core.forensics_service import ForensicsService
+from backend.core.idempotency import compute_request_hash
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.investigations import ComparisonPlan, compare
 from backend.core.intervention_experiments import (
@@ -212,11 +213,18 @@ class InvestigationWorker:
                     raise ValueError("The registered benchmark version differs from the frozen run")
                 benchmark_validated = True
             target = self.forensics.target(tenant, run["target"]["target_id"])
-            if run["plan"].get("runtime_fingerprint") != (target.runtime_profile or {}).get("fingerprint"):
+            if (not run.get("capital_reference_freeze")
+                    and run["plan"].get("runtime_fingerprint") != (target.runtime_profile or {}).get("fingerprint")):
                 raise PlanInputUnavailableError("Worker runtime fingerprint differs from the frozen plan.")
             frozen_plan = self.store.execution_plan(*scope[:2], run["plan_version"], run["plan"])
-            if target.resource_preflight and target.resource_preflight(frozen_plan) != run.get("resource_estimate"):
-                raise PlanInputUnavailableError("Worker resource estimate differs from the frozen run.")
+            if target.resource_preflight:
+                estimate = target.resource_preflight(frozen_plan)
+                if run.get("capital_reference_freeze"):
+                    from backend.core.capital_reference import capital_reference_estimate
+
+                    estimate = capital_reference_estimate(frozen_plan, estimate)
+                if estimate != run.get("resource_estimate"):
+                    raise PlanInputUnavailableError("Worker resource estimate differs from the frozen run.")
             expected_arms = len(frozen_plan["inputs"]) * len(frozen_plan["seeds"]) * (len(CONDITIONS) if internal else 2)
             if diagnostic:
                 diagnostic_plan = DiagnosticPlan.model_validate(frozen_plan)
@@ -226,7 +234,21 @@ class InvestigationWorker:
                     self._record_diagnostic_cell(scope, run, worker, measurement)
                     completed.append(measurement)
 
-                collect_sweep(self.forensics, tenant, run, diagnostic_plan, record_cell)
+                if run.get("capital_reference_freeze"):
+                    from backend.core.capital_reference import (
+                        FREEZE_DIGEST, PLAN_DIGEST, collect_capital_reference, load_capital_freeze,
+                    )
+
+                    if (run["capital_reference_freeze"] != FREEZE_DIGEST
+                            or compute_request_hash(frozen_plan) != PLAN_DIGEST):
+                        raise PlanInputUnavailableError("The capital reference's exact plan is unavailable.")
+                    freeze = load_capital_freeze(tenant, UUID(run["capital_reference_project_id"]))
+                    if run["target"]["target_id"] != freeze.reference.target_id:
+                        raise PlanInputUnavailableError("The capital reference checkpoint changed.")
+                    for measurement in collect_capital_reference(freeze):
+                        record_cell(measurement)
+                else:
+                    collect_sweep(self.forensics, tenant, run, diagnostic_plan, record_cell)
                 eligible = any(item.get("scores") or item.get("activation_summary") or item.get("overhead")
                                for item in completed)
                 result = {"status": "succeeded" if eligible else "failed", "outcome": "inconclusive",
@@ -236,6 +258,8 @@ class InvestigationWorker:
                     summary = validation_result(diagnostic_plan, completed)
                     result["validation_result"] = {key: value for key, value in summary.items() if key != "measurements"}
                     result["outcome"] = summary["outcome"]
+                    if run.get("capital_reference_freeze") and any(not row["control_passed"] for row in completed):
+                        result["status"] = "failed"
             elif internal:
                 plan = InterventionPlan.model_validate(frozen_plan)
                 result = run_intervention_experiment(self.forensics, tenant, run["target"], plan, record)
@@ -426,7 +450,7 @@ class LeaseExpired(Exception):
     """Stop recording when a worker no longer owns the accepted attempt."""
 
 
-def supervise_inference(child, deadline, limits, *, cancelled=None):
+def supervise_inference(child, deadline, limits, *, cancelled=None, wait_for_activity=None):
     """Enforce wall time, process-tree CPU and RSS outside adapter execution."""
     processes = {}
     cpu = {}
@@ -468,7 +492,10 @@ def supervise_inference(child, deadline, limits, *, cancelled=None):
             break
         except psutil.NoSuchProcess:
             root = None
-        child.join(timeout=min(0.1, remaining))
+        if wait_for_activity is None:
+            child.join(timeout=min(0.1, remaining))
+        else:
+            wait_for_activity(min(0.1, remaining))
     for process in reversed(list(processes.values())):
         if process.pid == child.pid:
             continue
