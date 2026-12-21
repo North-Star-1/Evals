@@ -576,6 +576,7 @@ def validation_result(plan, measurements):
         site_id=source_site, sham_tolerance=plan.absolute_tolerance,
         epsilon=plan.controls.restoration_epsilon, direction=plan.expected_direction,
         num_comparisons=num_comparisons, alpha=alpha,
+        capital_controls=any(item.get("capital_reference_freeze") for item in measurements),
     )
 
 

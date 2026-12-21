@@ -81,6 +81,7 @@ def enqueue_pair(case, reference, layers, candidate, *, multiple_groups=False):
         if multiple_groups:
             add_group(records)
         records["plan.json"]["resource_limit"]["max_runtime_seconds"] = 140
+        records["plan.json"]["resource_limit"]["max_activation_elements"] = 100_000
         records["source_eligibility.json"]["num_layers"] = layers
         for name in ("model_identity.json", "source_eligibility.json", "run.json", "rerun.json"):
             records[name]["checkpoint_digest"] = reference_digest
@@ -131,12 +132,23 @@ def test_pinned_local_models_run_three_uncached_branches_on_all_reserved_groups(
     assert run["status"] == "succeeded", run
     output = run["paired_result"]
     assert output["execution_id"] == run["execution"]["id"]
+    frozen = body(case.client.get(f"/v1/verifications/{run_id}/plan"), 200)
+    assert output["plan_digest"] == run["plan_digest"] == frozen["plan"]["digest"]
     assert output["purpose"] == "fixture_surveillance"
     assert output["device"] == "cpu" and output["dtype"] == "float32"
+    assert output["alignment_digest"].startswith("sha256:")
+    assert output["resource_estimate"]["total_forward_passes"] == 72
     branches = output["branches"]
     assert [branch["role"] for branch in branches] == ["reference", "reference_repeat", "candidate"]
     assert [branch["target_id"] for branch in branches] == ["reference", "reference", "candidate-unchanged"]
     assert len({branch["worker_receipt_id"] for branch in branches}) == 3
+    by_role = {branch["role"]: branch for branch in branches}
+    assert len(frozen["children"]) == 6
+    for child in frozen["children"]:
+        manifest = child["manifest"]
+        branch = by_role[manifest["role"]]
+        assert child["status"] == "succeeded" and child["worker_receipt_id"] == branch["worker_receipt_id"]
+        assert manifest["cell_ids"] == [cell["cell_id"] for cell in branch["cells"] if cell["group_id"] == manifest["group_id"]]
     assert {branch["revision"] for branch in branches} == {reference["revision"]}
     assert all(branch["forward_hooks_restored"] and branch["measurement_cache_hits"] == 0 for branch in branches)
     exposure = ledger(case.database)["verification_holdout_reservations"]
@@ -202,6 +214,8 @@ def test_preflight_counts_reference_repeat_candidate_and_every_control(compiler_
     reference = {**entry, "caps": {"max_forward_passes": 35}}
     candidate = {**reference, "target_id": "candidate"}
     set_operator_inputs(case, tmp_path, monkeypatch, [reference, candidate])
+    monkeypatch.setattr("backend.core.paired_inference._isolated_pair",
+                        lambda *_args: pytest.fail("An over-budget pair must never reach the loading worker"))
     run_id = enqueue_pair(case, reference, 2, candidate)
     run = execute_queued(case, run_id)
     assert run["status"] == "failed" and run["reason"] == "paired_budget_unavailable"

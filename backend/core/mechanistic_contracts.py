@@ -6,13 +6,21 @@ from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AwareDatetime, Field, FiniteFloat, TypeAdapter, ValidationError
+from pydantic import AwareDatetime, Field, FiniteFloat, TypeAdapter, ValidationError, model_serializer, model_validator
 
+from backend.core.capability_probes import CapabilityProfile, capability_profile
+from backend.core.decision_calibration import CalibrationEvidence, CalibrationRequest, DecisionStudy, calibrate_decision
 from backend.core.diagnostic_experiments import (
-    DatasetBinding, DiagnosticMetric, DiscoverySource, FrozenHypothesis, SweepSelection, planned_sweep_cells,
+    DatasetBinding, DiagnosticMetric, DiscoverySource, FrozenHypothesis, SweepInput, SweepSelection, ValidationControls,
+    planned_sweep_cells,
 )
 from backend.core.findings import FindingReview
 from backend.core.idempotency import compute_request_hash
+from backend.core.intervention_experiments import InterventionBudget
+from backend.core.paired_plan import ARMS, FrozenCheckpoint
+from backend.core.registration_dispatch import (
+    RegistrationError, operator_checkpoint_registry, resolve_registered_checkpoint,
+)
 from backend.core.source_eligibility import (
     _MAX_ARCHIVE_BYTES, CapitalControl, SourceBinding, SourceEligibilityError, SourceSignature,
     VerifiedCapitalSource, verify_capital_source,
@@ -27,11 +35,27 @@ class MechanisticPolicy(StrictModel):
     planned_looks: Annotated[int, Field(strict=True, ge=1)]
     evaluation_horizon: AwareDatetime
     calibration_digest: Sha256Digest
+    study: DecisionStudy | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_policy(self, serialize):
+        data = serialize(self)
+        if self.study is None:
+            data.pop("study", None)
+        return data
 
 
 class CompileMechanisticContract(StrictModel):
     contract_slug: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
     policy: MechanisticPolicy
+    reference_version_id: UUID | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unselected_reference(self, serialize):
+        data = serialize(self)
+        if self.reference_version_id is None:
+            data.pop("reference_version_id", None)
+        return data
 
 
 class MechanisticDraftSource(StrictModel):
@@ -45,6 +69,80 @@ class MechanisticDraftSource(StrictModel):
     review_expires_at: AwareDatetime
     evidence_expires_at: AwareDatetime
     claims: list[FindingClaim]
+    review_digest: Sha256Digest | None = None
+    finding_digest: Sha256Digest | None = None
+    claim_scope: str | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_source(self, serialize):
+        return {key: value for key, value in serialize(self).items() if value is not None}
+
+
+class MechanisticSample(StrictModel):
+    id: str
+    group_id: str
+    input_digest: Sha256Digest
+    token_role: str
+    recipient_token_index: int
+    donor_token_index: int
+    target_token: str
+    foil_token: str | None
+
+    @classmethod
+    def from_input(cls, item: SweepInput, metric: DiagnosticMetric):
+        return cls(
+            id=item.id, group_id=item.group_id, input_digest=compute_request_hash(item.model_dump(mode="json")),
+            token_role=item.token_role, recipient_token_index=item.recipient_token_index,
+            donor_token_index=item.donor_token_index, target_token=item.target_token or metric.target_token,
+            foil_token=item.foil_token or metric.foil_token,
+        )
+
+
+class MechanisticProtocol(StrictModel):
+    version: Literal["diagnostic-v2"] = "diagnostic-v2"
+    input_set_version: str
+    inputs: list[MechanisticSample]
+    controls: ValidationControls
+    resource_limit: InterventionBudget
+    required_arms: tuple[str, ...] = ARMS
+    required_capabilities: tuple[Literal["intervention"], ...] = ("intervention",)
+    source_adapter_version: str | None
+    source_runtime_fingerprint: Sha256Digest | None
+
+
+class MechanisticExecution(StrictModel):
+    reference: FrozenCheckpoint
+    candidate_family_id: UUID
+    profile: CapabilityProfile
+
+    @model_validator(mode="after")
+    def bound_reference(self):
+        reference = self.reference
+        if (reference.unavailable_reason or not all((
+            reference.model_version_id, reference.target_id, reference.revision, reference.registration_digest,
+            reference.runtime_fingerprint, reference.capability_proof_id,
+        )) or reference.runtime_fingerprint != self.profile.runtime_fingerprint):
+            raise ValueError("A compiled execution requires a complete measured reference binding")
+        return self
+
+
+class MechanisticDecisionRule(StrictModel):
+    effect: Literal["signed_patch_minus_matched_control"] = "signed_patch_minus_matched_control"
+    independent_unit: Literal["group"] = "group"
+    minimum_eligible_groups: int
+    require_all_planned_groups: Literal[True] = True
+    interval: Literal["paired_group_percentile"] = "paired_group_percentile"
+    resamples: Literal[10000] = 10000
+    resample_seed: Literal[7] = 7
+    alpha: Annotated[float, Field(gt=0, lt=1)]
+    calibration: CalibrationEvidence | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_decision(self, serialize):
+        data = serialize(self)
+        if self.calibration is None:
+            data.pop("calibration", None)
+        return data
 
 
 class MechanisticDraftExperiment(StrictModel):
@@ -59,6 +157,14 @@ class MechanisticDraftExperiment(StrictModel):
     repetitions: int
     arm_tolerance: FiniteFloat
     correction: Literal["bonferroni"] = "bonferroni"
+    protocol: MechanisticProtocol | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_experiment(self, serialize):
+        data = serialize(self)
+        if self.protocol is None:
+            data.pop("protocol", None)
+        return data
 
 
 class MechanisticDraftPayload(StrictModel):
@@ -73,6 +179,13 @@ class MechanisticDraftPayload(StrictModel):
     source: MechanisticDraftSource
     experiment: MechanisticDraftExperiment
     policy: MechanisticPolicy
+    execution: MechanisticExecution | None = None
+    decision: MechanisticDecisionRule | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_payload(self, serialize):
+        data = serialize(self)
+        return {key: value for key, value in data.items() if key not in {"execution", "decision"} or value is not None}
 
 
 class MechanisticDraft(MechanisticDraftPayload):
@@ -142,6 +255,56 @@ def resolve_verified_source(binding: SourceBinding, *, now: datetime) -> Verifie
     )
 
 
+def freeze_mechanistic_execution(store, binding: SourceBinding, verified: VerifiedCapitalSource, version_id: UUID):
+    model = store.model_version_lineage(binding.tenant_id, version_id)
+    if model is None or model.project_id != binding.project_id:
+        raise RegistrationError("reference_version_not_found", "Reference version not found in the source project", 404)
+    if (model.artifact_digest != verified.source.checkpoint_digest
+            or verified.model_id is not None and model.model_id != verified.model_id
+            or verified.model_revision is not None and model.revision != verified.model_revision):
+        raise RegistrationError("reference_checkpoint_mismatch", "The registered reference differs from the signed checkpoint")
+    proof = next((proof for proof in store.model_capability_proofs(binding.tenant_id, model.id)
+                  if proof.operation == "intervention" and proof.status == "eligible"), None)
+    if proof is None or proof.artifact_digest != model.artifact_digest:
+        raise RegistrationError("reference_capability_unavailable", "The reference needs an eligible intervention proof")
+    entry, _, _, runtime = resolve_registered_checkpoint(model, entries=operator_checkpoint_registry())
+    if (capability_profile(entry, runtime).digest != proof.profile_digest
+            or runtime["architecture"]["layers"] != verified.source.num_layers):
+        raise RegistrationError("reference_profile_mismatch", "The reference runtime differs from the approved scope or proof")
+    return MechanisticExecution(
+        reference=FrozenCheckpoint(
+            model_version_id=model.id, artifact_digest=model.artifact_digest, target_id=model.target_id,
+            revision=model.revision, registration_digest=model.registration_digest, capability_proof_id=proof.id,
+            runtime_fingerprint=proof.profile.runtime_fingerprint,
+        ),
+        candidate_family_id=model.family_id, profile=proof.profile,
+    )
+
+
+def calibrate_mechanistic_policy(policy: MechanisticPolicy, plan) -> CalibrationEvidence | None:
+    study = policy.study
+    if study is None:
+        return None
+    hypothesis = plan.frozen_hypothesis
+    if (hypothesis.stopping_rule != "fixed_n_groups" or hypothesis.alpha != 0.05 or policy.planned_looks != 1
+            or study.planned_groups != hypothesis.planned_groups or study.units != plan.metric.units):
+        raise SourceEligibilityError("calibration_scope_mismatch", "The study must match the frozen fixed-look groups and metric")
+    if (study.development_dataset_digest == plan.dataset.dataset_digest
+            or {row.group_id for row in study.groups} & {item.group_id for item in plan.inputs}):
+        raise SourceEligibilityError("calibration_holdout_overlap", "Development evidence must be disjoint from the validation fixture")
+    try:
+        evidence = calibrate_decision(CalibrationRequest(
+            study=study, F_ref=policy.F_ref, F_candidate=policy.F_candidate, D=policy.D,
+        ))
+    except ValueError as exc:
+        raise SourceEligibilityError("calibration_scope_mismatch", "The study thresholds are outside the supported range") from exc
+    if evidence.digest != policy.calibration_digest:
+        raise SourceEligibilityError("calibration_digest_mismatch", "The declared digest does not match the reproduced study")
+    if not (evidence.ordinary_qualified or evidence.exact_fixture_qualified):
+        raise SourceEligibilityError("calibration_unqualified", "The development study did not qualify either decision rule")
+    return evidence
+
+
 def compile_mechanistic_draft(
     *,
     identifier: UUID,
@@ -150,10 +313,12 @@ def compile_mechanistic_draft(
     finding: Finding,
     review: FindingReview,
     verified: VerifiedCapitalSource,
+    execution: MechanisticExecution | None,
+    calibration: CalibrationEvidence | None,
     actor_id: UUID,
     now: datetime,
 ) -> MechanisticDraft:
-    if not review.is_current_agreement(now):
+    if not review.is_current_agreement(now) or review.created_at > now:
         raise SourceEligibilityError("review_expired", "The source agreement expired before compilation")
     if now >= verified.source.evidence_expires_at:
         raise SourceEligibilityError("source_evidence_expired", "Source artifacts expired before compilation")
@@ -165,9 +330,14 @@ def compile_mechanistic_draft(
     claims = [
         claim for claim in finding.claims
         if claim.run_id == verified.reference.run_id and claim.plan_version == verified.source.plan_version
-        and claim.diagnostic_cells and all(citation.cell_id in cells for citation in claim.diagnostic_cells)
+        and claim.diagnostic_cells and all(
+            citation.cell_id in cells and (
+                not verified.reference_artifacts or verified.reference_artifacts[citation.cell_id] == citation.artifact_digest
+            ) for citation in claim.diagnostic_cells
+        )
     ]
     if (verified.source.author_id != finding.author_id or verified.source.review != review
+            or verified.investigation_id is not None and verified.investigation_id != finding.investigation_id
             or not claims or len(claims) != len(finding.claims)):
         raise SourceEligibilityError("source_lineage_mismatch", "Signed evidence does not match the stored finding and review")
 
@@ -177,17 +347,28 @@ def compile_mechanistic_draft(
         plan_version=verified.source.plan_version, reference_run_id=verified.reference.run_id,
         rerun_id=verified.rerun.run_id, review_expires_at=review.expires_at,
         evidence_expires_at=verified.source.evidence_expires_at, claims=claims,
+        claim_scope=finding.scope, finding_digest=compute_request_hash(finding.model_dump(mode="json")),
+        review_digest=compute_request_hash(review.model_dump(mode="json")),
     )
     experiment = MechanisticDraftExperiment(
         discovery=plan.discovery, hypothesis=plan.frozen_hypothesis, site=plan.selection,
         metric=plan.metric, dataset=plan.dataset, group_by_input={row.id: row.group_id for row in plan.inputs},
         matched_controls=verified.source.controls, seeds=plan.seeds, repetitions=plan.repetitions,
         arm_tolerance=plan.absolute_tolerance,
+        protocol=MechanisticProtocol(
+            input_set_version=plan.input_set_version, inputs=[MechanisticSample.from_input(item, plan.metric) for item in plan.inputs],
+            controls=plan.controls, resource_limit=plan.resource_limit,
+            source_adapter_version=plan.adapter_version, source_runtime_fingerprint=plan.runtime_fingerprint,
+        ),
     )
     draft = MechanisticDraftPayload(
         id=identifier, version=version, contract_slug=request.contract_slug, created_by=actor_id, created_at=now,
         finding_hypothesis=finding.hypothesis, source=source, experiment=experiment,
-        policy=request.policy,
+        policy=request.policy, execution=execution,
+        decision=MechanisticDecisionRule(
+            minimum_eligible_groups=plan.frozen_hypothesis.planned_groups, alpha=plan.frozen_hypothesis.alpha,
+            calibration=calibration,
+        ),
     )
     payload = draft.model_dump(mode="json")
     return MechanisticDraft.model_validate({**payload, "contract_digest": compute_request_hash(payload)})

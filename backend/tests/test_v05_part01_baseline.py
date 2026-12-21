@@ -1,9 +1,10 @@
-"""v0.5 Part 01 compatibility checks against the pinned v0.4 reader."""
+"""Part 01 compatibility checks against the pinned v0.4 and v0.4.1 readers."""
 
 from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -19,6 +20,7 @@ import pytest
 
 from backend.api.app import create_app
 from backend.core.auth import Role, TokenService
+from backend.core import bundles
 from backend.core.bundles import verify_bundle_archive
 from backend.core.diagnostic_experiments import DiagnosticPlan, validation_plan
 from backend.core.evidence import SqliteArtifactStore
@@ -38,6 +40,7 @@ ROOT = Path(__file__).resolve().parents[2]
 V04 = "af7c8cc3a4608f396ad64ed7d5d33e2701b8d010"
 V041 = "56225d316ab079a0664d3afcf99c6279cae5e25d"
 RERUN_KEY = "a01-historical-rerun"
+HISTORICAL_BUNDLE_KEY = "a01-historical-bundle-test-key"
 RECORD_QUERIES = {
     "plans": "SELECT data_json FROM investigation_plans ORDER BY investigation_id, version",
     "contracts": "SELECT data_json FROM contracts ORDER BY id",
@@ -95,8 +98,8 @@ def historical_api(directory, *, execute=False):
         artifacts._db.close()
 
 
-def capture_v04(directory):
-    """Run in the archived v0.4 checkout to create synthetic records and raw goldens."""
+def capture_historical_records(directory, source_commit):
+    """Run in the archived checkout to create synthetic records and raw goldens."""
     directory.mkdir()
     with historical_api(directory, execute=True) as work:
         client = work.client
@@ -121,6 +124,11 @@ def capture_v04(directory):
             f"/campaigns/{campaign}/decision", headers=_auth_headers(developer, "a01-decision"),
         ), 201)
         export = f"/investigations/{investigation}/bundle?run_id={source['run_id']}"
+        if source_commit == V041:
+            os.environ["EVALS_BUNDLE_SIGNING_SECRET"] = HISTORICAL_BUNDLE_KEY
+            export += "&include_epistemic_status=true"
+        else:
+            os.environ.pop("EVALS_BUNDLE_SIGNING_SECRET", None)
         routes = {
             "frozen_run": source["status_url"],
             "contracts": "/contracts",
@@ -136,6 +144,7 @@ def capture_v04(directory):
         for name, response in responses.items():
             (directory / f"{name}.golden").write_bytes(response.content)
         metadata = {
+            "source_commit": source_commit,
             "routes": routes, "rerun_url": rerun_url, "rerun_request": rerun_request,
             "manifest_digest": responses["zip_export"].headers["X-Evals-Manifest-Digest"],
             "sha256": {name: digest(response.content) for name, response in responses.items()},
@@ -167,13 +176,12 @@ def capture_v04(directory):
     (directory / "goldens.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
 
-@pytest.fixture(scope="module")
-def v04_goldens(tmp_path_factory, record_testsuite_property):
-    if git("cat-file", "-e", f"{V04}^{{commit}}", check=False).returncode:
-        pytest.skip(f"Historical commit {V04} is unavailable. A01 compatibility remains open.")
-    root = tmp_path_factory.mktemp("v05-a01")
-    archive = root / "v04.zip"
-    git("archive", "--format=zip", f"--output={archive}", V04, "backend", "data/tests")
+def archived_goldens(tmp_path_factory, record_testsuite_property, source_commit, label):
+    if git("cat-file", "-e", f"{source_commit}^{{commit}}", check=False).returncode:
+        pytest.skip(f"Historical commit {source_commit} is unavailable. A01 compatibility remains open.")
+    root = tmp_path_factory.mktemp(f"v05-a01-{label}")
+    archive = root / "source.zip"
+    git("archive", "--format=zip", f"--output={archive}", source_commit, "backend", "data/tests")
     historical = root / "source"
     with ZipFile(archive) as snapshot:
         snapshot.extractall(historical)
@@ -184,15 +192,24 @@ def v04_goldens(tmp_path_factory, record_testsuite_property):
         "sys.path.insert(0, str(Path.cwd())); runpy.run_path(sys.argv[1], run_name='__main__')"
     )
     subprocess.run(
-        [sys.executable, "-I", "-B", "-c", command, str(Path(__file__).resolve()), str(goldens)],
+        [sys.executable, "-I", "-B", "-c", command, str(Path(__file__).resolve()), str(goldens), source_commit],
         cwd=historical, timeout=120, check=True,
     )
-    record_testsuite_property("A01_legacy_source", V04)
-    record_testsuite_property("A01_candidate_commit", git("rev-parse", "HEAD").stdout.strip())
-    record_testsuite_property("A01_candidate_status", git("status", "--porcelain").stdout.strip())
-    record_testsuite_property("A01_profile", f"{sys.platform}, Python {sys.version.split()[0]}, SQLite, synthetic offline")
-    record_testsuite_property("A01_golden_manifest", (goldens / "goldens.json").read_text(encoding="utf-8"))
+    record_testsuite_property(f"A01_{label}_candidate_commit", git("rev-parse", "HEAD").stdout.strip())
+    record_testsuite_property(f"A01_{label}_candidate_status", git("status", "--porcelain").stdout.strip())
+    record_testsuite_property(f"A01_{label}_profile", f"{sys.platform}, Python {sys.version.split()[0]}, SQLite, synthetic offline")
+    record_testsuite_property(f"A01_{label}_golden_manifest", (goldens / "goldens.json").read_text(encoding="utf-8"))
     return goldens
+
+
+@pytest.fixture(scope="module")
+def v04_goldens(tmp_path_factory, record_testsuite_property):
+    return archived_goldens(tmp_path_factory, record_testsuite_property, V04, "v04")
+
+
+@pytest.fixture(scope="module")
+def v041_goldens(tmp_path_factory, record_testsuite_property):
+    return archived_goldens(tmp_path_factory, record_testsuite_property, V041, "v041")
 
 
 @pytest.fixture
@@ -306,6 +323,39 @@ def test_a01_04_09_legacy_hmac_decision_rejects_wrong_key_and_changed_signature(
     assert not legacy.verify_signature(decision.model_copy(update={"signature": decision.signature[:-1] + changed}))
 
 
+def test_a01_04_reopens_pinned_v041_hmac_exports(v041_goldens, tmp_path, monkeypatch):
+    directory = tmp_path / "history"
+    shutil.copytree(v041_goldens, directory)
+    metadata = json.loads((directory / "goldens.json").read_text(encoding="utf-8"))
+    assert metadata["source_commit"] == V041
+    archive = (directory / "zip_export.golden").read_bytes()
+    assert_golden(directory, metadata, "zip_export", archive)
+    saved_json = (directory / "json_export.golden").read_bytes()
+    anchored = metadata["manifest_digest"]
+    manifest = verify_bundle_archive(BytesIO(archive), expected_manifest_digest=anchored,
+                                     signing_secret=HISTORICAL_BUNDLE_KEY)
+    assert json.loads(saved_json)["manifest"] == manifest
+    assert bundles.verify_manifest_signature(manifest, HISTORICAL_BUNDLE_KEY)
+    assert not bundles.verify_manifest_signature(manifest, "different-historical-test-key")
+    with pytest.raises(ValueError, match="signature invalid"):
+        verify_bundle_archive(BytesIO(archive), expected_manifest_digest=anchored,
+                              signing_secret="different-historical-test-key")
+
+    monkeypatch.setenv("EVALS_BUNDLE_SIGNING_SECRET", HISTORICAL_BUNDLE_KEY)
+    with historical_api(directory) as work:
+        response = work.client.get(metadata["routes"]["json_export"])
+        assert response.status_code == 200, response.text
+        assert_golden(directory, metadata, "json_export", response.content)
+        signed_zip = work.client.get(metadata["routes"]["zip_export"])
+        assert signed_zip.status_code == 200, signed_zip.text
+    assert signed_zip.headers["X-Evals-Manifest-Digest"] == anchored
+    with ZipFile(BytesIO(archive)) as old, ZipFile(BytesIO(signed_zip.content)) as new:
+        assert new.namelist() == old.namelist()
+        for name in old.namelist():
+            assert new.read(name) == old.read(name), name
+    assert digest((directory / "zip_export.golden").read_bytes()) == metadata["sha256"]["zip_export"]
+
+
 @pytest.mark.parametrize("omitted", [None, "baseline", "sham", "patch"],
                          ids=["complete", "missing-baseline", "missing-sham", "missing-patch"])
 def test_a01_05_06_v04_reproduction_checks_each_measured_arm(open_workspace, internal_plan, omitted):
@@ -378,4 +428,4 @@ def test_a01_10_legacy_source_cannot_create_mechanistic_contract(baseline):
 
 
 if __name__ == "__main__":
-    capture_v04(Path(sys.argv[2]))
+    capture_historical_records(Path(sys.argv[2]), sys.argv[3])

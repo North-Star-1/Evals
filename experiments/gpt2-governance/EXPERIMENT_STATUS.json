@@ -1,0 +1,62 @@
+{
+  "schema": "evals-experiment-status.v1",
+  "repository": {
+    "path": "c:\\Evals\\Evals",
+    "branch": "codex/fork-workflow-on-upstream",
+    "commit_sha": "bc5fe29348bb8d3593acd0557225134bd9d57ebe"
+  },
+  "reference_evidence": {
+    "directory": "C:\\Evals\\gpt2-controlled-derivative-review\\reference-evidence",
+    "review_freeze_digest": "sha256:a41918e8b48495e85c038de6867250b19dbc5e58f9d88989c0f1941e32fb29a6",
+    "plan_digest": "sha256:59b937bd03b448b252b094df60446ca4d4b834f4fcc9a250e13142c94af6c267",
+    "dataset_digest": "57c7e2fa13b7bb5c4c82ee20274831ae06a51a017918a33ddbc7767bc08cbc0f",
+    "reference_checkpoint_digest": "sha256:9321c937799136247822fc8b34aec4708d6432eb3a997e7a805ed32426f7b742",
+    "candidate_artifact_digest": "sha256:6c727db86fede67b5f91c1e8174c01a435f75c32e3efd380190fa71c216795d1",
+    "reference_run_id": "de2537a4-720a-41a7-8252-69b7a4bcd681",
+    "observed_local_linked_repeat_run_id": "f8c460ff-1c4f-49fb-9ffb-e7225974e86f",
+    "bundle_digest": "sha256:8c005beae79dbb1699c28338a8a5257af72de54c2b9896c84e36de44c16cb706",
+    "manifest_digest": "sha256:43a558c87749fd2c794443b564eb0e6e51fee8a2cd3c03f2dac37cf203cc914c",
+    "mean_reference_effect_nats": 6.20556869506836,
+    "group_count": 10,
+    "total_arm_measurements": 160,
+    "offline_verifier_passed": true
+  },
+  "stages": {
+    "reference_verification": {
+      "status": "verified_read_only",
+      "blocker": null
+    },
+    "authenticated_rerun": {
+      "status": "awaiting_human_checkpoint",
+      "blocker": "Requires real authenticated reviewer token and EVALS_INVESTIGATION_WORKER=external"
+    },
+    "independent_review": {
+      "status": "awaiting_independent_review",
+      "blocker": "Requires distinct reviewer identity; FindingReview lacks Ed25519 signature and expires_at"
+    },
+    "signed_source_package": {
+      "status": "blocked",
+      "blocker": "Ed25519 source signing, signature.json, source_eligibility.json, and EVALS_CAPITAL_SOURCE_DIR/TRUST_FILE not implemented in backend"
+    },
+    "contract_approval": {
+      "status": "blocked",
+      "blocker": "Contract approval lacks creator-vs-approver separation and Ed25519 approval trust verification"
+    },
+    "model_registry": {
+      "status": "partially_implemented",
+      "blocker": "EVALS_MODEL_REGISTRY_PATH implemented for ForensicsService, not bound to RiskContract"
+    },
+    "subscription": {
+      "status": "blocked",
+      "blocker": "No subscription module or endpoint exists in backend"
+    },
+    "reservation_ledger": {
+      "status": "blocked",
+      "blocker": "No backend exposure/reservation ledger exists (only standalone local-review-ledger.sqlite)"
+    },
+    "derivative_execution": {
+      "status": "not_executed",
+      "blocker": "paired_inference, paired_verification_worker, EVALS_PAIRED_CONTROL_DIR missing; requires explicit human authorization"
+    }
+  }
+}

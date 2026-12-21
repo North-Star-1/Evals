@@ -131,6 +131,31 @@ def test_a01_05_independent_verifier_reads_complete_signed_source(signed_source)
     assert denied.value.code == "synthetic_source"
 
 
+@pytest.mark.parametrize(("member", "field", "value"), [
+    ("investigation.json", "project_id", fixture_id(55)),
+    ("model_identity.json", "checkpoint_digest", _sha256_digest(b"different-checkpoint")),
+])
+def test_a01_05_signed_source_requires_consistent_bundle_identity(signed_source, member, field, value):
+    documents, _, _, _ = signed_source
+    documents[member][field] = value
+    with pytest.raises(SourceEligibilityError) as denied:
+        verify_fixture(signed_source)
+    assert denied.value.code == "source_binding_mismatch"
+
+
+@pytest.mark.parametrize("schema", ["unknown", None])
+def test_a01_02_rejects_unsupported_or_missing_source_schema(signed_source, schema):
+    documents, _, _, _ = signed_source
+    records = documents["source_eligibility.json"]
+    if schema is None:
+        del records["schema_version"]
+    else:
+        records["schema_version"] = schema
+    with pytest.raises(SourceEligibilityError) as denied:
+        verify_fixture(signed_source)
+    assert denied.value.code == "invalid_source_schema"
+
+
 @pytest.mark.parametrize("missing", list(SCORES))
 def test_a01_06_requires_each_measured_arm_on_linked_rerun(signed_source, missing):
     documents, _, _, _ = signed_source

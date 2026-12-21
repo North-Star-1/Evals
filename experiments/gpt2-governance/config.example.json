@@ -1,0 +1,9 @@
+{
+  "api_base_url": "http://127.0.0.1:8000",
+  "reference_evidence_dir": "C:\\Evals\\gpt2-controlled-derivative-review\\reference-evidence",
+  "reference_run_id": "de2537a4-720a-41a7-8252-69b7a4bcd681",
+  "review_freeze_digest": "sha256:a41918e8b48495e85c038de6867250b19dbc5e58f9d88989c0f1941e32fb29a6",
+  "plan_digest": "sha256:59b937bd03b448b252b094df60446ca4d4b834f4fcc9a250e13142c94af6c267",
+  "dataset_digest": "57c7e2fa13b7bb5c4c82ee20274831ae06a51a017918a33ddbc7767bc08cbc0f",
+  "candidate_artifact_digest": "sha256:6c727db86fede67b5f91c1e8174c01a435f75c32e3efd380190fa71c216795d1"
+}

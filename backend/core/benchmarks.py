@@ -92,6 +92,8 @@ def validate_run_protocol(snapshot: dict, operation: str) -> None:
 def present_benchmark(spec: dict) -> dict:
     if spec.get("status") == "supported" and "verification_status" not in spec:
         spec = {**spec, "status": "unverified", "verification_status": "legacy_unverified"}
+    if spec.get("collector") == "checkpoint-ad3.v1":
+        return {**spec, "unavailable_reason": None}
     try:
         paired_protocol(spec["id"], spec["scorer_version"])
         unavailable = None
@@ -104,7 +106,8 @@ def method_catalog(versions):
     methods = []
     for identifier, (name, requirement) in PROTOCOLS.items():
         supported = [v["version"] for v in versions if v["id"] == identifier and v["status"] == "supported"]
-        status = "supported" if supported else "experimental" if identifier == "BE2" else "unsupported"
+        registered_ad3 = identifier == "AD3" and any(v.get("collector") == "checkpoint-ad3.v1" for v in versions)
+        status = "supported" if supported else "experimental" if identifier == "BE2" or registered_ad3 else "unsupported"
         methods.append({"id": identifier, "name": name, "requirement": requirement,
                         "status": status, "supported_versions": supported})
     return methods

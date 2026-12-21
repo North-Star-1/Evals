@@ -17,7 +17,7 @@ from backend.core.idempotency import compute_request_hash
 from backend.core.mechanistic_contracts import (
     MechanisticDraft, TenantSourceTrust, _read_evidence, load_tenant_trust, resolve_verified_source,
 )
-from backend.core.source_eligibility import SourceEligibilityError, VerifiedCapitalSource
+from backend.core.source_eligibility import GPT2_CAPITAL_PLAN_DIGEST, SourceEligibilityError, VerifiedCapitalSource
 from backend.schemas.entities import Sha256Digest, StrictModel
 
 
@@ -53,6 +53,14 @@ class ApprovalStatement(StrictModel):
     approved_by: UUID
     approved_at: AwareDatetime
     key_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+    source_review_digest: Sha256Digest | None = None
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_signature_message(self, serialize):
+        data = serialize(self)
+        if self.source_review_digest is None:
+            data.pop("source_review_digest", None)
+        return data
 
 
 class MechanisticApproval(ApprovalStatement):
@@ -79,7 +87,7 @@ class MechanisticVersion(MechanisticDraft):
 
     @model_serializer(mode="wrap")
     def preserve_draft_response(self, serialize):
-        data = serialize(self)
+        data = self.preserve_legacy_payload(serialize)
         if not self.events:
             data.pop("events", None)
         return data
@@ -118,6 +126,7 @@ def _approval_identity(draft: MechanisticDraft, review: MechanisticEvent) -> dic
         "contract_digest": draft.contract_digest,
         "submitted_by": review.actor_id,
         "submitted_at": review.recorded_at,
+        "source_review_digest": draft.source.review_digest,
     }
 
 
@@ -150,6 +159,8 @@ def _check_current_source_time(draft: MechanisticDraft, review: FindingReview | 
     source = draft.source
     if review is None or review.id != source.binding.review_id:
         raise SourceEligibilityError("source_review_changed", "The latest finding review differs from the frozen agreement")
+    if source.review_digest is not None and compute_request_hash(review.model_dump(mode="json")) != source.review_digest:
+        raise SourceEligibilityError("source_review_changed", "The finding review content differs from the frozen agreement")
     if review.is_expired(now) or now >= source.review_expires_at:
         raise SourceEligibilityError("review_expired", "The source agreement expired")
     if (not review.is_current_agreement(now) or review.expires_at != source.review_expires_at
@@ -227,6 +238,7 @@ def build_mechanistic_event(
     actor_id: UUID,
     latest_review: FindingReview | None,
     clock: Callable[[], datetime],
+    check_execution: Callable[[VerifiedCapitalSource], None] = lambda _source: None,
 ) -> MechanisticEvent:
     _check_contract_digest(draft, expected_digest)
     required, next_status = _TRANSITIONS[action]
@@ -236,19 +248,27 @@ def build_mechanistic_event(
 
     approval = None
     now = clock()
-    if action == "approve":
+    if action == "review":
+        _recheck_source(draft, latest_review, now)
+        now = clock()
+        _check_current_source_time(draft, latest_review, now)
+    elif action == "approve":
         submitted = events[-1]
         if actor_id in {draft.created_by, submitted.actor_id}:
             raise MechanisticLifecycleError("mechanistic_self_approval", "An independent contract approver is required")
         if submitted.recorded_at > now:
             raise MechanisticLifecycleError("approval_integrity_error", "The review submission is dated in the future")
-        _recheck_source(draft, latest_review, now)
+        verified = _recheck_source(draft, latest_review, now)
+        if (draft.source.plan_digest == GPT2_CAPITAL_PLAN_DIGEST
+                and actor_id in {verified.source.author_id, verified.source.review.reviewer_id}):
+            raise MechanisticLifecycleError("mechanistic_self_approval", "A separate capital contract approver is required")
+        check_execution(verified)
         now = clock()
         approval = _sign_approval(draft, submitted, approver=actor_id, now=now)
         _check_current_source_time(draft, latest_review, clock())
     elif action == "activate":
         _verify_frozen_approval(draft, events, now)
-        _recheck_source(draft, latest_review, clock())
+        check_execution(_recheck_source(draft, latest_review, clock()))
         now = clock()
         _check_current_source_time(draft, latest_review, now)
     return MechanisticEvent(status=next_status, actor_id=actor_id, recorded_at=now, approval=approval)

@@ -72,7 +72,7 @@ def test_configured_worker_executes_after_persisting_first_access(compiler_sourc
     with TestClient(app, headers=case.client.headers):
         assert completed.wait(5)
     run = body(case.client.get(f"/v1/verifications/{run_id}"), 200)
-    assert run["status"] == "succeeded"
+    assert run["status"] == "failed" and run["reason"] == "missing_execution_provenance"
     assert len(executions) == 1 and run["execution"]["id"] == str(executions[0])
     assert run["execution"]["finished_at"]
 
@@ -112,7 +112,8 @@ def test_duplicate_workers_execute_exactly_once_across_connections(compiler_sour
         assert worker_for(case, restarted, run_pair).execute(case.tenant, run_id) is False
     assert len(executions) == 1
     run = body(case.client.get(f"/v1/verifications/{run_id}"), 200)
-    assert run["status"] == "succeeded" and run["execution"]["id"] == str(executions[0])
+    assert run["status"] == "failed" and run["reason"] == "missing_execution_provenance"
+    assert run["execution"]["id"] == str(executions[0])
 
 
 @pytest.mark.parametrize(("change", "reason"), [

@@ -5,13 +5,15 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 import json
+from os import environ
 from pathlib import Path
 from typing import Annotated, Any, Callable, Literal, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field, TypeAdapter, model_serializer, model_validator
 
 from backend.core.idempotency import compute_request_hash
+from backend.core.model_composition import LoRAComposition, ModelComposition, composition_artifact_digest
 from backend.schemas.entities import StrictModel
 
 
@@ -124,14 +126,16 @@ DEFAULT_ARCHITECTURES: dict[str, ArchitectureSpec] = {
 }
 
 
-CheckpointRevision = Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+CheckpointRevision = Annotated[str, Field(pattern=r"^(?:[0-9a-f]{40}|local-sha256-[0-9a-f]{64})$")]
 CheckpointDigest = Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+CheckpointDtype = Literal["float32", "float16", "bfloat16"]
 Operation = Literal["behavioral", "capture", "intervention"]
 _CHECKPOINT_FILES = {
     "config.json", "generation_config.json", "model.safetensors", "tokenizer.json",
     "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json", "merges.txt", "vocab.json",
 }
 _REQUIRED_FILES = {"config.json", "tokenizer.json", "model.safetensors"}
+_IMPLICIT_COMPOSITION_FILES = {"adapter_config.json", "adapter_model.bin", "adapter_model.safetensors", "chat_template.jinja"}
 
 
 class CheckpointCaps(StrictModel):
@@ -156,12 +160,49 @@ class ApprovedCheckpoint(StrictModel):
     device: Literal["cpu", "cuda"] = "cpu"
     files: dict[str, CheckpointDigest]
     caps: CheckpointCaps = Field(default_factory=CheckpointCaps)
+    composition: ModelComposition | None = None
+    dtype: CheckpointDtype | None = None
 
     @model_validator(mode="after")
     def validate_files(self):
-        if not _REQUIRED_FILES <= self.files.keys() <= _CHECKPOINT_FILES:
-            raise ValueError("Checkpoint manifest must pin config.json, tokenizer.json and model.safetensors")
+        adapter_files = ({adapter.weights_file for adapter in self.composition.adapters}
+                         if isinstance(self.composition, LoRAComposition) else set())
+        optional = {"chat_template.jinja"} if self.composition is not None else set()
+        required = _REQUIRED_FILES | adapter_files
+        allowed = _CHECKPOINT_FILES | optional | adapter_files
+        if not required <= self.files.keys() <= allowed:
+            raise ValueError("Checkpoint manifest must pin the required model, tokenizer and declared adapter files")
         return self
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_manifest(self, serialize):
+        data = serialize(self)
+        return {key: value for key, value in data.items() if key not in {"composition", "dtype"} or value is not None}
+
+    @property
+    def artifact_digest(self) -> str:
+        return composition_artifact_digest(self.files, self.composition)
+
+    @property
+    def expected_local_revision(self) -> str:
+        return "local-sha256-" + self.artifact_digest.removeprefix("sha256:")
+
+    def validate_revision_identity(self) -> None:
+        if self.composition is not None and self.composition.kind != "base":
+            if self.revision != self.expected_local_revision:
+                raise ValueError("A derived checkpoint revision must match its local content digest")
+        elif self.revision.startswith("local-sha256-"):
+            raise ValueError("A local revision requires a declared derivative composition")
+
+    @property
+    def execution_unavailable_reason(self) -> str | None:
+        if self.composition is not None and self.composition.kind != "base":
+            return {
+                "fine_tune": "unverified_derived_checkpoint",
+                "quantized": "unverified_quantization",
+                "lora": "unverified_adapter_stack",
+            }[self.composition.kind]
+        return "unverified_execution_profile" if self.dtype not in {None, "float32"} else None
 
 
 def read_approved_checkpoints(path: str) -> list[ApprovedCheckpoint]:
@@ -179,26 +220,55 @@ def file_digest(path: Path) -> str:
     return "sha256:" + digest.hexdigest()
 
 
-def resolve_approved_checkpoint(entry: ApprovedCheckpoint, cache: Path, adapter_version: str) -> tuple[Path, dict]:
-    if entry.adapter != "transformer":
-        raise ValueError("The configured adapter is unsupported")
-    if entry.tokenizer_revision != entry.revision:
-        raise ValueError("Tokenizer revision differs from the pinned checkpoint")
-    if entry.device != "cpu":
-        raise ValueError("CUDA has no verified execution profile")
-    root = cache.resolve() / ("models--" + entry.model_id.replace("/", "--"))
+def configured_checkpoint_cache() -> Path:
+    hub_home = Path(environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
+    return Path(environ.get("HF_HUB_CACHE", hub_home / "hub"))
+
+
+def verify_checkpoint_inventory(entry: ApprovedCheckpoint, cache: Path) -> tuple[Path, dict]:
+    """Verify the pinned file inventory without importing a model loader."""
+    cache = cache.resolve()
+    root = cache / ("models--" + entry.model_id.replace("/", "--"))
     snapshot = root / "snapshots" / entry.revision
-    if not snapshot.is_dir():
+    if not snapshot.resolve().is_relative_to(cache) or not snapshot.is_dir():
         raise ValueError("The pinned checkpoint is absent from the local cache")
-    existing = {path.name for path in snapshot.iterdir() if path.name in _CHECKPOINT_FILES}
+    existing = {path.name for path in snapshot.iterdir()
+                if entry.composition is not None or path.name in _CHECKPOINT_FILES | _IMPLICIT_COMPOSITION_FILES}
     if existing != entry.files.keys():
         raise ValueError("The pinned checkpoint manifest does not match the cached files")
     for name, digest in entry.files.items():
         path = snapshot / name
-        if not path.resolve().is_relative_to(cache.resolve()) or not path.is_file() or file_digest(path) != digest:
+        if not path.resolve().is_relative_to(cache) or not path.is_file() or file_digest(path) != digest:
             raise ValueError(f"The cached checkpoint digest differs for {name}")
     configuration = json.loads((snapshot / "config.json").read_bytes())
-    family = configuration.get("model_type") if isinstance(configuration, dict) else None
+    if not isinstance(configuration, dict):
+        raise ValueError("The pinned checkpoint config must be a JSON object")
+    if ((entry.composition is None or entry.composition.kind != "quantized")
+            and configuration.get("quantization_config") is not None):
+        raise ValueError("A quantized checkpoint requires a declared composition")
+    return snapshot, configuration
+
+
+def resolve_approved_checkpoint(
+    entry: ApprovedCheckpoint, cache: Path, adapter_version: str, *, allow_derived: bool = False,
+) -> tuple[Path, dict]:
+    entry.validate_revision_identity()
+    reason = entry.execution_unavailable_reason
+    if reason and not (allow_derived and reason == "unverified_derived_checkpoint" and entry.dtype in {None, "float32"}):
+        raise ValueError(f"No qualified execution profile for this checkpoint ({reason})")
+    if entry.adapter != "transformer":
+        raise ValueError("The configured adapter is unsupported")
+    if entry.tokenizer_revision != entry.revision and not entry.revision.startswith("local-sha256-"):
+        raise ValueError("Tokenizer revision differs from the pinned checkpoint")
+    if entry.device != "cpu":
+        raise ValueError("CUDA has no verified execution profile")
+    snapshot, configuration = verify_checkpoint_inventory(entry, cache)
+    return snapshot, checkpoint_runtime_profile(entry, configuration, adapter_version)
+
+
+def checkpoint_runtime_profile(entry: ApprovedCheckpoint, configuration: dict, adapter_version: str) -> dict:
+    """Derive runtime identity from a verified configuration and the local runtime."""
+    family = configuration.get("model_type")
     if not isinstance(family, str) or family not in DEFAULT_ARCHITECTURES:
         raise ValueError("The pinned checkpoint has an unsupported architecture")
     site = DEFAULT_ARCHITECTURES[family]
@@ -216,10 +286,16 @@ def resolve_approved_checkpoint(entry: ApprovedCheckpoint, cache: Path, adapter_
                "dependencies": libraries, "architecture": {"family": family, **dimensions},
                "caps": entry.caps.model_dump(),
                "inference_settings": {"attention": "eager", "use_cache": False, "training": False}}
+    profile["fingerprint"] = checkpoint_runtime_fingerprint(profile, entry)
+    return profile
+
+
+def checkpoint_runtime_fingerprint(profile: dict, entry: ApprovedCheckpoint) -> str:
+    """Bind verified runtime metadata to the operator's checkpoint registration."""
     scope = entry.model_dump(mode="json", exclude={"rights", "operations", "family_id"})
     scope.update(rights=sorted(entry.rights), operations=sorted(entry.operations))
-    profile["fingerprint"] = compute_request_hash({**profile, "registration": scope})
-    return snapshot, profile
+    return compute_request_hash({**{key: value for key, value in profile.items() if key != "fingerprint"},
+                                 "registration": scope})
 
 _FAMILY_ALIASES: dict[str, str] = {
     "qwen": "qwen2",

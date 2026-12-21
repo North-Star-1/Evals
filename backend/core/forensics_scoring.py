@@ -186,7 +186,7 @@ def _group_interval(values: list[float]) -> tuple[float, float]:
 
 def summarize_validation(rows: list[dict], *, site_id: str, sham_tolerance: float,
                          epsilon: float = RESTORATION_EPSILON, direction: str = "increase",
-                         num_comparisons: int = 1, alpha: float = 0.05) -> dict:
+                         num_comparisons: int = 1, alpha: float = 0.05, capital_controls: bool = False) -> dict:
     """Aggregate prejoined validation arms by seed, input and independent factual group."""
     if (not math.isfinite(sham_tolerance) or sham_tolerance < 0 or not math.isfinite(epsilon) or epsilon < 0
             or direction not in {"increase", "decrease"} or num_comparisons < 1
@@ -201,6 +201,7 @@ def summarize_validation(rows: list[dict], *, site_id: str, sham_tolerance: floa
     trivial_restoration_rows = 0
     eligible_rows = 0
     groups_by_input = {}
+    arms = ("clean", "changed", "changed_sham", "patched", "matched_control") if capital_controls else VALIDATION_ARMS
     for row in rows:
         previous = groups_by_input.setdefault(row["input_id"], row["group_id"])
         if not previous or previous != row["group_id"]:
@@ -212,8 +213,9 @@ def summarize_validation(rows: list[dict], *, site_id: str, sham_tolerance: floa
         locator = (group, input_id, seed)
         repeated_seed = locator in seeds
         seeds.add(locator)
-        scores = {arm: row.get("scores", {}).get(arm) for arm in VALIDATION_ARMS}
-        output = {**row, "scores": scores, "used_for_group_estimate": False}
+        retained = row.get("scores", {})
+        scores = {arm: retained.get(arm) for arm in arms}
+        output = {**row, "scores": retained if capital_controls else scores, "used_for_group_estimate": False}
         measured.append(output)
         reason = row.get("exclusion_reason")
         if row.get("site_id") != site_id:
@@ -221,7 +223,7 @@ def summarize_validation(rows: list[dict], *, site_id: str, sham_tolerance: floa
         elif not all(type(score) in {int, float} and math.isfinite(score) for score in scores.values()):
             reason = reason or "missing_or_invalid_arm"
         if not reason:
-            clean, changed, sham, patched, control = (scores[arm] for arm in VALIDATION_ARMS)
+            clean, changed, sham, patched, control = (scores[arm] for arm in arms)
             gap = clean - changed
             output.update(clean_gap=gap, patch_effect=patched - changed, sham_effect=sham - changed,
                           matched_effect=patched - control, restoration=restoration_ratio(clean, changed, patched, epsilon),

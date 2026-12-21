@@ -56,8 +56,12 @@ class TransformerForensicsAdapter:
         checkpoint: ApprovedCheckpoint | None = None,
         cache: Path | None = None,
         runtime_fingerprint: str | None = None,
+        allow_derived: bool = False,
     ):
-        validate_revision(revision)
+        local = bool(checkpoint and allow_derived and revision == checkpoint.revision
+                     and revision.startswith("local-sha256-"))
+        if not local:
+            validate_revision(revision)
         import torch
 
         self.model_id = model_id
@@ -70,20 +74,22 @@ class TransformerForensicsAdapter:
 
             source = self.model_id
             if checkpoint is not None:
-                path, profile = resolve_approved_checkpoint(checkpoint, cache, self.adapter_version)
+                path, profile = resolve_approved_checkpoint(
+                    checkpoint, cache, self.adapter_version, allow_derived=allow_derived,
+                )
                 if profile["fingerprint"] != runtime_fingerprint:
                     raise ValueError("Approved checkpoint runtime fingerprint changed")
                 source = str(path)
             self.tokenizer = AutoTokenizer.from_pretrained(
                 source,
-                revision=revision,
+                revision=None if local else revision,
                 local_files_only=True,
                 trust_remote_code=False,
             )
             self.model = (
                 AutoModelForCausalLM.from_pretrained(
                     source,
-                    revision=revision,
+                    revision=None if local else revision,
                     local_files_only=True,
                     trust_remote_code=False,
                     attn_implementation=self.inference_settings["attention"],
@@ -204,13 +210,18 @@ class TransformerForensicsAdapter:
         return {"forward_hooks_restored": self._hook_ids() == self._original_hooks}
 
     def capture(self, *, layers, token_indices, component: str = "residual"):
+        return {key: value.tolist() for key, value in self.capture_vectors(
+            layers=layers, token_indices=token_indices, component=component,
+        ).items()}
+
+    def capture_vectors(self, *, layers, token_indices, component: str = "residual"):
         self.validate_selection(layers, token_indices, 1_000_000)
         captured = {}
 
         def recorder(layer):
             def hook(module, inputs, output):
                 hidden = output[0] if isinstance(output, tuple) else output
-                captured[f"layer.{layer}"] = hidden[0, token_indices, :].detach().cpu().tolist()
+                captured[f"layer.{layer}"] = hidden[0, token_indices, :].detach().cpu()
             return hook
 
         try:
@@ -271,8 +282,8 @@ class TransformerForensicsAdapter:
                                 "mlp": architecture.mlp_attr},
         }
 
-    def inspect_prediction(self, *, layer, position, candidate, top_k=5, tolerance=1e-5):
-        """Project one residual position through final normalization and the output head."""
+    def prediction_projections(self, *, layer, position):
+        """Read the selected projection, final projection and direct logits in one forward."""
         self.validate_selection([layer], [position], 1_000_000)
         blocks = self._blocks()
         family = self._get_arch().family
@@ -280,11 +291,7 @@ class TransformerForensicsAdapter:
         norm = getattr(backbone, "ln_f" if family == "gpt2" else "norm", None)
         output_head = self.model.get_output_embeddings()
         if not callable(norm) or not callable(output_head):
-            return {"unavailable_reason": "Final normalization or vocabulary projection is unavailable."}
-        token_ids = self.tokenizer.encode(candidate, add_special_tokens=False)
-        if len(token_ids) != 1:
-            return {"unavailable_reason": "Candidate rank requires one vocabulary token."}
-        candidate_id = token_ids[0]
+            return None
         selected = {}
 
         def capture(index):
@@ -301,45 +308,69 @@ class TransformerForensicsAdapter:
                 direct = self.model(self.tokens, use_cache=False).logits[0, position].float()
                 projected = {index: output_head(norm(vector.unsqueeze(0)))[0].float()
                              for index, vector in selected.items()}
-                direct_p = direct.softmax(-1)
-                projected_p = projected[final].softmax(-1)
-                maximum_error = float((direct_p - projected_p).abs().max().item())
-                parity = int(projected_p.argmax()) == int(direct_p.argmax()) and maximum_error <= tolerance
-                if not parity:
-                    return {"unavailable_reason": "Final residual projection differs from direct inference.",
-                            "maximum_probability_error": maximum_error, "tolerance": tolerance}
-                probabilities = projected[layer].softmax(-1)
-                logits_log_prob = projected[layer].log_softmax(-1)
-                top = probabilities.topk(min(top_k, probabilities.shape[0]))
-                return {"layer": layer, "position": position, "candidate_id": candidate_id,
-                        "candidate_probability": float(probabilities[candidate_id]),
-                        "candidate_rank": int((probabilities > probabilities[candidate_id]).sum().item()) + 1,
-                        "entropy": float(-(probabilities * logits_log_prob).sum()),
-                        "top_k": [{"id": index, "text": self.tokenizer.decode([index]), "probability": score}
-                                  for index, score in zip(top.indices.tolist(), top.values.tolist())],
-                        "final_parity": {"valid": parity, "maximum_probability_error": maximum_error,
-                                         "tolerance": tolerance, "top_token_id": int(direct_p.argmax())}}
+                return projected[layer], projected[final], direct
         finally:
             self.clear_hooks()
+
+    def inspect_prediction(self, *, layer, position, candidate, top_k=5, tolerance=1e-5):
+        """Project one residual position through final normalization and the output head."""
+        self.validate_selection([layer], [position], 1_000_000)
+        token_ids = self.tokenizer.encode(candidate, add_special_tokens=False)
+        if len(token_ids) != 1:
+            return {"unavailable_reason": "Candidate rank requires one vocabulary token."}
+        candidate_id = token_ids[0]
+        projections = self.prediction_projections(layer=layer, position=position)
+        if projections is None:
+            return {"unavailable_reason": "Final normalization or vocabulary projection is unavailable."}
+        selected, final, direct = projections
+        direct_p, projected_p = direct.softmax(-1), final.softmax(-1)
+        maximum_error = float((direct_p - projected_p).abs().max().item())
+        parity = int(projected_p.argmax()) == int(direct_p.argmax()) and maximum_error <= tolerance
+        if not parity:
+            return {"unavailable_reason": "Final residual projection differs from direct inference.",
+                    "maximum_probability_error": maximum_error, "tolerance": tolerance}
+        probabilities = selected.softmax(-1)
+        logits_log_prob = selected.log_softmax(-1)
+        top = probabilities.topk(min(top_k, probabilities.shape[0]))
+        return {"layer": layer, "position": position, "candidate_id": candidate_id,
+                "candidate_probability": float(probabilities[candidate_id]),
+                "candidate_rank": int((probabilities > probabilities[candidate_id]).sum().item()) + 1,
+                "entropy": float(-(probabilities * logits_log_prob).sum()),
+                "top_k": [{"id": index, "text": self.tokenizer.decode([index]), "probability": score}
+                          for index, score in zip(top.indices.tolist(), top.values.tolist())],
+                "final_parity": {"valid": parity, "maximum_probability_error": maximum_error,
+                                 "tolerance": tolerance, "top_token_id": int(direct_p.argmax())}}
+
+    def attention_rows(self, *, layer, position, padding_positions=()):
+        self.validate_selection([layer], [position], 1_000_000)
+        length = self.tokens.shape[1]
+        if length > 128:
+            raise ValueError("Attention inspection is limited to 128 prompt tokens.")
+        captured = {}
+
+        def capture(module, inputs, output):
+            if isinstance(output, tuple) and len(output) >= 2 and self.torch.is_tensor(output[1]):
+                captured["rows"] = output[1][0, :, position, :].detach().float().cpu().clone()
+
+        try:
+            self.handles.append(self._component_module(layer, "attn").register_forward_hook(capture))
+            with self.torch.inference_mode():
+                if padding_positions:
+                    mask = self.torch.ones_like(self.tokens)
+                    mask[0, list(padding_positions)] = 0
+                    self.model(self.tokens, attention_mask=mask, use_cache=False)
+                else:
+                    self.model(self.tokens, use_cache=False)
+        finally:
+            self.clear_hooks()
+        return captured.get("rows")
 
     def inspect_attention(self, *, layer, position):
         self.validate_selection([layer], [position], 1_000_000)
         length = self.tokens.shape[1]
         if length > 128:
             return {"unavailable_reason": "Attention inspection is limited to 128 prompt tokens."}
-        captured = {}
-
-        def capture(module, inputs, output):
-            if isinstance(output, tuple) and len(output) >= 2 and self.torch.is_tensor(output[1]):
-                captured["rows"] = output[1][0, :, position, :].detach().float().cpu()
-
-        try:
-            self.handles.append(self._component_module(layer, "attn").register_forward_hook(capture))
-            with self.torch.inference_mode():
-                self.model(self.tokens, use_cache=False)
-        finally:
-            self.clear_hooks()
-        rows = captured.get("rows")
+        rows = self.attention_rows(layer=layer, position=position)
         if rows is None:
             return {"unavailable_reason": "The checkpoint did not return attention weights."}
         if (rows.shape[-1] != length or not self.torch.isfinite(rows).all()
@@ -351,46 +382,31 @@ class TransformerForensicsAdapter:
                 "masked_key_positions": list(range(position + 1, length)),
                 "heads": [{"head": index, "weights": weights} for index, weights in enumerate(rows.tolist())]}
 
+    def continuation_logits(self, encoded: list[int]):
+        """Return next-token rows for a frozen teacher-forced continuation."""
+        prompt_len = self.tokens.shape[1]
+        if not encoded or prompt_len + len(encoded) - 1 > self._max_context():
+            raise ValueError("Continuation exceeds the supported model context or is empty")
+        with self.torch.inference_mode():
+            full_tokens = self.tokens
+            if len(encoded) > 1:
+                target_tensor = self.torch.tensor([encoded[:-1]], dtype=self.tokens.dtype, device=self.device)
+                full_tokens = self.torch.cat([self.tokens, target_tensor], dim=1)
+            return self.model(full_tokens, use_cache=False).logits[0, prompt_len - 1:].float()
+
     def _score_tokens(self, encoded: list[int]) -> dict[str, Any]:
         """Score single-token or multi-token target continuation under current hooks."""
-        with self.torch.inference_mode():
-            if len(encoded) == 1:
-                logits = self.model(self.tokens, use_cache=False).logits[0, -1].float()
-                log_probability = float(logits.log_softmax(dim=-1)[encoded[0]].item())
-                score = math.exp(log_probability)
-                return {
-                    "score": score,
-                    "log_prob": log_probability,
-                    "per_token_probs": [score],
-                    "per_token_log_probs": [log_probability],
-                    "logits": logits.detach().cpu().tolist(),
-                }
-
-            # Multi-token sequence probability: teacher-forced product of conditional probabilities.
-            if self.tokens.shape[1] + len(encoded) - 1 > self._max_context():
-                raise ValueError("Continuation exceeds the supported model context")
-            target_tensor = self.torch.tensor([encoded[:-1]], dtype=self.tokens.dtype, device=self.device)
-            full_tokens = self.torch.cat([self.tokens, target_tensor], dim=1)
-            logits_seq = self.model(full_tokens, use_cache=False).logits[0].float()
-            prompt_len = self.tokens.shape[1]
-            per_token_probs: list[float] = []
-            per_token_log_probs: list[float] = []
-            total_log_prob = 0.0
-            first_logits = logits_seq[prompt_len - 1]
-            for offset, tok_id in enumerate(encoded):
-                step_logits = logits_seq[prompt_len - 1 + offset]
-                step_log_prob = float(step_logits.log_softmax(dim=-1)[tok_id].item())
-                per_token_probs.append(math.exp(step_log_prob))
-                per_token_log_probs.append(step_log_prob)
-                total_log_prob += step_log_prob
-            return {
-                "score": math.exp(total_log_prob),
-                "log_prob": total_log_prob,
-                "mean_log_prob": total_log_prob / len(encoded),
-                "per_token_probs": per_token_probs,
-                "per_token_log_probs": per_token_log_probs,
-                "logits": first_logits.detach().cpu().tolist(),
-            }
+        logits = self.continuation_logits(encoded)
+        per_token = [float(row.log_softmax(dim=-1)[token_id].item()) for row, token_id in zip(logits, encoded, strict=True)]
+        total = sum(per_token)
+        result = {
+            "score": math.exp(total), "log_prob": total,
+            "per_token_probs": [math.exp(value) for value in per_token], "per_token_log_probs": per_token,
+            "logits": logits[0].detach().cpu().tolist(),
+        }
+        if len(encoded) > 1:
+            result["mean_log_prob"] = total / len(encoded)
+        return result
 
     def executor(self, *, target_token: str, foil_token: str | None = None,
                  metric: str | None = None, reduction: str | None = None):

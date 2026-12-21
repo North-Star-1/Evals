@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from backend.api.app import create_app
+from backend.core.capability_probes import OperationProbe, ProbeMeasurements
 from backend.core.model_registry import file_digest
 from backend.core.storage import ControlPlaneStore
 from backend.tests.test_investigation_findings import body, post
@@ -48,6 +49,15 @@ def checkpoint(compiler_source, monkeypatch, tmp_path):
     manifest.write_text(json.dumps([entry]), encoding="utf-8")
     monkeypatch.setenv("EVALS_MODEL_REGISTRY_PATH", str(manifest))
     monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    # These placeholder weight bytes exercise dispatch and claims. Real probe behavior has its own A04 tests.
+    def measured_probe(_entry, _cache, _runtime, _profile, operations):
+        return {operation: OperationProbe(status="eligible", measurements=ProbeMeasurements(
+            forward_passes={"behavioral": 2, "capture": 3, "intervention": 12}[operation],
+            vocabulary_size=64, prompt_tokens=5, layers=2, hidden_size=8, forward_hooks_restored=True,
+            parity_error=0.0, sham_error=0.0,
+        )) for operation in operations}
+
+    monkeypatch.setattr("backend.core.capability_probes.execute_probe", measured_probe)
     return entry, manifest, weights
 
 
@@ -61,6 +71,47 @@ def persisted_records(database):
             table: [json.loads(row[0]) for row in connection.execute(f"SELECT data_json FROM {table} ORDER BY rowid")]
             for table in ("model_versions", "verification_outbox", "verification_runs")
         }
+
+
+def test_a11_contract_pins_the_measured_reference_version_and_family(compiler_source, checkpoint):
+    case = compiler_source
+    entry, manifest, _ = checkpoint
+    model = body(post(case.client, MODEL_VERSIONS, registration_request(case, entry)), 202)["model_version"]
+    selection = {**case.request, "reference_version_id": model["id"]}
+    case.install_package(reviewed=True)
+    assert body(post(case.client, case.url, selection), 409)["error"] == "reference_checkpoint_mismatch"
+
+    def bind_reference(records):
+        records["source_eligibility.json"].update(checkpoint_digest=model["artifact_digest"], num_layers=2)
+        records["model_identity.json"].update(
+            checkpoint_digest=model["artifact_digest"], model_id=model["model_id"], requested_revision=model["revision"],
+        )
+        for name in ("run.json", "rerun.json"):
+            records[name]["checkpoint_digest"] = model["artifact_digest"]
+
+    case.install_package(reviewed=True, edit_records=bind_reference)
+    draft = body(post(case.client, case.url, selection), 201)
+    execution = draft["execution"]
+    assert execution["candidate_family_id"] == model["family_id"]
+    assert execution["reference"]["model_version_id"] == model["id"]
+    assert execution["reference"]["artifact_digest"] == model["artifact_digest"]
+    assert execution["reference"]["capability_proof_id"]
+    assert execution["profile"]["device"] == "cpu" and execution["profile"]["dtype"] == "float32"
+    target = f"/v1/mechanistic-contracts/{draft['id']}/versions/{draft['version']}"
+    expected = {"expected_digest": draft["contract_digest"]}
+    body(post(case.client, target + "/review", expected), 200)
+    body(post(case.client, target + "/approve", expected, headers=case.reviewer_auth), 200)
+    active = body(post(case.client, target + "/activate", expected, headers=case.reviewer_auth), 200)
+    wrong_family = {**subscription_request(active), "family_id": fixture_id(22)}
+    assert body(post(case.client, SUBSCRIPTIONS, wrong_family), 409)["error"] == "candidate_family_mismatch"
+    body(post(case.client, SUBSCRIPTIONS, subscription_request(active)), 201)
+    alias = {**entry, "target_id": "new-alias"}
+    manifest.write_text(json.dumps([entry, alias]), encoding="utf-8")
+    registered = body(post(case.client, MODEL_VERSIONS, registration_request(case, alias)), 202)
+    event = body(case.client.get(registered["status_url"]), 200)
+    run_id, = event["runs"]
+    frozen = body(case.client.get(f"/v1/verifications/{run_id}/plan"), 200)["plan"]
+    assert frozen["reference"] == execution["reference"]
 
 
 def test_registration_dispatches_only_matching_project_family_and_trigger(compiler_source, checkpoint):

@@ -31,4 +31,5 @@ include = ["backend*"]
 exclude = ["backend.tests*"]
 
 [tool.setuptools.package-data]
+"backend" = ["migrations/0002_model_lineage.sql", "migrations/0003_capability_proofs.sql", "migrations/0004_verification_plans.sql", "migrations/0005_verification_recovery.sql", "migrations/0006_behavioral_comparisons.sql", "migrations/0007_mechanistic_decisions.sql", "migrations/0008_continuous_triggers.sql"]
 "backend.core" = ["reference-v1.yaml"]

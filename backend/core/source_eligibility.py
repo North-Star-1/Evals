@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from datetime import datetime
 from io import BytesIO
+import json
 from typing import Annotated, Literal
 from uuid import UUID
 from zipfile import BadZipFile, ZipFile
@@ -10,7 +11,7 @@ from zlib import error as ZlibError
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from pydantic import AwareDatetime, Field, FiniteFloat, ValidationError
+from pydantic import AwareDatetime, Field, FiniteFloat, TypeAdapter, ValidationError
 
 from backend.core.bundles import verify_bundle_archive
 from backend.core.diagnostic_experiments import DiagnosticPlan, planned_sweep_cells
@@ -22,6 +23,8 @@ from backend.schemas.entities import Sha256Digest, StrictModel
 
 
 _SOURCE_SCHEMA = "capital-source.v1"
+GPT2_CAPITAL_FREEZE_DIGEST = "sha256:a41918e8b48495e85c038de6867250b19dbc5e58f9d88989c0f1941e32fb29a6"
+GPT2_CAPITAL_PLAN_DIGEST = "sha256:59b937bd03b448b252b094df60446ca4d4b834f4fcc9a250e13142c94af6c267"
 _MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 _MAX_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 _REQUIRED_ARMS = (
@@ -111,6 +114,21 @@ class VerifiedCapitalSource(StrictModel):
     reference: RetainedSourceRun
     rerun: RetainedSourceRun
     manifest_digest: Sha256Digest
+    investigation_id: UUID | None = None
+    model_id: str | None = None
+    model_revision: str | None = None
+    reference_artifacts: dict[Sha256Digest, Sha256Digest] = Field(default_factory=dict)
+
+
+class RetainedSourceArtifact(StrictModel):
+    run_id: UUID
+    artifact_id: UUID
+    sha256: Sha256Digest
+    path: str
+    retention_until: AwareDatetime
+
+
+_ARTIFACTS = TypeAdapter(list[RetainedSourceArtifact])
 
 
 def _verify_source_signature(
@@ -162,6 +180,8 @@ def _check_capital_plan(plan: DiagnosticPlan, source: CapitalSource) -> list[dic
             or not hypothesis or not plan.controls.bidirectional or 0.5 not in plan.controls.sensitivity_scales):
         raise SourceEligibilityError("incomplete_plan", "The frozen validation plan lacks required controls or lineage")
     inputs = {row.id: row for row in plan.inputs}
+    if len(set(plan.seeds)) != len(plan.seeds):
+        raise SourceEligibilityError("duplicate_repetition_seed", "The signed source repeats a seed within each input")
     if (len(inputs) != len(plan.inputs) or set(inputs) != set(source.controls)
             or len(plan.dataset.sample_ids) != len(inputs) or set(plan.dataset.sample_ids) != set(inputs)
             or hypothesis.planned_groups != len({row.group_id for row in plan.inputs})
@@ -188,6 +208,23 @@ def _check_capital_plan(plan: DiagnosticPlan, source: CapitalSource) -> list[dic
     return cells
 
 
+def _retained_artifact_rows(bundle, manifest, reference, rerun, source):
+    rows = _ARTIFACTS.validate_json(bundle.read("artifact_manifests.json"))
+    retained = {run.run_id: {} for run in (reference, rerun)}
+    for record in rows:
+        path = f"artifacts/{record.run_id}/{record.artifact_id}.json"
+        if (record.run_id not in retained or record.path != path or record.retention_until < source.evidence_expires_at
+                or manifest["files"].get(path, {}).get("sha256") != record.sha256):
+            raise SourceEligibilityError("source_artifact_mismatch", "The retained source artifact has conflicting provenance")
+        artifact = json.loads(bundle.read(path))
+        cell_id = artifact["cell_id"]
+        run_rows = retained[record.run_id]
+        if cell_id in run_rows:
+            raise SourceEligibilityError("source_artifact_mismatch", "The retained source repeats a diagnostic cell")
+        run_rows[cell_id] = (record.sha256, artifact)
+    return retained
+
+
 def verify_capital_source(
     archive: bytes | None, signature: SourceSignature | None, *, trusted_public_keys: Mapping[str, bytes],
     expected: SourceBinding, now: datetime, revoked_key_ids: frozenset[str] = frozenset(),
@@ -210,13 +247,32 @@ def verify_capital_source(
                 raise SourceEligibilityError("source_archive_too_large", "The unpacked source exceeds its size limit")
             manifest = verify_bundle_archive(BytesIO(archive), expected_manifest_digest=signature.manifest_digest)
             source = CapitalSource.model_validate_json(bundle.read("source_eligibility.json"))
+            investigation = json.loads(bundle.read("investigation.json"))
+            model = json.loads(bundle.read("model_identity.json"))
             raw_plan = bundle.read("plan.json")
             plan = DiagnosticPlan.model_validate_json(raw_plan)
             reference = RetainedSourceRun.model_validate_json(bundle.read("run.json"))
             rerun = RetainedSourceRun.model_validate_json(bundle.read("rerun.json"))
+            retained = _retained_artifact_rows(bundle, manifest, reference, rerun, source)
+            investigation_id = UUID(investigation["id"]) if isinstance(investigation, dict) and "id" in investigation else None
+            model_id = model.get("model_id") if isinstance(model, dict) else None
+            model_revision = model.get("requested_revision") if isinstance(model, dict) else None
+            if any(value is not None and not isinstance(value, str) for value in (model_id, model_revision)):
+                raise SourceEligibilityError("invalid_source_schema", "The signed model identity is invalid")
+            if _sha256_digest(raw_plan) == GPT2_CAPITAL_PLAN_DIGEST:
+                signer = manifest.get("source_signer_actor_id")
+                if not isinstance(signer, str) or UUID(signer) in {source.author_id, source.review.reviewer_id}:
+                    raise SourceEligibilityError("source_signer_required", "Capital source requires a separate signing actor")
+                provenance = json.loads(bundle.read("discovery/provenance.json"))
+                discovery = bundle.read("discovery/development-search.json")
+                if (provenance != {**plan.discovery.model_dump(mode="json"),
+                                   "origin": "retained_local_development_search",
+                                   "freeze_digest": GPT2_CAPITAL_FREEZE_DIGEST}
+                        or _sha256_digest(discovery) != plan.discovery.artifact_digest):
+                    raise SourceEligibilityError("capital_discovery_mismatch", "The source discovery provenance differs")
     except SourceEligibilityError:
         raise
-    except (KeyError, ValidationError) as exc:
+    except (KeyError, TypeError, ValidationError) as exc:
         raise SourceEligibilityError("invalid_source_schema", "Required versioned source records are invalid or missing") from exc
     except (BadZipFile, ValueError, ZlibError) as exc:
         raise SourceEligibilityError("invalid_source_archive", "The signed source archive failed integrity checks") from exc
@@ -224,6 +280,14 @@ def verify_capital_source(
     if source.evidence_scope == "synthetic" and not allow_synthetic:
         raise SourceEligibilityError("synthetic_source", "Synthetic fixtures cannot establish production source eligibility")
     review = source.review
+    if (not isinstance(investigation, dict) or investigation.get("project_id") != str(expected.project_id)
+            or ("investigation_id" in manifest and investigation.get("id") != manifest["investigation_id"])):
+        raise SourceEligibilityError("source_binding_mismatch", "The signed investigation does not match the source project")
+    # The source fixture format uses checkpoint_digest and the operator export uses artifact_digest.
+    checkpoint_digests = [model[key] for key in ("checkpoint_digest", "artifact_digest")
+                          if isinstance(model, dict) and key in model]
+    if not checkpoint_digests or any(value != source.checkpoint_digest for value in checkpoint_digests):
+        raise SourceEligibilityError("source_binding_mismatch", "The signed model identity does not match the source checkpoint")
     if (source.binding != expected or review.id != expected.review_id or review.finding_id != expected.finding_id
             or review.finding_revision != expected.finding_revision or review.reviewer_id == source.author_id):
         raise SourceEligibilityError("source_binding_mismatch", "The archive does not bind the resolved finding and reviewer")
@@ -249,6 +313,19 @@ def verify_capital_source(
     cells = _check_capital_plan(plan, source)
     original = _required_measurements(reference, cells, source, plan.absolute_tolerance)
     repeated = _required_measurements(rerun, cells, source, plan.absolute_tolerance)
+    if any(retained.values()) or plan_digest == GPT2_CAPITAL_PLAN_DIGEST:
+        expected_cells = {row["cell_id"] for row in cells}
+        for run, measurements in ((reference, original), (rerun, repeated)):
+            artifacts = retained[run.run_id]
+            if artifacts.keys() != expected_cells:
+                raise SourceEligibilityError("source_artifact_mismatch", "The signed source lacks the exact retained cells")
+            for cell in cells:
+                cell_id = cell["cell_id"]
+                _, artifact = artifacts[cell_id]
+                scores = {arm: measurements[cell_id, arm].score for arm in _REQUIRED_ARMS}
+                if (any(artifact.get(key) != value for key, value in cell.items()) or artifact.get("scores") != scores
+                        or artifact.get("control_mapping") != source.controls[cell["input_id"]].model_dump(mode="json")):
+                    raise SourceEligibilityError("source_artifact_mismatch", "Retained cell evidence differs from the signed measurements")
     for cell in cells:
         for arm in _REQUIRED_ARMS:
             key = (cell["cell_id"], arm)
@@ -256,4 +333,6 @@ def verify_capital_source(
                 raise SourceEligibilityError("rerun_mismatch", f"Cell {cell['cell_id']} did not reproduce {arm}")
     return VerifiedCapitalSource(
         source=source, plan=plan, reference=reference, rerun=rerun, manifest_digest=signature.manifest_digest,
+        investigation_id=investigation_id, model_id=model_id, model_revision=model_revision,
+        reference_artifacts={cell_id: item[0] for cell_id, item in retained[reference.run_id].items()},
     )

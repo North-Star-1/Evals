@@ -5,6 +5,7 @@ import { forensicsWorkspaceView } from "./forensics.js";
 import { renderExplorerWorkspace } from "./explorer_dom.js";
 import { evidenceLabel } from "./explorer.js";
 import { mountInvestigations } from "./investigations.js";
+import { mountReferenceWorkflow } from "./reference.js";
 import "./visuals.js";
 
 const $ = (id) => document.getElementById(id);
@@ -32,19 +33,24 @@ const investigations = mountInvestigations(notice, async (draft) => {
   location.hash = "contracts";
 });
 const assuranceSections = new Set(["#projects", "#contracts", "#campaigns", "#explorer", "#release-report"]);
+const referenceWorkflow = mountReferenceWorkflow();
 
 function showWorkspace() {
   const hash = window.location.hash;
   const assurance = assuranceSections.has(hash);
   const forensics = hash === "#forensics";
-  $("investigations").hidden = assurance || forensics;
+  const reference = hash === "#reference";
+  $("investigations").hidden = assurance || forensics || reference;
   $("assurance-workspace").hidden = !assurance;
   $("forensics").hidden = !forensics;
-  $("workspace-title").textContent = assurance ? "Deployment assurance" : (forensics ? "Model forensics" : "Investigations");
+  $("reference-workspace").hidden = !reference;
+  $("workspace-title").textContent = reference ? "Reference verification"
+    : assurance ? "Deployment assurance" : forensics ? "Model forensics" : "Investigations";
   for (const link of document.querySelectorAll("aside nav a")) {
     const current = (assurance && link.hash === "#projects")
       || (forensics && link.hash === "#forensics")
-      || (!assurance && !forensics && link.hash === "#investigations");
+      || (reference && link.hash === "#reference")
+      || (!assurance && !forensics && !reference && link.hash === "#investigations");
     if (current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -167,11 +173,13 @@ action("connection", "submit", async () => {
   tenantId = session.tenant_id;
   $("session").textContent = role + " · tenant " + session.tenant_id;
   await Promise.all([investigations.connect(client, role, session.tenant_id, session.actor_id), refresh()]);
+  referenceWorkflow.connect(client, session);
   notice("Workspace connected.");
 });
 $("disconnect").addEventListener("click", () => {
   stopMonitoring(); api = null; role = null; projects = []; contracts = [];
   investigations.disconnect();
+  referenceWorkflow.disconnect();
   $("token").value = ""; $("session").textContent = "Disconnected.";
   $("project-list").replaceChildren(); displayProject();
   $("campaign-detail").replaceChildren(); $("monitor-status").textContent = "Monitoring stopped.";
