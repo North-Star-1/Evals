@@ -444,3 +444,5 @@ aside nav a:hover svg{color:var(--pr);transform:translateX(1px)}
 .reference-table { overflow-x: auto; margin-block: 0.75rem; }
 .reference-table th, .reference-table td { white-space: nowrap; }
 .reference-table caption { text-align: left; padding: 0.5rem; }
+.drift-loss { background: rgba(222, 80, 92, 0.18); }
+.drift-gain { background: rgba(44, 167, 135, 0.18); }

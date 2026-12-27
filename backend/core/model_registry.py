@@ -14,6 +14,7 @@ from pydantic import Field, TypeAdapter, model_serializer, model_validator
 
 from backend.core.idempotency import compute_request_hash
 from backend.core.model_composition import LoRAComposition, ModelComposition, composition_artifact_digest
+from backend.core import neutrino_runtime
 from backend.schemas.entities import StrictModel
 
 
@@ -170,6 +171,12 @@ class ApprovedCheckpoint(StrictModel):
         optional = {"chat_template.jinja"} if self.composition is not None else set()
         required = _REQUIRED_FILES | adapter_files
         allowed = _CHECKPOINT_FILES | optional | adapter_files
+        if self.adapter == neutrino_runtime.ADAPTER:
+            if (self.model_id != neutrino_runtime.MODEL_ID or self.device != "cuda" or self.dtype != "bfloat16"
+                    or (self.composition is not None and self.composition.kind not in {"base", "fine_tune"})):
+                raise ValueError("Neutrino requires a base or derived TRTC v4 CUDA bfloat16 checkpoint")
+            required = (_REQUIRED_FILES - {"model.safetensors"}) | {neutrino_runtime.CONTAINER}
+            allowed = (_CHECKPOINT_FILES - {"model.safetensors"}) | {neutrino_runtime.CONTAINER}
         if not required <= self.files.keys() <= allowed:
             raise ValueError("Checkpoint manifest must pin the required model, tokenizer and declared adapter files")
         return self
@@ -202,7 +209,13 @@ class ApprovedCheckpoint(StrictModel):
                 "quantized": "unverified_quantization",
                 "lora": "unverified_adapter_stack",
             }[self.composition.kind]
+        if self.adapter == neutrino_runtime.ADAPTER:
+            return None
         return "unverified_execution_profile" if self.dtype not in {None, "float32"} else None
+
+    @property
+    def supports_derived_profile(self) -> bool:
+        return self.dtype in {None, "float32"} or self.adapter == neutrino_runtime.ADAPTER
 
 
 def read_approved_checkpoints(path: str) -> list[ApprovedCheckpoint]:
@@ -232,8 +245,8 @@ def verify_checkpoint_inventory(entry: ApprovedCheckpoint, cache: Path) -> tuple
     snapshot = root / "snapshots" / entry.revision
     if not snapshot.resolve().is_relative_to(cache) or not snapshot.is_dir():
         raise ValueError("The pinned checkpoint is absent from the local cache")
-    existing = {path.name for path in snapshot.iterdir()
-                if entry.composition is not None or path.name in _CHECKPOINT_FILES | _IMPLICIT_COMPOSITION_FILES}
+    recognized = _CHECKPOINT_FILES | _IMPLICIT_COMPOSITION_FILES | {neutrino_runtime.CONTAINER}
+    existing = {path.name for path in snapshot.iterdir() if entry.composition is not None or path.name in recognized}
     if existing != entry.files.keys():
         raise ValueError("The pinned checkpoint manifest does not match the cached files")
     for name, digest in entry.files.items():
@@ -246,6 +259,10 @@ def verify_checkpoint_inventory(entry: ApprovedCheckpoint, cache: Path) -> tuple
     if ((entry.composition is None or entry.composition.kind != "quantized")
             and configuration.get("quantization_config") is not None):
         raise ValueError("A quantized checkpoint requires a declared composition")
+    if entry.adapter == neutrino_runtime.ADAPTER:
+        configuration = neutrino_runtime.checkpoint_configuration(snapshot, configuration)
+    elif configuration.get("model_type") == "trtc_v4":
+        raise ValueError("The native TRTC loader requires the explicit Neutrino adapter")
     return snapshot, configuration
 
 
@@ -254,13 +271,13 @@ def resolve_approved_checkpoint(
 ) -> tuple[Path, dict]:
     entry.validate_revision_identity()
     reason = entry.execution_unavailable_reason
-    if reason and not (allow_derived and reason == "unverified_derived_checkpoint" and entry.dtype in {None, "float32"}):
+    if reason and not (allow_derived and reason == "unverified_derived_checkpoint" and entry.supports_derived_profile):
         raise ValueError(f"No qualified execution profile for this checkpoint ({reason})")
-    if entry.adapter != "transformer":
+    if entry.adapter not in {"transformer", neutrino_runtime.ADAPTER}:
         raise ValueError("The configured adapter is unsupported")
     if entry.tokenizer_revision != entry.revision and not entry.revision.startswith("local-sha256-"):
         raise ValueError("Tokenizer revision differs from the pinned checkpoint")
-    if entry.device != "cpu":
+    if entry.device != "cpu" and entry.adapter != neutrino_runtime.ADAPTER:
         raise ValueError("CUDA has no verified execution profile")
     snapshot, configuration = verify_checkpoint_inventory(entry, cache)
     return snapshot, checkpoint_runtime_profile(entry, configuration, adapter_version)
@@ -286,6 +303,9 @@ def checkpoint_runtime_profile(entry: ApprovedCheckpoint, configuration: dict, a
                "dependencies": libraries, "architecture": {"family": family, **dimensions},
                "caps": entry.caps.model_dump(),
                "inference_settings": {"attention": "eager", "use_cache": False, "training": False}}
+    if entry.adapter == neutrino_runtime.ADAPTER:
+        profile.update(device="cuda", dtype="bfloat16", runtime=neutrino_runtime.runtime_binding(),
+                       checkpoint_format="trtc-v4", weights_file=neutrino_runtime.CONTAINER)
     profile["fingerprint"] = checkpoint_runtime_fingerprint(profile, entry)
     return profile
 

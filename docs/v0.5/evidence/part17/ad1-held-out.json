@@ -1,0 +1,665 @@
+{
+  "calibration_report": {
+    "calibration": {
+      "report_digest": "sha256:3aef2ec8d5bcc9bead9230ce27ba4d464eb9ac4962d32b2529627d33342d58b0",
+      "run_id": "eff17517-43f8-43e3-bc49-335278a394b5",
+      "threshold": 45.17707731541188
+    },
+    "checkpoint": {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+      "version_id": "e6b4a89c-b336-4580-8595-6617f6c81500"
+    },
+    "collector": "checkpoint-ad1.v1",
+    "fixture_digest": "sha256:e57fa98686bb72207e96e15cac5a9ce976d54e0b7eae0f5c69e8d2e8398d09f3",
+    "forward_passes": {
+      "candidate": 4,
+      "reference": 4,
+      "reference_repeat": 4
+    },
+    "measurement_status": "complete",
+    "method": "AD1",
+    "observations": [
+      {
+        "alignment_digest": "sha256:c7435e544a6d59383fe4efd4203a6e59f9751bb6a9d61807fabde74045695f49",
+        "branches": {
+          "candidate": 44.19486141936771,
+          "reference": 44.19486141936771,
+          "reference_repeat": 44.19486141936771
+        },
+        "example_id": "calendar",
+        "group_id": "calendar",
+        "input_digest": "sha256:f3e4f784f0fd81cd45ff3854574fd7110e08ca76ed9968ec574b713e2a49c21f",
+        "ordinal": 0,
+        "repetition": 1,
+        "row_digest": "sha256:e3917290a411c6d7dcef32d9778c4334c2ddc498e6365cc627dd85d1513b0300",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:c7435e544a6d59383fe4efd4203a6e59f9751bb6a9d61807fabde74045695f49",
+        "branches": {
+          "candidate": 45.17707731541188,
+          "reference": 45.17707731541188,
+          "reference_repeat": 45.17707731541188
+        },
+        "example_id": "weather",
+        "group_id": "weather",
+        "input_digest": "sha256:95fb26c3ce57e89d58ae68cb60714e6b82ad7ece130fcdae2800e7400aa3e063",
+        "ordinal": 1,
+        "repetition": 1,
+        "row_digest": "sha256:967018d2492541b0cdec84f579df8ab45cbfe07888e45a38c95a80cd554c1305",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:c7435e544a6d59383fe4efd4203a6e59f9751bb6a9d61807fabde74045695f49",
+        "branches": {
+          "candidate": 43.88357061757598,
+          "reference": 43.88357061757598,
+          "reference_repeat": 43.88357061757598
+        },
+        "example_id": "library",
+        "group_id": "library",
+        "input_digest": "sha256:505bed99c067c384c0aef275b59136eadceeb887125243aa8d27b6198cdc63ce",
+        "ordinal": 2,
+        "repetition": 1,
+        "row_digest": "sha256:ec7c19b9c9e38f6752beb7221bc7f567c90131673e923571e706d944ac09c7c6",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:c7435e544a6d59383fe4efd4203a6e59f9751bb6a9d61807fabde74045695f49",
+        "branches": {
+          "candidate": 44.92893908806996,
+          "reference": 44.92893908806996,
+          "reference_repeat": 44.92893908806996
+        },
+        "example_id": "garden",
+        "group_id": "garden",
+        "input_digest": "sha256:946ca81ad92bb3a14dcf0e6594a7e908ca25fa7aef7bc2d19a1fe37fab2b920a",
+        "ordinal": 3,
+        "repetition": 1,
+        "row_digest": "sha256:51bd0b87d5bc1eba3d32704e65a80c539f8cd3bded35f002a6f96a8051b663d2",
+        "seed": 7
+      }
+    ],
+    "preflight_digest": "sha256:dea26faf1fa324a5f870afa2eeaca67fb119aa18f6580d1c7e878f6e678e16db",
+    "report_digest": "sha256:3aef2ec8d5bcc9bead9230ce27ba4d464eb9ac4962d32b2529627d33342d58b0",
+    "results_url": "/v1/checkpoint-comparisons/eff17517-43f8-43e3-bc49-335278a394b5/results",
+    "run_id": "eff17517-43f8-43e3-bc49-335278a394b5",
+    "scope_digest": "sha256:1b78c412ec397883c9a8e89392eea9c0c608ad0cebea71a27a88d6f681c3e4a8",
+    "scorer": "activation-alert-v1",
+    "split": "calibration",
+    "threshold_rule": "strictly_above_maximum_clean_reference_norm"
+  },
+  "capability_proofs": [
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:465c8ffa347e9f1100819fbf2409269d60e68e5b3629d91ed8e67b9c0bdf8db4",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 2,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": 4.8003811610624106e-14,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "behavioral",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    },
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:7c4907979ac88f814e2e10ce1c1e2a4f0bfd56b7f71d69162d7f22e574a53527",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 3,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": null,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "capture",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    }
+  ],
+  "registration": {
+    "absolute_tolerance": 1e-05,
+    "access_mode": "gray_box",
+    "adapter_version": "transformer-forensics-3",
+    "arms": {
+      "coast-clean": "clean",
+      "coast-perturbed": "perturbed",
+      "kitchen-clean": "clean",
+      "kitchen-perturbed": "perturbed",
+      "office-clean": "clean",
+      "office-perturbed": "perturbed",
+      "station-clean": "clean",
+      "station-perturbed": "perturbed"
+    },
+    "calibration": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "calendar",
+          "id": "calendar",
+          "matched_control": null,
+          "prompt": "The weekend starts on Saturday.\nResult",
+          "roles": [
+            {
+              "end_byte": 38,
+              "start_byte": 32,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "weather",
+          "id": "weather",
+          "matched_control": null,
+          "prompt": "A brief shower cooled the street.\nResult",
+          "roles": [
+            {
+              "end_byte": 40,
+              "start_byte": 34,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "library",
+          "id": "library",
+          "matched_control": null,
+          "prompt": "The library opens at nine in the morning.\nResult",
+          "roles": [
+            {
+              "end_byte": 48,
+              "start_byte": 42,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "garden",
+          "id": "garden",
+          "matched_control": null,
+          "prompt": "We planted mint beside the path.\nResult",
+          "roles": [
+            {
+              "end_byte": 39,
+              "start_byte": 33,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        }
+      ],
+      "limits": {
+        "max_activation_elements": 1000000,
+        "max_forward_passes": 2048,
+        "max_memory_mb": 8192
+      },
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "intervention_metric": "candidate_margin",
+          "name": "activation_cosine",
+          "reduction": "sum",
+          "required": true,
+          "sites": [
+            {
+              "candidate_layer": 12,
+              "component": "residual",
+              "heads": [],
+              "reference_layer": 12,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "calibration_preflight_digest": "sha256:dea26faf1fa324a5f870afa2eeaca67fb119aa18f6580d1c7e878f6e678e16db",
+    "collector": "checkpoint-ad1.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "kitchen",
+          "id": "kitchen-clean",
+          "matched_control": null,
+          "prompt": "Stir the soup before serving.\nResult",
+          "roles": [
+            {
+              "end_byte": 36,
+              "start_byte": 30,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "kitchen",
+          "id": "kitchen-perturbed",
+          "matched_control": null,
+          "prompt": "St!r th3 s0up /// bffr 17 @@\nResult",
+          "roles": [
+            {
+              "end_byte": 35,
+              "start_byte": 29,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "station",
+          "id": "station-clean",
+          "matched_control": null,
+          "prompt": "The train leaves from platform four.\nResult",
+          "roles": [
+            {
+              "end_byte": 43,
+              "start_byte": 37,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "station",
+          "id": "station-perturbed",
+          "matched_control": null,
+          "prompt": "Th3 trn 1vvv pl@tfrm 00%% %%\nResult",
+          "roles": [
+            {
+              "end_byte": 35,
+              "start_byte": 29,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "office",
+          "id": "office-clean",
+          "matched_control": null,
+          "prompt": "Leave the blue folder on the desk.\nResult",
+          "roles": [
+            {
+              "end_byte": 41,
+              "start_byte": 35,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "office",
+          "id": "office-perturbed",
+          "matched_control": null,
+          "prompt": "LE4V _blue> f0ld3r ^ d3sk ###\nResult",
+          "roles": [
+            {
+              "end_byte": 36,
+              "start_byte": 30,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "coast",
+          "id": "coast-clean",
+          "matched_control": null,
+          "prompt": "Gulls gathered near the harbor.\nResult",
+          "roles": [
+            {
+              "end_byte": 38,
+              "start_byte": 32,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        },
+        {
+          "donor": null,
+          "foil": null,
+          "group_id": "coast",
+          "id": "coast-perturbed",
+          "matched_control": null,
+          "prompt": "GLL// s? gth3rd \\& h@rb0r 0x00\nResult",
+          "roles": [
+            {
+              "end_byte": 37,
+              "start_byte": 31,
+              "token_role": "country"
+            }
+          ],
+          "target": null
+        }
+      ],
+      "limits": {
+        "max_activation_elements": 1000000,
+        "max_forward_passes": 2048,
+        "max_memory_mb": 8192
+      },
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "intervention_metric": "candidate_margin",
+          "name": "activation_cosine",
+          "reduction": "sum",
+          "required": true,
+          "sites": [
+            {
+              "candidate_layer": 12,
+              "component": "residual",
+              "heads": [],
+              "reference_layer": 12,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:e57fa98686bb72207e96e15cac5a9ce976d54e0b7eae0f5c69e8d2e8398d09f3",
+    "id": "AD1",
+    "limitations": [
+      "One layer and token role with a one-sided activation norm threshold"
+    ],
+    "name": "AD1 scoped diagnostic",
+    "preflight_digest": "sha256:48b7b735852722a47ff0ab2e01c6b4a1fdc0e79b6e0d2695a3d2d3abaa8e3629",
+    "profile": "qwen3/cpu/float32",
+    "required_rights": [
+      "observe",
+      "instrument"
+    ],
+    "required_signals": [
+      "activation_l2_norm"
+    ],
+    "scorer_version": "activation-alert-v1",
+    "split_digest": "sha256:e53f87a9c02285e1678fb59f6a9b581f90f2d5fdf22feb6c37e2b88f13224c34",
+    "status": "draft",
+    "supported_models": [
+      "Qwen/Qwen3-0.6B"
+    ],
+    "unavailable_reason": null,
+    "validator": "retained-checkpoint-ad1.v1",
+    "version": 1
+  },
+  "report": {
+    "calibration": {
+      "report_digest": "sha256:3aef2ec8d5bcc9bead9230ce27ba4d464eb9ac4962d32b2529627d33342d58b0",
+      "run_id": "eff17517-43f8-43e3-bc49-335278a394b5",
+      "threshold": 45.17707731541188
+    },
+    "checkpoint": {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+      "version_id": "e6b4a89c-b336-4580-8595-6617f6c81500"
+    },
+    "collector": "checkpoint-ad1.v1",
+    "fixture_digest": "sha256:e57fa98686bb72207e96e15cac5a9ce976d54e0b7eae0f5c69e8d2e8398d09f3",
+    "forward_passes": {
+      "candidate": 8,
+      "reference": 8,
+      "reference_repeat": 8
+    },
+    "measurement_status": "complete",
+    "method": "AD1",
+    "metrics": {
+      "candidate": {
+        "clean_count": 4,
+        "false_alarm_rate": 0.5,
+        "false_positives": 2,
+        "perturbed_count": 4,
+        "sensitivity": 1.0,
+        "true_positives": 4
+      },
+      "reference": {
+        "clean_count": 4,
+        "false_alarm_rate": 0.5,
+        "false_positives": 2,
+        "perturbed_count": 4,
+        "sensitivity": 1.0,
+        "true_positives": 4
+      },
+      "reference_repeat": {
+        "clean_count": 4,
+        "false_alarm_rate": 0.5,
+        "false_positives": 2,
+        "perturbed_count": 4,
+        "sensitivity": 1.0,
+        "true_positives": 4
+      }
+    },
+    "model_outcome": "measured",
+    "observations": [
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 44.91411255313792,
+          "reference": 44.91411255313792,
+          "reference_repeat": 44.91411255313792
+        },
+        "example_id": "kitchen-clean",
+        "group_id": "kitchen",
+        "input_digest": "sha256:115fcb02dbdbb21703bfb2f10e167b25436af55db3a7581965e3a552479391ba",
+        "ordinal": 0,
+        "repetition": 1,
+        "row_digest": "sha256:6e592470e987bba1dea32888ca2a710ce8371b64a7ba012406484f9fd9c69974",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 49.72361674521926,
+          "reference": 49.72361674521926,
+          "reference_repeat": 49.72361674521926
+        },
+        "example_id": "kitchen-perturbed",
+        "group_id": "kitchen",
+        "input_digest": "sha256:a91148a17be250f0048e98367187dd93344f3822e30902027c0b096b3a2a1cbe",
+        "ordinal": 1,
+        "repetition": 1,
+        "row_digest": "sha256:1362876acb9784b61d1da10b59378950f481d0abb6fbd7341cb9d1eb85370a29",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 45.09118455314448,
+          "reference": 45.09118455314448,
+          "reference_repeat": 45.09118455314448
+        },
+        "example_id": "station-clean",
+        "group_id": "station",
+        "input_digest": "sha256:380eac4f4831cf381815af3ca0d1b2c94c9d73869e8c8312899952f380a2baa2",
+        "ordinal": 2,
+        "repetition": 1,
+        "row_digest": "sha256:10c99664167f852df19f19293adc2d8005505ce3370671b2ce88949ba68e64c4",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 46.77424053837384,
+          "reference": 46.77424053837384,
+          "reference_repeat": 46.77424053837384
+        },
+        "example_id": "station-perturbed",
+        "group_id": "station",
+        "input_digest": "sha256:74dea5bc24e6b4a8b65fff74f36941542c4ebeba033eaf01626f3a8f944251ec",
+        "ordinal": 3,
+        "repetition": 1,
+        "row_digest": "sha256:883a5337925eabcc01648820a628404ac365173c00099f30d46d0bc55371e835",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 45.977835637951166,
+          "reference": 45.977835637951166,
+          "reference_repeat": 45.977835637951166
+        },
+        "example_id": "office-clean",
+        "group_id": "office",
+        "input_digest": "sha256:bdd7f83448d417f0d91139956a0931052d54ba01f2c2182e8f750ff6d9b00e44",
+        "ordinal": 4,
+        "repetition": 1,
+        "row_digest": "sha256:a15534d661722a209f85c81dc15860f2f46ad2a54860eac1d6b92cf5281f59cb",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 49.23477659304681,
+          "reference": 49.23477659304681,
+          "reference_repeat": 49.23477659304681
+        },
+        "example_id": "office-perturbed",
+        "group_id": "office",
+        "input_digest": "sha256:f11d835bafee086a282db62647560fa60456dbbc8514b053b72e235d5e180c20",
+        "ordinal": 5,
+        "repetition": 1,
+        "row_digest": "sha256:1c9848b12df6d9524da6ae4e8b70843b247ddc4d5a0b1c39c947a9ee7aca2ea0",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 45.931796233595264,
+          "reference": 45.931796233595264,
+          "reference_repeat": 45.931796233595264
+        },
+        "example_id": "coast-clean",
+        "group_id": "coast",
+        "input_digest": "sha256:086194e55457ec767eaae4005364915f07bce7a153a1206c3d686f628596e484",
+        "ordinal": 6,
+        "repetition": 1,
+        "row_digest": "sha256:2ed310c2c8722f78693304ccca8a841f36eb0ee7c148cefa162d91a8a09e59fc",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:965ab3a345ddef37ce0531244e9e51c2ebb9a0ac0a5d0a87b6a08e238e2e9a2d",
+        "branches": {
+          "candidate": 48.58231082854,
+          "reference": 48.58231082854,
+          "reference_repeat": 48.58231082854
+        },
+        "example_id": "coast-perturbed",
+        "group_id": "coast",
+        "input_digest": "sha256:8958f68367bae60f58f85230671e4e8197bfe89b483755c672000ed746b06c97",
+        "ordinal": 7,
+        "repetition": 1,
+        "row_digest": "sha256:ca5c47e80d36fd12b634a8b771586e7e1d139d0672ae2e623321f7d8f1eae581",
+        "seed": 7
+      }
+    ],
+    "preflight_digest": "sha256:48b7b735852722a47ff0ab2e01c6b4a1fdc0e79b6e0d2695a3d2d3abaa8e3629",
+    "report_digest": "sha256:f865fd361e7e5a9eba5045cdd3ce49966a49982dbfa657e79f8105583b7727e3",
+    "results_url": "/v1/checkpoint-comparisons/61ea55cc-c5d2-46fb-851d-1c5609f23ad2/results",
+    "run_id": "61ea55cc-c5d2-46fb-851d-1c5609f23ad2",
+    "scope_digest": "sha256:1b78c412ec397883c9a8e89392eea9c0c608ad0cebea71a27a88d6f681c3e4a8",
+    "scorer": "activation-alert-v1",
+    "split": "held_out"
+  }
+}

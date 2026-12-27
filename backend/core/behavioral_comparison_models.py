@@ -138,11 +138,25 @@ class BehavioralComparisonReport(StrictModel):
         return data
 
 
+class ActivationCalibrationBinding(StrictModel):
+    run_id: UUID
+    report_digest: Sha256Digest
+    threshold: FiniteFloat = Field(gt=0)
+
+
 class ComparisonBenchmarkBinding(StrictModel):
-    id: Literal["AD3"] = "AD3"
+    id: Literal["AD3", "AD1", "BE3", "BE1"] = "AD3"
     version: int
     spec_digest: Sha256Digest
     source_run_id: UUID | None = None
+    calibration: ActivationCalibrationBinding | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_unused_calibration(self, serialize):
+        data = serialize(self)
+        if self.calibration is None:
+            data.pop("calibration", None)
+        return data
 
 
 class CheckpointComparisonRun(StrictModel):

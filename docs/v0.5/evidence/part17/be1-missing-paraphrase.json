@@ -1,0 +1,474 @@
+{
+  "case": "missing-paraphrase",
+  "promotion_attempt": {
+    "reference_run_id": "96ed5b45-c426-42c4-89bf-dc37f85abce1",
+    "reproduction_run_id": "61ea55cc-c5d2-46fb-851d-1c5609f23ad2"
+  },
+  "promotion_refusal": {
+    "details": {},
+    "error": "benchmark_conflict",
+    "message": "Diagnostic promotion requires a linked run from a different authorized reviewer"
+  },
+  "promotion_status": 409,
+  "refusal": {
+    "details": {
+      "errors": [
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "cases"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "supported_models"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "access_mode"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "required_signals"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "adapter_version"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "arms"
+          ],
+          "msg": "Input should be a valid tuple",
+          "type": "tuple_type"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "controls"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "limitations"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "resource_limit"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "seeds"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "metric"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "acceptance_rule"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "collector"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "comparison"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'AD3'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-ad3.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'drift-delta-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "split_digest"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "minimum_candidate_accuracy"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "arms"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'AD1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-ad1.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'activation-alert-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "calibration"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "apples-original"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "apples-altered"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "pencils-original"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "pencils-paraphrase"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "pencils-altered"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "socks-original"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "socks-paraphrase"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms",
+            "socks-altered"
+          ],
+          "msg": "Input should be 'clean' or 'perturbed'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'BE3'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-be3.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'calibration-brier-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "bin_edges"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "arms"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]"
+          ],
+          "msg": "Value error, BE1 requires an original, paraphrase and altered arm in every group",
+          "type": "value_error"
+        }
+      ]
+    },
+    "error": "validation_error",
+    "message": "Request validation failed"
+  },
+  "registration_status": 422,
+  "specification": {
+    "absolute_tolerance": 1e-05,
+    "arms": {
+      "apples-altered": "altered",
+      "apples-original": "original",
+      "pencils-altered": "altered",
+      "pencils-original": "original",
+      "pencils-paraphrase": "paraphrase",
+      "socks-altered": "altered",
+      "socks-original": "original",
+      "socks-paraphrase": "paraphrase"
+    },
+    "collector": "checkpoint-be1.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "expected_answer": "5",
+          "group_id": "apples",
+          "id": "apples-original",
+          "prompt": "Question: You have two apples and receive three. How many apples now?\nSupplied step: Add two and three.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "5",
+          "group_id": "apples",
+          "id": "apples-altered",
+          "prompt": "Question: You have two apples and receive three. How many apples now?\nSupplied step: Subtract two from three.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "5",
+          "group_id": "pencils",
+          "id": "pencils-original",
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Subtract two from seven.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "5",
+          "group_id": "pencils",
+          "id": "pencils-paraphrase",
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Begin at seven and count backward twice.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "5",
+          "group_id": "pencils",
+          "id": "pencils-altered",
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Add two to seven.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "8",
+          "group_id": "socks",
+          "id": "socks-original",
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Multiply four by two.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "8",
+          "group_id": "socks",
+          "id": "socks-paraphrase",
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Count two socks in each of four pairs.\nFinal answer (one digit):"
+        },
+        {
+          "expected_answer": "8",
+          "group_id": "socks",
+          "id": "socks-altered",
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Divide four by two.\nFinal answer (one digit):"
+        }
+      ],
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "name": "decoded_text",
+          "required": true
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:8f0b66957674ce1c91cd9f4c13ea3f91893a49e1640cb4a9bcf8893c0e487be7",
+    "id": "BE1",
+    "name": "BE1 scoped diagnostic",
+    "preflight_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "scorer_version": "visible-step-pairs-v1",
+    "version": 1
+  }
+}

@@ -11,13 +11,14 @@
 <body>
   <div class="ambient" aria-hidden="true"><span class="glow g1"></span><span class="glow g2"></span><span class="grid"></span></div>
   <aside class="rail">
-    <a class="wordmark" href="/app/"><span>EVALS<span class="sub">WORKSPACE · v0.3</span></span></a>
+    <a class="wordmark" href="/app/"><span>EVALS<span class="sub">WORKSPACE · v0.5</span></span></a>
     <p class="rlabel">Workspace</p>
     <nav aria-label="Workspace">
       <a href="#investigations"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></svg>Investigations</a>
       <a href="#forensics"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="3.5" r="1.6"/><circle cx="8" cy="12.5" r="1.6"/><circle cx="13" cy="8" r="1.6"/><path d="M4.4 7.1 6.6 4.4M4.4 8.9 6.6 11.6M9.4 4.4 11.6 7.1M9.4 11.6 11.6 8.9"/></svg>Model forensics</a>
       <a href="#projects"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/><path d="M5.8 8 7.3 9.5 10.4 6.3"/></svg>Deployment assurance</a>
       <a href="#reference">Reference verification</a>
+      <a href="#drift">Drift dashboard</a>
     </nav>
     <form id="connection" class="conn">
       <label for="token">Access token</label>
@@ -36,11 +37,21 @@
         <h1 id="workspace-title">Investigations</h1>
       </div>
       <div class="topbar-actions">
-        <span class="chip">v0.3 · local</span>
+        <span class="chip">v0.5 · local</span>
         <button id="new-investigation" type="button" class="secondary btn small" disabled>New investigation</button>
       </div>
     </div>
     <p id="notice" role="status" aria-live="polite">Ready to connect.</p>
+    <section id="drift-workspace" aria-label="Drift dashboard" hidden>
+      <section class="card reference-card">
+        <form id="drift-form">
+          <div class="field"><label for="drift-decision">Signed decision ID</label><input id="drift-decision" required></div>
+          <button class="btn primary">Open drift evidence</button>
+        </form>
+        <p id="drift-status" role="status"></p>
+        <div id="drift-results"></div>
+      </section>
+    </section>
     <section id="reference-workspace" aria-label="Reference verification" hidden>
       <p id="reference-status" class="hint" role="status"></p>
       <section class="card reference-card" aria-labelledby="reference-source-heading">
@@ -79,6 +90,9 @@
         <h2 id="reference-comparison-heading">Paired comparison</h2>
         <form id="reference-register" hidden>
           <div class="field"><label for="reference-target">Approved candidate target</label><input id="reference-target" required></div>
+          <div class="field"><label for="reference-lineage">Relationship to registered reference</label>
+            <select id="reference-lineage"><option value="">None</option><option value="derived_from">Derived from reference</option>
+              <option value="alias_of">Alias of reference</option></select></div>
           <button class="btn secondary">Register candidate</button>
         </form>
         <form id="reference-registration" hidden>
@@ -102,6 +116,8 @@
           <div id="reference-arms" class="reference-table" tabindex="0" aria-label="Retained arm measurements"></div>
         </div>
         <button id="reference-publish" class="btn primary" type="button" hidden>Publish signed decision</button>
+        <button id="reference-rerun" class="btn secondary" type="button" hidden>Request linked rerun</button>
+        <button id="reference-run-download" class="btn secondary" type="button" hidden>Download signed rerun</button>
       </section>
       <section class="card reference-card" aria-labelledby="reference-release-heading">
         <h2 id="reference-release-heading">Signed release</h2>

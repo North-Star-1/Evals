@@ -13,7 +13,11 @@ import psutil
 def _load_tokenizer(path: Path, digest: str):
     from tokenizers import Tokenizer
 
-    return Tokenizer.from_file(str(path))
+    try:
+        return Tokenizer.from_file(str(path))
+    except Exception as exc:
+        # The native tokenizer reports malformed JSON as a built-in Exception.
+        raise ValueError("The pinned tokenizer could not be loaded") from exc
 
 
 def _float32_weight_bytes(path: Path) -> int:
@@ -37,11 +41,19 @@ def _float32_weight_bytes(path: Path) -> int:
     return 4 * elements
 
 
+def checkpoint_weight_bytes(snapshot: Path, profile: dict) -> int:
+    if profile.get("checkpoint_format") == "trtc-v4":
+        from backend.core.neutrino_runtime import CONTAINER
+
+        return (snapshot / CONTAINER).stat().st_size
+    return _float32_weight_bytes(snapshot / "model.safetensors")
+
+
 def estimate_run_budget(plan, *, snapshot: Path, profile: dict, file_digests: dict, caps: dict) -> dict:
     """Validate context, site and limits. Memory is an estimate, RSS is measured by the worker."""
     try:
         tokenizer = _load_tokenizer(snapshot / "tokenizer.json", file_digests["tokenizer.json"])
-        weight_bytes = _float32_weight_bytes(snapshot / "model.safetensors")
+        weight_bytes = checkpoint_weight_bytes(snapshot, profile)
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
         raise ValueError("The local tokenizer or weight header is unavailable for resource preflight") from exc
     architecture = profile["architecture"]

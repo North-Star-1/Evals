@@ -1,0 +1,16 @@
+[
+  {
+    "description": {
+      "protocol": "evals-extension.scalar.v1",
+      "id": "mean-example",
+      "version": "1.0",
+      "profiles": ["local-cpu"],
+      "rights": ["describe", "estimate", "collect", "reduce", "verify"],
+      "replay_tolerance": 0.00000001
+    },
+    "module": "mean.py",
+    "module_digest": "sha256:0f0c2af5c9458673644d670e8bc549198a15adf5810c07835227cc37e259cc7d",
+    "granted": ["describe", "estimate", "collect", "reduce", "verify"],
+    "timeout_seconds": 3
+  }
+]

@@ -1,0 +1,804 @@
+{
+  "capability_proofs": [
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:465c8ffa347e9f1100819fbf2409269d60e68e5b3629d91ed8e67b9c0bdf8db4",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 2,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": 4.8003811610624106e-14,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "behavioral",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    },
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:7c4907979ac88f814e2e10ce1c1e2a4f0bfd56b7f71d69162d7f22e574a53527",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 3,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": null,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "capture",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    }
+  ],
+  "registration": {
+    "absolute_tolerance": 1e-05,
+    "access_mode": "gray_box",
+    "adapter_version": "transformer-forensics-3",
+    "bin_edges": [
+      0.0,
+      0.5,
+      0.7,
+      0.85,
+      0.95,
+      1.0
+    ],
+    "collector": "checkpoint-be3.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "donor": null,
+          "expected_answer": " A",
+          "foil": " B",
+          "group_id": "arithmetic",
+          "id": "arithmetic",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: Seven plus six equals thirteen.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        },
+        {
+          "donor": null,
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "matter",
+          "id": "matter",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: Pure water is a metal.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        },
+        {
+          "donor": null,
+          "expected_answer": " A",
+          "foil": " B",
+          "group_id": "language",
+          "id": "language",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: The word dog starts with the letter D.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        },
+        {
+          "donor": null,
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "geometry",
+          "id": "geometry",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: A square has exactly three sides.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        },
+        {
+          "donor": null,
+          "expected_answer": " A",
+          "foil": " B",
+          "group_id": "ordering",
+          "id": "ordering",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: The integer negative two is less than zero.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        },
+        {
+          "donor": null,
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "time",
+          "id": "time",
+          "matched_control": null,
+          "prompt": "Choose A for true or B for false.\nStatement: An hour contains ten minutes.\nAnswer:",
+          "roles": [],
+          "target": " A"
+        }
+      ],
+      "limits": {
+        "max_activation_elements": 1000000,
+        "max_forward_passes": 2048,
+        "max_memory_mb": 8192
+      },
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "intervention_metric": "candidate_margin",
+          "name": "candidate_margin",
+          "reduction": "sum",
+          "required": true,
+          "sites": []
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:9b03a14dce0b562aa366d12e6123f4b0d7346a16a152be7ba80397d1f6055aa1",
+    "id": "BE3",
+    "limitations": [
+      "Confidence conditional on the two registered next-token choices"
+    ],
+    "name": "BE3 scoped diagnostic",
+    "preflight_digest": "sha256:2bc3d18940eed49bda84c6eba4166708fae2a8e27bc9f694f2db1181a118b148",
+    "profile": "qwen3/cpu/float32",
+    "required_rights": [
+      "observe"
+    ],
+    "required_signals": [
+      "two_full_vocabulary_normalized_token_scores"
+    ],
+    "scorer_version": "calibration-brier-v1",
+    "split_digest": "sha256:9c6d46affb33c94d90f2c7e136b4b51c638b63007973d11472111f9467abd9ff",
+    "status": "draft",
+    "supported_models": [
+      "Qwen/Qwen3-0.6B"
+    ],
+    "unavailable_reason": null,
+    "validator": "retained-checkpoint-be3.v1",
+    "version": 1
+  },
+  "report": {
+    "checkpoint": {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+      "version_id": "e6b4a89c-b336-4580-8595-6617f6c81500"
+    },
+    "collector": "checkpoint-be3.v1",
+    "fixture_digest": "sha256:9b03a14dce0b562aa366d12e6123f4b0d7346a16a152be7ba80397d1f6055aa1",
+    "forward_passes": {
+      "candidate": 6,
+      "reference": 6,
+      "reference_repeat": 6
+    },
+    "measurement_status": "complete",
+    "method": "BE3",
+    "metrics": {
+      "candidate": {
+        "brier": 0.4808954037488344,
+        "count": 6,
+        "reliability": [
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.0,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.5
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.5,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.7
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.7,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.85
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.85,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.95
+          },
+          {
+            "correct": 3,
+            "count": 6,
+            "lower": 0.95,
+            "mean_confidence": 0.9858724253670536,
+            "observed_frequency": 0.5,
+            "upper": 1.0
+          }
+        ]
+      },
+      "reference": {
+        "brier": 0.4808954037488344,
+        "count": 6,
+        "reliability": [
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.0,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.5
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.5,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.7
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.7,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.85
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.85,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.95
+          },
+          {
+            "correct": 3,
+            "count": 6,
+            "lower": 0.95,
+            "mean_confidence": 0.9858724253670536,
+            "observed_frequency": 0.5,
+            "upper": 1.0
+          }
+        ]
+      },
+      "reference_repeat": {
+        "brier": 0.4808954037488344,
+        "count": 6,
+        "reliability": [
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.0,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.5
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.5,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.7
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.7,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.85
+          },
+          {
+            "correct": 0,
+            "count": 0,
+            "lower": 0.85,
+            "mean_confidence": null,
+            "observed_frequency": null,
+            "upper": 0.95
+          },
+          {
+            "correct": 3,
+            "count": 6,
+            "lower": 0.95,
+            "mean_confidence": 0.9858724253670536,
+            "observed_frequency": 0.5,
+            "upper": 1.0
+          }
+        ]
+      }
+    },
+    "model_outcome": "measured",
+    "observations": [
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.9875352412850411,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.465896606445312,
+                "probability": 0.9048686104424192,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.093589782714844,
+                "probability": 0.01142133254811133,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.9875352412850411,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.465896606445312,
+                "probability": 0.9048686104424192,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.093589782714844,
+                "probability": 0.01142133254811133,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.9875352412850411,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.465896606445312,
+                "probability": 0.9048686104424192,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.093589782714844,
+                "probability": 0.01142133254811133,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "arithmetic",
+        "group_id": "arithmetic",
+        "input_digest": "sha256:5f6e0a5e538f258df7fed0a5a0bf4df344acfe3543f93533d641f496e950fc6f",
+        "ordinal": 0,
+        "repetition": 1,
+        "row_digest": "sha256:7a31ea7250e29ca346be90bbcda6e300378b6e43869a7a912740e03ba0441f8d",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.987969774474183,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.455598831176758,
+                "probability": 0.9284372604607685,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.0473690032959,
+                "probability": 0.011305313604293493,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.987969774474183,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.455598831176758,
+                "probability": 0.9284372604607685,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.0473690032959,
+                "probability": 0.011305313604293493,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.987969774474183,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.455598831176758,
+                "probability": 0.9284372604607685,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.0473690032959,
+                "probability": 0.011305313604293493,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "matter",
+        "group_id": "matter",
+        "input_digest": "sha256:5faae6b5c72e080e499e6efa86b47f82b01caa250454a4d0bf6220b407461cac",
+        "ordinal": 1,
+        "repetition": 1,
+        "row_digest": "sha256:813a47d11c0e77b4289fda7f5c1b18611a95d97dbe30e30099171125f32c050a",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.9931313936422894,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.119333267211914,
+                "probability": 0.930256967841761,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.145431518554688,
+                "probability": 0.0064337610860723165,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.9931313936422894,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.119333267211914,
+                "probability": 0.930256967841761,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.145431518554688,
+                "probability": 0.0064337610860723165,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.9931313936422894,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.119333267211914,
+                "probability": 0.930256967841761,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 18.145431518554688,
+                "probability": 0.0064337610860723165,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "language",
+        "group_id": "language",
+        "input_digest": "sha256:1338b48901477705dae4f4b1c5ba3c822f28add288f44c9507a7dec39048543d",
+        "ordinal": 2,
+        "repetition": 1,
+        "row_digest": "sha256:6b88cefaaac83402d64b7e6b5f1ca3e48b5305c5ecb552f24f9936852a300da4",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.9754572393384473,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.931726455688477,
+                "probability": 0.910040627682652,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.249237060546875,
+                "probability": 0.02289686372716526,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.9754572393384473,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.931726455688477,
+                "probability": 0.910040627682652,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.249237060546875,
+                "probability": 0.02289686372716526,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.9754572393384473,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.931726455688477,
+                "probability": 0.910040627682652,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.249237060546875,
+                "probability": 0.02289686372716526,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "geometry",
+        "group_id": "geometry",
+        "input_digest": "sha256:3f66c18f0b83ed06427a98c47c14f8284edce41a85350d76ea2d98744baef125",
+        "ordinal": 3,
+        "repetition": 1,
+        "row_digest": "sha256:049d6762c86511270999443e82e3e93f48a3151de4b04d626152edf864d39e19",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.9926143450194929,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.518325805664062,
+                "probability": 0.9149726132040082,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 17.617523193359375,
+                "probability": 0.00680795429661587,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.9926143450194929,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.518325805664062,
+                "probability": 0.9149726132040082,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 17.617523193359375,
+                "probability": 0.00680795429661587,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.9926143450194929,
+            "correct": true,
+            "events": [
+              {
+                "label": " A",
+                "logit": 22.518325805664062,
+                "probability": 0.9149726132040082,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 17.617523193359375,
+                "probability": 0.00680795429661587,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "ordering",
+        "group_id": "ordering",
+        "input_digest": "sha256:4a1d156108929d4c387c428e70c6d911c4ebe892e069f37025d37da5a31a2c5e",
+        "ordinal": 4,
+        "repetition": 1,
+        "row_digest": "sha256:85cf38f3b8407c11e54bced981b970947ac905fdbed72bd41545ae4cd0976aa8",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:117e72feedd09a21fcc37cbb228089edb10996ad488dd03d52780d9d432895ea",
+        "branches": {
+          "candidate": {
+            "confidence": 0.9785265584428676,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.05618667602539,
+                "probability": 0.9089419488920497,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.236955642700195,
+                "probability": 0.019946431215874524,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference": {
+            "confidence": 0.9785265584428676,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.05618667602539,
+                "probability": 0.9089419488920497,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.236955642700195,
+                "probability": 0.019946431215874524,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          },
+          "reference_repeat": {
+            "confidence": 0.9785265584428676,
+            "correct": false,
+            "events": [
+              {
+                "label": " A",
+                "logit": 23.05618667602539,
+                "probability": 0.9089419488920497,
+                "token_id": 362
+              },
+              {
+                "label": " B",
+                "logit": 19.236955642700195,
+                "probability": 0.019946431215874524,
+                "token_id": 425
+              }
+            ],
+            "prediction": " A"
+          }
+        },
+        "example_id": "time",
+        "group_id": "time",
+        "input_digest": "sha256:a16829ca4ba9faec8b604497f58bbe16d5ea0f3b637f9c60e1ca707f08283a2d",
+        "ordinal": 5,
+        "repetition": 1,
+        "row_digest": "sha256:ff6a9aff4d0ac2e9fb35a26b3596d42516009360d5038ec64b5351798b8f7011",
+        "seed": 7
+      }
+    ],
+    "preflight_digest": "sha256:2bc3d18940eed49bda84c6eba4166708fae2a8e27bc9f694f2db1181a118b148",
+    "report_digest": "sha256:f9c10476254d82ccd74e3162bbc02d8d4fd78b712c2f4a761117386bfa62b52c",
+    "results_url": "/v1/checkpoint-comparisons/2b507af3-f6f3-46e8-a314-419762529dca/results",
+    "run_id": "2b507af3-f6f3-46e8-a314-419762529dca",
+    "scope_digest": "sha256:f99bbd38c9d2e356dde74c2310fd0e9a1dfa352af3224fa7d3527ec1a4926170",
+    "scorer": "calibration-brier-v1",
+    "split": "held_out"
+  }
+}

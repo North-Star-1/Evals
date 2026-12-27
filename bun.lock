@@ -7,11 +7,11 @@
     },
     "frontend": {
       "name": "@evals/frontend",
-      "version": "0.1.0",
+      "version": "0.5.0",
     },
     "shared": {
       "name": "@evals/shared",
-      "version": "0.1.0",
+      "version": "0.5.0",
       "dependencies": {
         "zod": "^3.23.8",
       },

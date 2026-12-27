@@ -1,0 +1,6478 @@
+{
+  "$defs": {
+    "AccuracyDelta": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_accuracy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Candidate Accuracy"
+        },
+        "candidate_minus_reference_accuracy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Candidate Minus Reference Accuracy"
+        },
+        "correct_to_wrong": {
+          "minimum": 0,
+          "title": "Correct To Wrong",
+          "type": "integer"
+        },
+        "eligible_examples": {
+          "minimum": 0,
+          "title": "Eligible Examples",
+          "type": "integer"
+        },
+        "labeled_examples": {
+          "minimum": 0,
+          "title": "Labeled Examples",
+          "type": "integer"
+        },
+        "reference_accuracy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reference Accuracy"
+        },
+        "reference_repeat_accuracy": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Reference Repeat Accuracy"
+        },
+        "scoring": {
+          "const": "exact_utf8",
+          "default": "exact_utf8",
+          "title": "Scoring",
+          "type": "string"
+        },
+        "total_examples": {
+          "minimum": 0,
+          "title": "Total Examples",
+          "type": "integer"
+        },
+        "wrong_to_correct": {
+          "minimum": 0,
+          "title": "Wrong To Correct",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_examples",
+        "labeled_examples",
+        "eligible_examples",
+        "reference_accuracy",
+        "reference_repeat_accuracy",
+        "candidate_accuracy",
+        "candidate_minus_reference_accuracy",
+        "wrong_to_correct",
+        "correct_to_wrong"
+      ],
+      "title": "AccuracyDelta",
+      "type": "object"
+    },
+    "ActionBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_artifact_digest": {
+          "title": "Candidate Artifact Digest",
+          "type": "string"
+        },
+        "candidate_version_id": {
+          "format": "uuid",
+          "title": "Candidate Version Id",
+          "type": "string"
+        },
+        "head_sha": {
+          "title": "Head Sha",
+          "type": "string"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "repository": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+          "title": "Repository",
+          "type": "string"
+        },
+        "required": {
+          "items": {
+            "$ref": "#/$defs/RequiredContract"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Required",
+          "type": "array"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "project_id",
+        "repository",
+        "head_sha",
+        "candidate_version_id",
+        "candidate_artifact_digest",
+        "required"
+      ],
+      "title": "ActionBinding",
+      "type": "object"
+    },
+    "ActivationCalibrationBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "report_digest": {
+          "title": "Report Digest",
+          "type": "string"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "threshold": {
+          "exclusiveMinimum": 0,
+          "title": "Threshold",
+          "type": "number"
+        }
+      },
+      "required": [
+        "run_id",
+        "report_digest",
+        "threshold"
+      ],
+      "title": "ActivationCalibrationBinding",
+      "type": "object"
+    },
+    "BaseComposition": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "base",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "BaseComposition",
+      "type": "object"
+    },
+    "BehavioralComparisonReport": {
+      "additionalProperties": false,
+      "properties": {
+        "accuracy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccuracyDelta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cka_sites": {
+          "items": {
+            "$ref": "#/$defs/CKASiteReport"
+          },
+          "title": "Cka Sites",
+          "type": "array"
+        },
+        "forward_passes": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Forward Passes",
+          "type": "object"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/MetricAvailability"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "preflight_digest": {
+          "title": "Preflight Digest",
+          "type": "string"
+        },
+        "report_digest": {
+          "title": "Report Digest",
+          "type": "string"
+        },
+        "required_outcome": {
+          "anyOf": [
+            {
+              "const": "INSUFFICIENT EVIDENCE",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Required Outcome"
+        },
+        "row_count": {
+          "minimum": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "rows_digest": {
+          "title": "Rows Digest",
+          "type": "string"
+        },
+        "schema_version": {
+          "default": "behavioral-comparison.v1",
+          "enum": [
+            "behavioral-comparison.v1",
+            "checkpoint-comparison.v2"
+          ],
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "preflight_digest",
+        "metrics",
+        "row_count",
+        "rows_digest",
+        "forward_passes",
+        "accuracy",
+        "required_outcome",
+        "report_digest"
+      ],
+      "title": "BehavioralComparisonReport",
+      "type": "object"
+    },
+    "BranchCost": {
+      "additionalProperties": false,
+      "properties": {
+        "activation_elements": {
+          "minimum": 0,
+          "title": "Activation Elements",
+          "type": "integer"
+        },
+        "attention_elements": {
+          "minimum": 0,
+          "title": "Attention Elements",
+          "type": "integer"
+        },
+        "forward_passes": {
+          "minimum": 0,
+          "title": "Forward Passes",
+          "type": "integer"
+        },
+        "peak_tokens": {
+          "minimum": 0,
+          "title": "Peak Tokens",
+          "type": "integer"
+        },
+        "projection_elements": {
+          "minimum": 0,
+          "title": "Projection Elements",
+          "type": "integer"
+        },
+        "retained_bytes": {
+          "minimum": 0,
+          "title": "Retained Bytes",
+          "type": "integer"
+        },
+        "working_bytes": {
+          "minimum": 0,
+          "title": "Working Bytes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "forward_passes",
+        "activation_elements",
+        "attention_elements",
+        "projection_elements",
+        "peak_tokens",
+        "working_bytes",
+        "retained_bytes"
+      ],
+      "title": "BranchCost",
+      "type": "object"
+    },
+    "BundlePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReproductionEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxItems": 20,
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "release": {
+          "$ref": "#/$defs/SignedMechanisticDecision"
+        },
+        "required": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ReproductionEvidence"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "maxItems": 20,
+          "title": "Required",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "mechanistic-bundle.v1",
+          "default": "mechanistic-bundle.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "release",
+        "required",
+        "diagnostics"
+      ],
+      "title": "BundlePayload",
+      "type": "object"
+    },
+    "BundleVerification": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK",
+            "INSUFFICIENT EVIDENCE"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "decision_id": {
+          "format": "uuid",
+          "title": "Decision Id",
+          "type": "string"
+        },
+        "evidence_expired": {
+          "title": "Evidence Expired",
+          "type": "boolean"
+        },
+        "recomputed_components": {
+          "title": "Recomputed Components",
+          "type": "integer"
+        },
+        "unavailable_components": {
+          "title": "Unavailable Components",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "decision_id",
+        "decision",
+        "recomputed_components",
+        "unavailable_components",
+        "evidence_expired"
+      ],
+      "title": "BundleVerification",
+      "type": "object"
+    },
+    "CKAPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_cka": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Cka"
+        },
+        "independent_groups": {
+          "minimum": 0,
+          "title": "Independent Groups",
+          "type": "integer"
+        },
+        "reference_repeat_cka": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Repeat Cka"
+        },
+        "samples": {
+          "minimum": 0,
+          "title": "Samples",
+          "type": "integer"
+        },
+        "shuffle_indices": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Shuffle Indices",
+          "type": "array"
+        },
+        "shuffled_candidate_cka": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shuffled Candidate Cka"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        }
+      },
+      "required": [
+        "independent_groups",
+        "samples"
+      ],
+      "title": "CKAPoint",
+      "type": "object"
+    },
+    "CKASiteReport": {
+      "additionalProperties": false,
+      "properties": {
+        "alignment_digest": {
+          "title": "Alignment Digest",
+          "type": "string"
+        },
+        "candidate_layer": {
+          "minimum": 0,
+          "title": "Candidate Layer",
+          "type": "integer"
+        },
+        "component": {
+          "enum": [
+            "residual",
+            "attn",
+            "mlp"
+          ],
+          "title": "Component",
+          "type": "string"
+        },
+        "feature_widths": {
+          "anyOf": [
+            {
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Feature Widths"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/CKAPoint"
+          },
+          "title": "Points",
+          "type": "array"
+        },
+        "reference_layer": {
+          "minimum": 0,
+          "title": "Reference Layer",
+          "type": "integer"
+        },
+        "sample_order_digest": {
+          "title": "Sample Order Digest",
+          "type": "string"
+        },
+        "site_index": {
+          "minimum": 0,
+          "title": "Site Index",
+          "type": "integer"
+        },
+        "token_role": {
+          "title": "Token Role",
+          "type": "string"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
+        },
+        "usable_group_range": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usable Group Range"
+        }
+      },
+      "required": [
+        "site_index",
+        "alignment_digest",
+        "reference_layer",
+        "candidate_layer",
+        "component",
+        "token_role",
+        "sample_order_digest"
+      ],
+      "title": "CKASiteReport",
+      "type": "object"
+    },
+    "CalibrationEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "boundary_block_rate": {
+          "title": "Boundary Block Rate",
+          "type": "number"
+        },
+        "candidate_interval_coverage": {
+          "title": "Candidate Interval Coverage",
+          "type": "number"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        },
+        "exact_fixture_qualified": {
+          "title": "Exact Fixture Qualified",
+          "type": "boolean"
+        },
+        "generator": {
+          "const": "mt19937-random.v1",
+          "default": "mt19937-random.v1",
+          "title": "Generator",
+          "type": "string"
+        },
+        "loss_interval_coverage": {
+          "title": "Loss Interval Coverage",
+          "type": "number"
+        },
+        "missing_inconclusive_rate": {
+          "title": "Missing Inconclusive Rate",
+          "type": "number"
+        },
+        "null_pass_rate": {
+          "title": "Null Pass Rate",
+          "type": "number"
+        },
+        "ordinary_qualified": {
+          "title": "Ordinary Qualified",
+          "type": "boolean"
+        },
+        "repeat_noise": {
+          "title": "Repeat Noise",
+          "type": "number"
+        },
+        "resamples": {
+          "const": 10000,
+          "default": 10000,
+          "title": "Resamples",
+          "type": "integer"
+        },
+        "reversed_pass_rate": {
+          "title": "Reversed Pass Rate",
+          "type": "number"
+        },
+        "schema_version": {
+          "const": "mechanistic-calibration.v1",
+          "default": "mechanistic-calibration.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "seed": {
+          "const": 7,
+          "default": 7,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "study_digest": {
+          "title": "Study Digest",
+          "type": "string"
+        },
+        "trials": {
+          "const": 128,
+          "default": 128,
+          "title": "Trials",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "study_digest",
+        "repeat_noise",
+        "loss_interval_coverage",
+        "candidate_interval_coverage",
+        "null_pass_rate",
+        "boundary_block_rate",
+        "reversed_pass_rate",
+        "missing_inconclusive_rate",
+        "ordinary_qualified",
+        "exact_fixture_qualified",
+        "digest"
+      ],
+      "title": "CalibrationEvidence",
+      "type": "object"
+    },
+    "CapabilityProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_version": {
+          "title": "Adapter Version",
+          "type": "string"
+        },
+        "cache_policy": {
+          "const": "bypass_measurements.v1",
+          "default": "bypass_measurements.v1",
+          "title": "Cache Policy",
+          "type": "string"
+        },
+        "dependencies": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Dependencies",
+          "type": "object"
+        },
+        "device": {
+          "enum": [
+            "cpu",
+            "cuda"
+          ],
+          "title": "Device",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "float32",
+            "float16",
+            "bfloat16"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "hardware_digest": {
+          "title": "Hardware Digest",
+          "type": "string"
+        },
+        "hook_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Hook Map",
+          "type": "object"
+        },
+        "loader": {
+          "title": "Loader",
+          "type": "string"
+        },
+        "runtime_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Runtime Fingerprint"
+        },
+        "worker_digest": {
+          "title": "Worker Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "loader",
+        "adapter_version",
+        "device",
+        "dtype",
+        "hardware_digest",
+        "worker_digest",
+        "runtime_fingerprint",
+        "dependencies",
+        "hook_map"
+      ],
+      "title": "CapabilityProfile",
+      "type": "object"
+    },
+    "CapitalArmScores": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "title": "Changed",
+          "type": "number"
+        },
+        "changed_sham": {
+          "title": "Changed Sham",
+          "type": "number"
+        },
+        "clean": {
+          "title": "Clean",
+          "type": "number"
+        },
+        "clean_sham": {
+          "title": "Clean Sham",
+          "type": "number"
+        },
+        "half_strength": {
+          "title": "Half Strength",
+          "type": "number"
+        },
+        "matched_control": {
+          "title": "Matched Control",
+          "type": "number"
+        },
+        "patched": {
+          "title": "Patched",
+          "type": "number"
+        },
+        "reverse": {
+          "title": "Reverse",
+          "type": "number"
+        }
+      },
+      "required": [
+        "clean",
+        "changed",
+        "patched",
+        "clean_sham",
+        "changed_sham",
+        "matched_control",
+        "reverse",
+        "half_strength"
+      ],
+      "title": "CapitalArmScores",
+      "type": "object"
+    },
+    "CapitalControl": {
+      "additionalProperties": false,
+      "properties": {
+        "recipient_prompt_tokens": {
+          "minimum": 1,
+          "title": "Recipient Prompt Tokens",
+          "type": "integer"
+        },
+        "token_role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Token Role",
+          "type": "string"
+        },
+        "unrelated_donor_digest": {
+          "title": "Unrelated Donor Digest",
+          "type": "string"
+        },
+        "unrelated_donor_token_index": {
+          "minimum": 0,
+          "title": "Unrelated Donor Token Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "token_role",
+        "recipient_prompt_tokens",
+        "unrelated_donor_digest",
+        "unrelated_donor_token_index"
+      ],
+      "title": "CapitalControl",
+      "type": "object"
+    },
+    "CheckpointComparisonRun": {
+      "additionalProperties": false,
+      "properties": {
+        "benchmark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComparisonBenchmarkBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "finished_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "max_runtime_seconds": {
+          "default": 240,
+          "title": "Max Runtime Seconds",
+          "type": "integer"
+        },
+        "preflight": {
+          "$ref": "#/$defs/ComparisonPreflight"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "report": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BehavioralComparisonReport"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "requested_by": {
+          "format": "uuid",
+          "title": "Requested By",
+          "type": "string"
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Started At"
+        },
+        "status": {
+          "default": "queued",
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "inconclusive",
+            "failed",
+            "interrupted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "title": "Submitted At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "requested_by",
+        "submitted_at",
+        "preflight"
+      ],
+      "title": "CheckpointComparisonRun",
+      "type": "object"
+    },
+    "CiTrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_artifact_digest": {
+          "title": "Candidate Artifact Digest",
+          "type": "string"
+        },
+        "candidate_version_id": {
+          "format": "uuid",
+          "title": "Candidate Version Id",
+          "type": "string"
+        },
+        "head_sha": {
+          "title": "Head Sha",
+          "type": "string"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "repository": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$",
+          "title": "Repository",
+          "type": "string"
+        },
+        "required": {
+          "items": {
+            "$ref": "#/$defs/RequiredContract"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Required",
+          "type": "array"
+        },
+        "workflow_run_id": {
+          "pattern": "^[1-9][0-9]{0,24}$",
+          "title": "Workflow Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "repository",
+        "head_sha",
+        "workflow_run_id",
+        "candidate_version_id",
+        "candidate_artifact_digest",
+        "required"
+      ],
+      "title": "CiTrigger",
+      "type": "object"
+    },
+    "CiTriggerReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "format": "uuid",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "status_url": {
+          "title": "Status Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_id",
+        "status_url"
+      ],
+      "title": "CiTriggerReceipt",
+      "type": "object"
+    },
+    "ComparisonBenchmarkBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActivationCalibrationBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "default": "AD3",
+          "enum": [
+            "AD3",
+            "AD1",
+            "BE3",
+            "BE1"
+          ],
+          "title": "Id",
+          "type": "string"
+        },
+        "source_run_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Run Id"
+        },
+        "spec_digest": {
+          "title": "Spec Digest",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "spec_digest"
+      ],
+      "title": "ComparisonBenchmarkBinding",
+      "type": "object"
+    },
+    "ComparisonCost": {
+      "additionalProperties": false,
+      "properties": {
+        "activation_elements": {
+          "minimum": 0,
+          "title": "Activation Elements",
+          "type": "integer"
+        },
+        "attention_elements": {
+          "minimum": 0,
+          "title": "Attention Elements",
+          "type": "integer"
+        },
+        "candidate": {
+          "$ref": "#/$defs/BranchCost"
+        },
+        "estimated_peak_memory_bytes": {
+          "minimum": 0,
+          "title": "Estimated Peak Memory Bytes",
+          "type": "integer"
+        },
+        "projection_elements": {
+          "minimum": 0,
+          "title": "Projection Elements",
+          "type": "integer"
+        },
+        "reduction_bytes": {
+          "minimum": 0,
+          "title": "Reduction Bytes",
+          "type": "integer"
+        },
+        "reference": {
+          "$ref": "#/$defs/BranchCost"
+        },
+        "reference_repeat": {
+          "$ref": "#/$defs/BranchCost"
+        },
+        "total_forward_passes": {
+          "minimum": 0,
+          "title": "Total Forward Passes",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reference",
+        "reference_repeat",
+        "candidate",
+        "total_forward_passes",
+        "activation_elements",
+        "attention_elements",
+        "projection_elements",
+        "reduction_bytes",
+        "estimated_peak_memory_bytes"
+      ],
+      "title": "ComparisonCost",
+      "type": "object"
+    },
+    "ComparisonDiagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "report_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Report Digest"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "title": "ComparisonDiagnostic",
+      "type": "object"
+    },
+    "ComparisonExample": {
+      "additionalProperties": false,
+      "properties": {
+        "donor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "expected_answer": {
+          "anyOf": [
+            {
+              "maxLength": 8192,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Answer"
+        },
+        "foil": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Foil"
+        },
+        "group_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Group Id",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "matched_control": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleInput"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "padding_positions": {
+          "items": {
+            "exclusiveMaximum": 128,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 128,
+          "title": "Padding Positions",
+          "type": "array"
+        },
+        "prompt": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/TokenRoleSpan"
+          },
+          "maxItems": 16,
+          "title": "Roles",
+          "type": "array"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        }
+      },
+      "required": [
+        "prompt",
+        "id",
+        "group_id"
+      ],
+      "title": "ComparisonExample",
+      "type": "object"
+    },
+    "ComparisonLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_activation_elements": {
+          "default": 1000000,
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "title": "Max Activation Elements",
+          "type": "integer"
+        },
+        "max_forward_passes": {
+          "default": 2048,
+          "exclusiveMinimum": 0,
+          "maximum": 100000,
+          "title": "Max Forward Passes",
+          "type": "integer"
+        },
+        "max_memory_mb": {
+          "default": 8192,
+          "exclusiveMinimum": 0,
+          "maximum": 262144,
+          "title": "Max Memory Mb",
+          "type": "integer"
+        }
+      },
+      "title": "ComparisonLimits",
+      "type": "object"
+    },
+    "ComparisonPreflight": {
+      "additionalProperties": false,
+      "properties": {
+        "aggregate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComparisonCost"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "budget_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Budget Reasons",
+          "type": "array"
+        },
+        "candidate": {
+          "additionalProperties": true,
+          "title": "Candidate",
+          "type": "object"
+        },
+        "limits": {
+          "$ref": "#/$defs/ComparisonLimits"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/MetricPreflight"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "preflight_digest": {
+          "title": "Preflight Digest",
+          "type": "string"
+        },
+        "protocol_digest": {
+          "title": "Protocol Digest",
+          "type": "string"
+        },
+        "reference": {
+          "additionalProperties": true,
+          "title": "Reference",
+          "type": "object"
+        },
+        "required_outcome": {
+          "anyOf": [
+            {
+              "const": "INSUFFICIENT EVIDENCE",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Required Outcome"
+        },
+        "runnable_metrics": {
+          "items": {
+            "enum": [
+              "decoded_text",
+              "next_token_probability",
+              "token_distribution",
+              "candidate_margin",
+              "sequence_log_probability",
+              "sequence_contrast",
+              "prediction_trajectory",
+              "activation_cosine",
+              "linear_cka",
+              "attention",
+              "intervention_dependency"
+            ],
+            "type": "string"
+          },
+          "title": "Runnable Metrics",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "comparison-preflight.v1",
+          "default": "comparison-preflight.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol_digest",
+        "reference",
+        "candidate",
+        "metrics",
+        "limits",
+        "aggregate",
+        "budget_reasons",
+        "runnable_metrics",
+        "required_outcome",
+        "preflight_digest"
+      ],
+      "title": "ComparisonPreflight",
+      "type": "object"
+    },
+    "ComparisonPreflightRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_version_id": {
+          "format": "uuid",
+          "title": "Candidate Version Id",
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "$ref": "#/$defs/ComparisonExample"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Examples",
+          "type": "array"
+        },
+        "limits": {
+          "$ref": "#/$defs/ComparisonLimits"
+        },
+        "max_new_tokens": {
+          "default": 32,
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Max New Tokens",
+          "type": "integer"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/MetricRequest"
+          },
+          "maxItems": 11,
+          "minItems": 1,
+          "title": "Metrics",
+          "type": "array"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "reference_version_id": {
+          "format": "uuid",
+          "title": "Reference Version Id",
+          "type": "string"
+        },
+        "seeds": {
+          "items": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Seeds",
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "reference_version_id",
+        "candidate_version_id",
+        "examples",
+        "metrics",
+        "seeds"
+      ],
+      "title": "ComparisonPreflightRequest",
+      "type": "object"
+    },
+    "ComparisonReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "preflight_digest": {
+          "title": "Preflight Digest",
+          "type": "string"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "status_url": {
+          "title": "Status Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "status_url",
+        "preflight_digest"
+      ],
+      "title": "ComparisonReceipt",
+      "type": "object"
+    },
+    "CreateModelVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "parents": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ModelParent"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parents"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "target_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Target Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "target_id"
+      ],
+      "title": "CreateModelVersion",
+      "type": "object"
+    },
+    "DatasetBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "analysis_role": {
+          "anyOf": [
+            {
+              "const": "sensitivity",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Analysis Role"
+        },
+        "dataset_digest": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Dataset Digest",
+          "type": "string"
+        },
+        "dataset_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "dataset_version": {
+          "minimum": 1,
+          "title": "Dataset Version",
+          "type": "integer"
+        },
+        "sample_ids": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Sample Ids",
+          "type": "array"
+        },
+        "sample_seed": {
+          "maximum": 2147483647,
+          "minimum": 0,
+          "title": "Sample Seed",
+          "type": "integer"
+        },
+        "split": {
+          "const": "validation",
+          "default": "validation",
+          "title": "Split",
+          "type": "string"
+        },
+        "template_digest": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template Digest"
+        },
+        "template_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template Id"
+        },
+        "template_version": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Template Version"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "dataset_version",
+        "dataset_digest",
+        "sample_seed",
+        "sample_ids"
+      ],
+      "title": "DatasetBinding",
+      "type": "object"
+    },
+    "DatasetItem": {
+      "additionalProperties": false,
+      "description": "Single prompt/fixture item belonging to a versioned dataset split.",
+      "properties": {
+        "donor_token_index": {
+          "anyOf": [
+            {
+              "maximum": 4095,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Donor Token Index"
+        },
+        "expected_output": {
+          "anyOf": [
+            {
+              "maxLength": 16000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Expected Output"
+        },
+        "foil_token": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Foil Token"
+        },
+        "group_id": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Id"
+        },
+        "item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Metadata",
+          "type": "object"
+        },
+        "patch_prompt": {
+          "anyOf": [
+            {
+              "maxLength": 16000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Patch Prompt"
+        },
+        "prompt": {
+          "maxLength": 16000,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "recipient_token_index": {
+          "anyOf": [
+            {
+              "maximum": 4095,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recipient Token Index"
+        },
+        "split": {
+          "default": "test",
+          "enum": [
+            "train",
+            "validation",
+            "test",
+            "calibration"
+          ],
+          "title": "Split",
+          "type": "string"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Tags",
+          "type": "array"
+        },
+        "target_token": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Token"
+        },
+        "token_role": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Role"
+        }
+      },
+      "required": [
+        "item_id",
+        "prompt"
+      ],
+      "title": "DatasetItem",
+      "type": "object"
+    },
+    "DatasetRecord": {
+      "additionalProperties": false,
+      "properties": {
+        "content_digest": {
+          "pattern": "^[a-f0-9]{64}$",
+          "title": "Content Digest",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "created_by": {
+          "format": "uuid",
+          "title": "Created By",
+          "type": "string"
+        },
+        "dataset_id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "maxLength": 1000,
+          "title": "Description",
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/DatasetItem"
+          },
+          "maxItems": 10000,
+          "minItems": 1,
+          "title": "Items",
+          "type": "array"
+        },
+        "name": {
+          "maxLength": 160,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "split_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "propertyNames": {
+            "enum": [
+              "train",
+              "validation",
+              "test",
+              "calibration"
+            ]
+          },
+          "title": "Split Counts",
+          "type": "object"
+        },
+        "version": {
+          "maximum": 9223372036854775807,
+          "minimum": 1,
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "version",
+        "name",
+        "items",
+        "content_digest",
+        "split_counts",
+        "created_at",
+        "created_by"
+      ],
+      "title": "DatasetRecord",
+      "type": "object"
+    },
+    "DecisionSignature": {
+      "additionalProperties": false,
+      "properties": {
+        "key_id": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Key Id",
+          "type": "string"
+        },
+        "report_digest": {
+          "title": "Report Digest",
+          "type": "string"
+        },
+        "signature": {
+          "pattern": "^[0-9a-f]{128}$",
+          "title": "Signature",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key_id",
+        "report_digest",
+        "signature"
+      ],
+      "title": "DecisionSignature",
+      "type": "object"
+    },
+    "DecisionStudy": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_exact_fixture_agreement": {
+          "default": false,
+          "title": "Allow Exact Fixture Agreement",
+          "type": "boolean"
+        },
+        "development_dataset_digest": {
+          "title": "Development Dataset Digest",
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/DevelopmentGroup"
+          },
+          "maxItems": 64,
+          "minItems": 10,
+          "title": "Groups",
+          "type": "array"
+        },
+        "impact_limit": {
+          "maximum": 1000000,
+          "minimum": 0,
+          "title": "Impact Limit",
+          "type": "number"
+        },
+        "planned_groups": {
+          "maximum": 20,
+          "minimum": 10,
+          "title": "Planned Groups",
+          "type": "integer"
+        },
+        "units": {
+          "enum": [
+            "nats",
+            "probability"
+          ],
+          "title": "Units",
+          "type": "string"
+        }
+      },
+      "required": [
+        "development_dataset_digest",
+        "units",
+        "groups",
+        "planned_groups",
+        "impact_limit"
+      ],
+      "title": "DecisionStudy",
+      "type": "object"
+    },
+    "DevelopmentGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "maximum": 1000000,
+          "minimum": -1000000,
+          "title": "Candidate",
+          "type": "number"
+        },
+        "group_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Group Id",
+          "type": "string"
+        },
+        "reference": {
+          "maximum": 1000000,
+          "minimum": -1000000,
+          "title": "Reference",
+          "type": "number"
+        },
+        "reference_repeat": {
+          "maximum": 1000000,
+          "minimum": -1000000,
+          "title": "Reference Repeat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "group_id",
+        "reference",
+        "reference_repeat",
+        "candidate"
+      ],
+      "title": "DevelopmentGroup",
+      "type": "object"
+    },
+    "DiagnosticMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "foil_token": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Foil Token"
+        },
+        "name": {
+          "enum": [
+            "next_token_probability",
+            "candidate_margin",
+            "sequence_log_probability",
+            "sequence_contrast"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "reduction": {
+          "anyOf": [
+            {
+              "enum": [
+                "sum",
+                "mean"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reduction"
+        },
+        "target_token": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Target Token",
+          "type": "string"
+        },
+        "units": {
+          "enum": [
+            "probability",
+            "nats"
+          ],
+          "title": "Units",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "units",
+        "target_token"
+      ],
+      "title": "DiagnosticMetric",
+      "type": "object"
+    },
+    "DiscoverySource": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "cell_id": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "title": "Cell Id",
+          "type": "string"
+        },
+        "discovery_search_size": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discovery Search Size"
+        },
+        "plan_version": {
+          "minimum": 1,
+          "title": "Plan Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "selection_history": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selection History"
+        }
+      },
+      "required": [
+        "run_id",
+        "plan_version",
+        "cell_id",
+        "artifact_digest"
+      ],
+      "title": "DiscoverySource",
+      "type": "object"
+    },
+    "ExtensionBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "memory_bytes": {
+          "maximum": 67108864,
+          "minimum": 1,
+          "title": "Memory Bytes",
+          "type": "integer"
+        },
+        "samples": {
+          "maximum": 512,
+          "minimum": 1,
+          "title": "Samples",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "samples",
+        "memory_bytes"
+      ],
+      "title": "ExtensionBudget",
+      "type": "object"
+    },
+    "ExtensionDescription": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "profiles": {
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "title": "Profiles",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "protocol": {
+          "const": "evals-extension.scalar.v1",
+          "title": "Protocol",
+          "type": "string"
+        },
+        "replay_tolerance": {
+          "maximum": 0.01,
+          "minimum": 0,
+          "title": "Replay Tolerance",
+          "type": "number"
+        },
+        "rights": {
+          "items": {
+            "enum": [
+              "describe",
+              "estimate",
+              "collect",
+              "reduce",
+              "verify"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Rights",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "version": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "protocol",
+        "id",
+        "version",
+        "profiles",
+        "rights",
+        "replay_tolerance"
+      ],
+      "title": "ExtensionDescription",
+      "type": "object"
+    },
+    "ExtensionInput": {
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "$ref": "#/$defs/ExtensionBudget"
+        },
+        "profile": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "title": "Profile",
+          "type": "string"
+        },
+        "samples": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 512,
+          "minItems": 1,
+          "title": "Samples",
+          "type": "array"
+        }
+      },
+      "required": [
+        "profile",
+        "samples",
+        "budget"
+      ],
+      "title": "ExtensionInput",
+      "type": "object"
+    },
+    "ExtensionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "maximum": 512,
+          "minimum": 1,
+          "title": "Count",
+          "type": "integer"
+        },
+        "metric": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+          "title": "Metric",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "metric",
+        "value",
+        "count"
+      ],
+      "title": "ExtensionResult",
+      "type": "object"
+    },
+    "ExtensionVerification": {
+      "additionalProperties": false,
+      "properties": {
+        "verified": {
+          "title": "Verified",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verified"
+      ],
+      "title": "ExtensionVerification",
+      "type": "object"
+    },
+    "FindingCell": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "cell_id": {
+          "title": "Cell Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cell_id",
+        "artifact_digest"
+      ],
+      "title": "FindingCell",
+      "type": "object"
+    },
+    "FindingClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "diagnostic_cells": {
+          "items": {
+            "$ref": "#/$defs/FindingCell"
+          },
+          "maxItems": 20,
+          "title": "Diagnostic Cells",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/FindingMeasurement"
+          },
+          "maxItems": 3,
+          "title": "Observations",
+          "type": "array"
+        },
+        "plan_version": {
+          "minimum": 1,
+          "title": "Plan Version",
+          "type": "integer"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "statement": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Statement",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "statement",
+        "run_id",
+        "plan_version"
+      ],
+      "title": "FindingClaim",
+      "type": "object"
+    },
+    "FindingMeasurement": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "condition": {
+          "enum": [
+            "baseline",
+            "changed",
+            "sham",
+            "intervention"
+          ],
+          "title": "Condition",
+          "type": "string"
+        },
+        "input_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Input Id",
+          "type": "string"
+        },
+        "repetition": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Repetition",
+          "type": "integer"
+        },
+        "seed": {
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_id",
+        "repetition",
+        "seed",
+        "condition",
+        "artifact_digest"
+      ],
+      "title": "FindingMeasurement",
+      "type": "object"
+    },
+    "FineTuneComposition": {
+      "additionalProperties": false,
+      "properties": {
+        "base_artifact_digest": {
+          "title": "Base Artifact Digest",
+          "type": "string"
+        },
+        "kind": {
+          "const": "fine_tune",
+          "title": "Kind",
+          "type": "string"
+        },
+        "recipe_digest": {
+          "title": "Recipe Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "base_artifact_digest",
+        "recipe_digest"
+      ],
+      "title": "FineTuneComposition",
+      "type": "object"
+    },
+    "FrozenCell": {
+      "additionalProperties": false,
+      "properties": {
+        "cell_id": {
+          "title": "Cell Id",
+          "type": "string"
+        },
+        "component": {
+          "enum": [
+            "residual",
+            "attn",
+            "mlp"
+          ],
+          "title": "Component",
+          "type": "string"
+        },
+        "control_digest": {
+          "title": "Control Digest",
+          "type": "string"
+        },
+        "donor_token_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Donor Token Index"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "input_digest": {
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "input_id": {
+          "title": "Input Id",
+          "type": "string"
+        },
+        "layer": {
+          "title": "Layer",
+          "type": "integer"
+        },
+        "repetition": {
+          "title": "Repetition",
+          "type": "integer"
+        },
+        "scoring_digest": {
+          "title": "Scoring Digest",
+          "type": "string"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "token_index": {
+          "title": "Token Index",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cell_id",
+        "group_id",
+        "input_id",
+        "repetition",
+        "seed",
+        "component",
+        "layer",
+        "token_index",
+        "donor_token_index",
+        "input_digest",
+        "control_digest",
+        "scoring_digest"
+      ],
+      "title": "FrozenCell",
+      "type": "object"
+    },
+    "FrozenCheckpoint": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "capability_proof_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capability Proof Id"
+        },
+        "model_version_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Version Id"
+        },
+        "registration_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Registration Digest"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "runtime_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Fingerprint"
+        },
+        "target_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Id"
+        },
+        "unavailable_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unavailable Reason"
+        }
+      },
+      "required": [
+        "artifact_digest"
+      ],
+      "title": "FrozenCheckpoint",
+      "type": "object"
+    },
+    "FrozenGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/FrozenCell"
+          },
+          "title": "Cells",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "cells"
+      ],
+      "title": "FrozenGroup",
+      "type": "object"
+    },
+    "FrozenHypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "default": 0.05,
+          "exclusiveMaximum": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "minimum_absolute_effect": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Minimum Absolute Effect",
+          "type": "number"
+        },
+        "planned_groups": {
+          "default": 10,
+          "minimum": 1,
+          "title": "Planned Groups",
+          "type": "integer"
+        },
+        "predicted_direction": {
+          "enum": [
+            "increase",
+            "decrease"
+          ],
+          "title": "Predicted Direction",
+          "type": "string"
+        },
+        "primary_site": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Primary Site",
+          "type": "string"
+        },
+        "stopping_rule": {
+          "default": "fixed_n_groups",
+          "enum": [
+            "fixed_n_groups",
+            "sequential_alpha_spending"
+          ],
+          "title": "Stopping Rule",
+          "type": "string"
+        }
+      },
+      "required": [
+        "predicted_direction",
+        "primary_site"
+      ],
+      "title": "FrozenHypothesis",
+      "type": "object"
+    },
+    "FrozenPairedPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "arms": {
+          "default": [
+            "clean",
+            "changed",
+            "patched",
+            "clean_sham",
+            "changed_sham",
+            "matched_control",
+            "reverse",
+            "half_strength"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Arms",
+          "type": "array"
+        },
+        "candidate": {
+          "$ref": "#/$defs/FrozenCheckpoint"
+        },
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_id": {
+          "format": "uuid",
+          "title": "Contract Id",
+          "type": "string"
+        },
+        "contract_version": {
+          "title": "Contract Version",
+          "type": "integer"
+        },
+        "dataset": {
+          "$ref": "#/$defs/DatasetBinding"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/FrozenGroup"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "paired_activation_limit": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paired Activation Limit"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "protocol_digest": {
+          "title": "Protocol Digest",
+          "type": "string"
+        },
+        "reference": {
+          "$ref": "#/$defs/FrozenCheckpoint"
+        },
+        "schema_version": {
+          "const": "paired-plan.v1",
+          "default": "paired-plan.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source_manifest_digest": {
+          "title": "Source Manifest Digest",
+          "type": "string"
+        },
+        "source_plan_digest": {
+          "title": "Source Plan Digest",
+          "type": "string"
+        },
+        "source_reference_run_id": {
+          "format": "uuid",
+          "title": "Source Reference Run Id",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "units": {
+          "title": "Units",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "project_id",
+        "contract_id",
+        "contract_version",
+        "contract_digest",
+        "source_manifest_digest",
+        "source_plan_digest",
+        "protocol_digest",
+        "source_reference_run_id",
+        "dataset",
+        "metric",
+        "units",
+        "groups",
+        "reference",
+        "candidate",
+        "digest"
+      ],
+      "title": "FrozenPairedPlan",
+      "type": "object"
+    },
+    "HeadPair": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "minimum": 0,
+          "title": "Candidate",
+          "type": "integer"
+        },
+        "reference": {
+          "minimum": 0,
+          "title": "Reference",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "reference",
+        "candidate"
+      ],
+      "title": "HeadPair",
+      "type": "object"
+    },
+    "InstalledExtension": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "$ref": "#/$defs/ExtensionDescription"
+        },
+        "granted": {
+          "items": {
+            "enum": [
+              "describe",
+              "estimate",
+              "collect",
+              "reduce",
+              "verify"
+            ],
+            "type": "string"
+          },
+          "title": "Granted",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "module": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Module",
+          "type": "string"
+        },
+        "module_digest": {
+          "title": "Module Digest",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "exclusiveMinimum": 0,
+          "maximum": 30,
+          "title": "Timeout Seconds",
+          "type": "number"
+        }
+      },
+      "required": [
+        "description",
+        "module",
+        "module_digest",
+        "granted",
+        "timeout_seconds"
+      ],
+      "title": "InstalledExtension",
+      "type": "object"
+    },
+    "InterventionBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "max_activation_elements": {
+          "maximum": 1000000,
+          "minimum": 1,
+          "title": "Max Activation Elements",
+          "type": "integer"
+        },
+        "max_cpu_seconds": {
+          "anyOf": [
+            {
+              "maximum": 300,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Cpu Seconds"
+        },
+        "max_memory_mb": {
+          "anyOf": [
+            {
+              "maximum": 262144,
+              "minimum": 32,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Memory Mb"
+        },
+        "max_runtime_seconds": {
+          "maximum": 300,
+          "minimum": 1,
+          "title": "Max Runtime Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_runtime_seconds",
+        "max_activation_elements"
+      ],
+      "title": "InterventionBudget",
+      "type": "object"
+    },
+    "LoRAAdapter": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "base_artifact_digest": {
+          "title": "Base Artifact Digest",
+          "type": "string"
+        },
+        "merge_state": {
+          "enum": [
+            "merged",
+            "unmerged"
+          ],
+          "title": "Merge State",
+          "type": "string"
+        },
+        "rank": {
+          "exclusiveMinimum": 0,
+          "title": "Rank",
+          "type": "integer"
+        },
+        "scale": {
+          "title": "Scale",
+          "type": "number"
+        },
+        "targets": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "minItems": 1,
+          "title": "Targets",
+          "type": "array"
+        },
+        "weights_file": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\\.safetensors$",
+          "title": "Weights File",
+          "type": "string"
+        }
+      },
+      "required": [
+        "weights_file",
+        "base_artifact_digest",
+        "rank",
+        "alpha",
+        "targets",
+        "scale",
+        "merge_state"
+      ],
+      "title": "LoRAAdapter",
+      "type": "object"
+    },
+    "LoRAComposition": {
+      "additionalProperties": false,
+      "properties": {
+        "adapters": {
+          "items": {
+            "$ref": "#/$defs/LoRAAdapter"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Adapters",
+          "type": "array"
+        },
+        "base_artifact_digest": {
+          "title": "Base Artifact Digest",
+          "type": "string"
+        },
+        "kind": {
+          "const": "lora",
+          "title": "Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "base_artifact_digest",
+        "adapters"
+      ],
+      "title": "LoRAComposition",
+      "type": "object"
+    },
+    "MeasurementProvenance": {
+      "additionalProperties": false,
+      "properties": {
+        "activation_cache_hits": {
+          "const": 0,
+          "title": "Activation Cache Hits",
+          "type": "integer"
+        },
+        "cache_policy": {
+          "const": "bypass_measurements.v1",
+          "title": "Cache Policy",
+          "type": "string"
+        },
+        "capability_proof_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Capability Proof Id"
+        },
+        "execution_id": {
+          "format": "uuid",
+          "title": "Execution Id",
+          "type": "string"
+        },
+        "forward_passes": {
+          "exclusiveMinimum": 0,
+          "title": "Forward Passes",
+          "type": "integer"
+        },
+        "kv_cache_hits": {
+          "const": 0,
+          "title": "Kv Cache Hits",
+          "type": "integer"
+        },
+        "response_cache_hits": {
+          "const": 0,
+          "title": "Response Cache Hits",
+          "type": "integer"
+        },
+        "score_cache_hits": {
+          "const": 0,
+          "title": "Score Cache Hits",
+          "type": "integer"
+        },
+        "scored_arms": {
+          "exclusiveMinimum": 0,
+          "title": "Scored Arms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cache_policy",
+        "execution_id",
+        "forward_passes",
+        "scored_arms",
+        "response_cache_hits",
+        "activation_cache_hits",
+        "score_cache_hits",
+        "kv_cache_hits"
+      ],
+      "title": "MeasurementProvenance",
+      "type": "object"
+    },
+    "MechanisticApproval": {
+      "additionalProperties": false,
+      "properties": {
+        "approved_at": {
+          "format": "date-time",
+          "title": "Approved At",
+          "type": "string"
+        },
+        "approved_by": {
+          "format": "uuid",
+          "title": "Approved By",
+          "type": "string"
+        },
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_id": {
+          "format": "uuid",
+          "title": "Contract Id",
+          "type": "string"
+        },
+        "key_id": {
+          "pattern": "^[A-Za-z0-9_-]{1,64}$",
+          "title": "Key Id",
+          "type": "string"
+        },
+        "signature": {
+          "pattern": "^[0-9a-f]{128}$",
+          "title": "Signature",
+          "type": "string"
+        },
+        "source_review_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Review Digest"
+        },
+        "submitted_at": {
+          "format": "date-time",
+          "title": "Submitted At",
+          "type": "string"
+        },
+        "submitted_by": {
+          "format": "uuid",
+          "title": "Submitted By",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "contract_id",
+        "version",
+        "contract_digest",
+        "submitted_by",
+        "submitted_at",
+        "approved_by",
+        "approved_at",
+        "key_id",
+        "signature"
+      ],
+      "title": "MechanisticApproval",
+      "type": "object"
+    },
+    "MechanisticDecisionRule": {
+      "additionalProperties": false,
+      "properties": {
+        "alpha": {
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "calibration": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CalibrationEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "effect": {
+          "const": "signed_patch_minus_matched_control",
+          "default": "signed_patch_minus_matched_control",
+          "title": "Effect",
+          "type": "string"
+        },
+        "independent_unit": {
+          "const": "group",
+          "default": "group",
+          "title": "Independent Unit",
+          "type": "string"
+        },
+        "interval": {
+          "const": "paired_group_percentile",
+          "default": "paired_group_percentile",
+          "title": "Interval",
+          "type": "string"
+        },
+        "minimum_eligible_groups": {
+          "title": "Minimum Eligible Groups",
+          "type": "integer"
+        },
+        "require_all_planned_groups": {
+          "const": true,
+          "default": true,
+          "title": "Require All Planned Groups",
+          "type": "boolean"
+        },
+        "resample_seed": {
+          "const": 7,
+          "default": 7,
+          "title": "Resample Seed",
+          "type": "integer"
+        },
+        "resamples": {
+          "const": 10000,
+          "default": 10000,
+          "title": "Resamples",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "minimum_eligible_groups",
+        "alpha"
+      ],
+      "title": "MechanisticDecisionRule",
+      "type": "object"
+    },
+    "MechanisticDecisionView": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "title": "Current",
+          "type": "boolean"
+        },
+        "current_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Current Reasons",
+          "type": "array"
+        },
+        "reliance_allowed": {
+          "title": "Reliance Allowed",
+          "type": "boolean"
+        },
+        "signed": {
+          "$ref": "#/$defs/SignedMechanisticDecision"
+        }
+      },
+      "required": [
+        "signed",
+        "current",
+        "reliance_allowed",
+        "current_reasons"
+      ],
+      "title": "MechanisticDecisionView",
+      "type": "object"
+    },
+    "MechanisticDraftExperiment": {
+      "additionalProperties": false,
+      "properties": {
+        "arm_tolerance": {
+          "title": "Arm Tolerance",
+          "type": "number"
+        },
+        "correction": {
+          "const": "bonferroni",
+          "default": "bonferroni",
+          "title": "Correction",
+          "type": "string"
+        },
+        "dataset": {
+          "$ref": "#/$defs/DatasetBinding"
+        },
+        "discovery": {
+          "$ref": "#/$defs/DiscoverySource"
+        },
+        "group_by_input": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Group By Input",
+          "type": "object"
+        },
+        "hypothesis": {
+          "$ref": "#/$defs/FrozenHypothesis"
+        },
+        "matched_controls": {
+          "additionalProperties": {
+            "$ref": "#/$defs/CapitalControl"
+          },
+          "title": "Matched Controls",
+          "type": "object"
+        },
+        "metric": {
+          "$ref": "#/$defs/DiagnosticMetric"
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MechanisticProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "repetitions": {
+          "title": "Repetitions",
+          "type": "integer"
+        },
+        "seeds": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Seeds",
+          "type": "array"
+        },
+        "site": {
+          "$ref": "#/$defs/SweepSelection"
+        }
+      },
+      "required": [
+        "discovery",
+        "hypothesis",
+        "site",
+        "metric",
+        "dataset",
+        "group_by_input",
+        "matched_controls",
+        "seeds",
+        "repetitions",
+        "arm_tolerance"
+      ],
+      "title": "MechanisticDraftExperiment",
+      "type": "object"
+    },
+    "MechanisticDraftSource": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/SourceBinding"
+        },
+        "checkpoint_digest": {
+          "title": "Checkpoint Digest",
+          "type": "string"
+        },
+        "claim_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Claim Scope"
+        },
+        "claims": {
+          "items": {
+            "$ref": "#/$defs/FindingClaim"
+          },
+          "title": "Claims",
+          "type": "array"
+        },
+        "evidence_expires_at": {
+          "format": "date-time",
+          "title": "Evidence Expires At",
+          "type": "string"
+        },
+        "finding_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finding Digest"
+        },
+        "manifest_digest": {
+          "title": "Manifest Digest",
+          "type": "string"
+        },
+        "plan_digest": {
+          "title": "Plan Digest",
+          "type": "string"
+        },
+        "plan_version": {
+          "title": "Plan Version",
+          "type": "integer"
+        },
+        "reference_run_id": {
+          "format": "uuid",
+          "title": "Reference Run Id",
+          "type": "string"
+        },
+        "rerun_id": {
+          "format": "uuid",
+          "title": "Rerun Id",
+          "type": "string"
+        },
+        "review_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Review Digest"
+        },
+        "review_expires_at": {
+          "format": "date-time",
+          "title": "Review Expires At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "binding",
+        "manifest_digest",
+        "plan_digest",
+        "checkpoint_digest",
+        "plan_version",
+        "reference_run_id",
+        "rerun_id",
+        "review_expires_at",
+        "evidence_expires_at",
+        "claims"
+      ],
+      "title": "MechanisticDraftSource",
+      "type": "object"
+    },
+    "MechanisticEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "actor_id": {
+          "format": "uuid",
+          "title": "Actor Id",
+          "type": "string"
+        },
+        "approval": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MechanisticApproval"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "recorded_at": {
+          "format": "date-time",
+          "title": "Recorded At",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "review",
+            "approved",
+            "active",
+            "retired"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "actor_id",
+        "recorded_at"
+      ],
+      "title": "MechanisticEvent",
+      "type": "object"
+    },
+    "MechanisticExecution": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_family_id": {
+          "format": "uuid",
+          "title": "Candidate Family Id",
+          "type": "string"
+        },
+        "profile": {
+          "$ref": "#/$defs/CapabilityProfile"
+        },
+        "reference": {
+          "$ref": "#/$defs/FrozenCheckpoint"
+        }
+      },
+      "required": [
+        "reference",
+        "candidate_family_id",
+        "profile"
+      ],
+      "title": "MechanisticExecution",
+      "type": "object"
+    },
+    "MechanisticPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "D": {
+          "minimum": 0,
+          "title": "D",
+          "type": "number"
+        },
+        "F_candidate": {
+          "exclusiveMinimum": 0,
+          "title": "F Candidate",
+          "type": "number"
+        },
+        "F_ref": {
+          "exclusiveMinimum": 0,
+          "title": "F Ref",
+          "type": "number"
+        },
+        "calibration_digest": {
+          "title": "Calibration Digest",
+          "type": "string"
+        },
+        "evaluation_horizon": {
+          "format": "date-time",
+          "title": "Evaluation Horizon",
+          "type": "string"
+        },
+        "paired_activation_limit": {
+          "anyOf": [
+            {
+              "maximum": 1000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Paired Activation Limit"
+        },
+        "planned_looks": {
+          "minimum": 1,
+          "title": "Planned Looks",
+          "type": "integer"
+        },
+        "study": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DecisionStudy"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "F_ref",
+        "F_candidate",
+        "D",
+        "planned_looks",
+        "evaluation_horizon",
+        "calibration_digest"
+      ],
+      "title": "MechanisticPolicy",
+      "type": "object"
+    },
+    "MechanisticProtocol": {
+      "additionalProperties": false,
+      "properties": {
+        "controls": {
+          "$ref": "#/$defs/ValidationControls"
+        },
+        "input_set_version": {
+          "title": "Input Set Version",
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/MechanisticSample"
+          },
+          "title": "Inputs",
+          "type": "array"
+        },
+        "required_arms": {
+          "default": [
+            "clean",
+            "changed",
+            "patched",
+            "clean_sham",
+            "changed_sham",
+            "matched_control",
+            "reverse",
+            "half_strength"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Arms",
+          "type": "array"
+        },
+        "required_capabilities": {
+          "default": [
+            "intervention"
+          ],
+          "items": {
+            "const": "intervention",
+            "type": "string"
+          },
+          "title": "Required Capabilities",
+          "type": "array"
+        },
+        "resource_limit": {
+          "$ref": "#/$defs/InterventionBudget"
+        },
+        "source_adapter_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Adapter Version"
+        },
+        "source_runtime_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Source Runtime Fingerprint"
+        },
+        "version": {
+          "const": "diagnostic-v2",
+          "default": "diagnostic-v2",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_set_version",
+        "inputs",
+        "controls",
+        "resource_limit",
+        "source_adapter_version",
+        "source_runtime_fingerprint"
+      ],
+      "title": "MechanisticProtocol",
+      "type": "object"
+    },
+    "MechanisticReleaseReport": {
+      "additionalProperties": false,
+      "properties": {
+        "ad3_diagnostics": {
+          "items": {
+            "$ref": "#/$defs/ComparisonDiagnostic"
+          },
+          "title": "Ad3 Diagnostics",
+          "type": "array"
+        },
+        "ci": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CiTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "common_identity_valid": {
+          "title": "Common Identity Valid",
+          "type": "boolean"
+        },
+        "decided_at": {
+          "format": "date-time",
+          "title": "Decided At",
+          "type": "string"
+        },
+        "decided_by": {
+          "format": "uuid",
+          "title": "Decided By",
+          "type": "string"
+        },
+        "decision": {
+          "enum": [
+            "PASS",
+            "BLOCK",
+            "INSUFFICIENT EVIDENCE"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/VerificationDecision"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "expires_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Expires At"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "manifest": {
+          "$ref": "#/$defs/ReleaseManifest"
+        },
+        "manifest_digest": {
+          "title": "Manifest Digest",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "required": {
+          "items": {
+            "$ref": "#/$defs/VerificationDecision"
+          },
+          "title": "Required",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "mechanistic-release.v1",
+          "default": "mechanistic-release.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "manifest",
+        "manifest_digest",
+        "decided_at",
+        "decided_by",
+        "expires_at",
+        "decision",
+        "common_identity_valid",
+        "reasons",
+        "required",
+        "diagnostics",
+        "ad3_diagnostics"
+      ],
+      "title": "MechanisticReleaseReport",
+      "type": "object"
+    },
+    "MechanisticSample": {
+      "additionalProperties": false,
+      "properties": {
+        "donor_token_index": {
+          "title": "Donor Token Index",
+          "type": "integer"
+        },
+        "foil_token": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Foil Token"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "input_digest": {
+          "title": "Input Digest",
+          "type": "string"
+        },
+        "recipient_token_index": {
+          "title": "Recipient Token Index",
+          "type": "integer"
+        },
+        "target_token": {
+          "title": "Target Token",
+          "type": "string"
+        },
+        "token_role": {
+          "title": "Token Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "group_id",
+        "input_digest",
+        "token_role",
+        "recipient_token_index",
+        "donor_token_index",
+        "target_token",
+        "foil_token"
+      ],
+      "title": "MechanisticSample",
+      "type": "object"
+    },
+    "MechanisticVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_slug": {
+          "title": "Contract Slug",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "created_by": {
+          "format": "uuid",
+          "title": "Created By",
+          "type": "string"
+        },
+        "decision": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MechanisticDecisionRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/MechanisticEvent"
+          },
+          "title": "Events",
+          "type": "array"
+        },
+        "execution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MechanisticExecution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "experiment": {
+          "$ref": "#/$defs/MechanisticDraftExperiment"
+        },
+        "finding_hypothesis": {
+          "title": "Finding Hypothesis",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "policy": {
+          "$ref": "#/$defs/MechanisticPolicy"
+        },
+        "schema_version": {
+          "const": "mechanistic.v1",
+          "default": "mechanistic.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/MechanisticDraftSource"
+        },
+        "status": {
+          "default": "draft",
+          "enum": [
+            "draft",
+            "review",
+            "approved",
+            "active",
+            "retired"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "contract_slug",
+        "created_by",
+        "created_at",
+        "finding_hypothesis",
+        "source",
+        "experiment",
+        "policy",
+        "contract_digest"
+      ],
+      "title": "MechanisticVersion",
+      "type": "object"
+    },
+    "MetricAvailability": {
+      "additionalProperties": false,
+      "properties": {
+        "measured_rows": {
+          "minimum": 0,
+          "title": "Measured Rows",
+          "type": "integer"
+        },
+        "name": {
+          "enum": [
+            "decoded_text",
+            "next_token_probability",
+            "token_distribution",
+            "candidate_margin",
+            "sequence_log_probability",
+            "sequence_contrast",
+            "prediction_trajectory",
+            "activation_cosine",
+            "linear_cka",
+            "attention",
+            "intervention_dependency"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "planned_rows": {
+          "minimum": 0,
+          "title": "Planned Rows",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "partial",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "required",
+        "status",
+        "measured_rows",
+        "planned_rows",
+        "reasons"
+      ],
+      "title": "MetricAvailability",
+      "type": "object"
+    },
+    "MetricPreflight": {
+      "additionalProperties": false,
+      "properties": {
+        "alignment": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alignment"
+        },
+        "alignment_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alignment Digest"
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComparisonCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "enum": [
+            "decoded_text",
+            "next_token_probability",
+            "token_distribution",
+            "candidate_margin",
+            "sequence_log_probability",
+            "sequence_contrast",
+            "prediction_trajectory",
+            "activation_cosine",
+            "linear_cka",
+            "attention",
+            "intervention_dependency"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "required": {
+          "title": "Required",
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "eligible",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "required",
+        "status",
+        "reasons"
+      ],
+      "title": "MetricPreflight",
+      "type": "object"
+    },
+    "MetricRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "intervention_metric": {
+          "default": "candidate_margin",
+          "enum": [
+            "candidate_margin",
+            "sequence_contrast"
+          ],
+          "title": "Intervention Metric",
+          "type": "string"
+        },
+        "name": {
+          "enum": [
+            "decoded_text",
+            "next_token_probability",
+            "token_distribution",
+            "candidate_margin",
+            "sequence_log_probability",
+            "sequence_contrast",
+            "prediction_trajectory",
+            "activation_cosine",
+            "linear_cka",
+            "attention",
+            "intervention_dependency"
+          ],
+          "title": "Name",
+          "type": "string"
+        },
+        "reduction": {
+          "default": "sum",
+          "enum": [
+            "sum",
+            "mean"
+          ],
+          "title": "Reduction",
+          "type": "string"
+        },
+        "required": {
+          "default": true,
+          "title": "Required",
+          "type": "boolean"
+        },
+        "sites": {
+          "items": {
+            "$ref": "#/$defs/SitePair"
+          },
+          "maxItems": 16,
+          "title": "Sites",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "MetricRequest",
+      "type": "object"
+    },
+    "ModelParent": {
+      "additionalProperties": false,
+      "properties": {
+        "relationship": {
+          "enum": [
+            "derived_from",
+            "alias_of"
+          ],
+          "title": "Relationship",
+          "type": "string"
+        },
+        "version_id": {
+          "format": "uuid",
+          "title": "Version Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version_id",
+        "relationship"
+      ],
+      "title": "ModelParent",
+      "type": "object"
+    },
+    "ModelRegistrationReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "event_id": {
+          "format": "uuid",
+          "title": "Event Id",
+          "type": "string"
+        },
+        "model_version": {
+          "$ref": "#/$defs/ModelVersion"
+        },
+        "status_url": {
+          "title": "Status Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_version",
+        "event_id",
+        "status_url"
+      ],
+      "title": "ModelRegistrationReceipt",
+      "type": "object"
+    },
+    "ModelVersion": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "composition": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "base": "#/$defs/BaseComposition",
+                  "fine_tune": "#/$defs/FineTuneComposition",
+                  "lora": "#/$defs/LoRAComposition",
+                  "quantized": "#/$defs/QuantizedComposition"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/BaseComposition"
+                },
+                {
+                  "$ref": "#/$defs/FineTuneComposition"
+                },
+                {
+                  "$ref": "#/$defs/QuantizedComposition"
+                },
+                {
+                  "$ref": "#/$defs/LoRAComposition"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Composition"
+        },
+        "family_id": {
+          "format": "uuid",
+          "title": "Family Id",
+          "type": "string"
+        },
+        "files": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "registered_at": {
+          "format": "date-time",
+          "title": "Registered At",
+          "type": "string"
+        },
+        "registered_by": {
+          "format": "uuid",
+          "title": "Registered By",
+          "type": "string"
+        },
+        "registration_digest": {
+          "title": "Registration Digest",
+          "type": "string"
+        },
+        "requested_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestedModelProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "pattern": "^(?:[0-9a-f]{40}|local-sha256-[0-9a-f]{64})$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "target_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Target Id",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "tokenizer_revision": {
+          "pattern": "^(?:[0-9a-f]{40}|local-sha256-[0-9a-f]{64})$",
+          "title": "Tokenizer Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "family_id",
+        "target_id",
+        "model_id",
+        "revision",
+        "tokenizer_revision",
+        "registration_digest",
+        "artifact_digest",
+        "registered_by",
+        "registered_at"
+      ],
+      "title": "ModelVersion",
+      "type": "object"
+    },
+    "ModelVersionLineage": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "composition": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "base": "#/$defs/BaseComposition",
+                  "fine_tune": "#/$defs/FineTuneComposition",
+                  "lora": "#/$defs/LoRAComposition",
+                  "quantized": "#/$defs/QuantizedComposition"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/BaseComposition"
+                },
+                {
+                  "$ref": "#/$defs/FineTuneComposition"
+                },
+                {
+                  "$ref": "#/$defs/QuantizedComposition"
+                },
+                {
+                  "$ref": "#/$defs/LoRAComposition"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Composition"
+        },
+        "family_id": {
+          "format": "uuid",
+          "title": "Family Id",
+          "type": "string"
+        },
+        "files": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Files"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "parents": {
+          "items": {
+            "$ref": "#/$defs/ModelParent"
+          },
+          "title": "Parents",
+          "type": "array"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "registered_at": {
+          "format": "date-time",
+          "title": "Registered At",
+          "type": "string"
+        },
+        "registered_by": {
+          "format": "uuid",
+          "title": "Registered By",
+          "type": "string"
+        },
+        "registration_digest": {
+          "title": "Registration Digest",
+          "type": "string"
+        },
+        "requested_profile": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RequestedModelProfile"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "pattern": "^(?:[0-9a-f]{40}|local-sha256-[0-9a-f]{64})$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "target_id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
+          "title": "Target Id",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        },
+        "tokenizer_revision": {
+          "pattern": "^(?:[0-9a-f]{40}|local-sha256-[0-9a-f]{64})$",
+          "title": "Tokenizer Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "family_id",
+        "target_id",
+        "model_id",
+        "revision",
+        "tokenizer_revision",
+        "registration_digest",
+        "artifact_digest",
+        "registered_by",
+        "registered_at",
+        "parents"
+      ],
+      "title": "ModelVersionLineage",
+      "type": "object"
+    },
+    "Observation": {
+      "additionalProperties": false,
+      "properties": {
+        "sample_index": {
+          "exclusiveMaximum": 512,
+          "minimum": 0,
+          "title": "Sample Index",
+          "type": "integer"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "sample_index",
+        "value"
+      ],
+      "title": "Observation",
+      "type": "object"
+    },
+    "ObservationSet": {
+      "additionalProperties": false,
+      "properties": {
+        "observations": {
+          "items": {
+            "$ref": "#/$defs/Observation"
+          },
+          "maxItems": 512,
+          "minItems": 1,
+          "title": "Observations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "observations"
+      ],
+      "title": "ObservationSet",
+      "type": "object"
+    },
+    "PairedAssessment": {
+      "additionalProperties": false,
+      "properties": {
+        "absolute_tolerance": {
+          "title": "Absolute Tolerance",
+          "type": "number"
+        },
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/PairedCellAssessment"
+          },
+          "title": "Cells",
+          "type": "array"
+        },
+        "clean_gap_epsilon": {
+          "title": "Clean Gap Epsilon",
+          "type": "number"
+        },
+        "complete_group_coverage": {
+          "title": "Complete Group Coverage",
+          "type": "boolean"
+        },
+        "eligible_groups": {
+          "minimum": 0,
+          "title": "Eligible Groups",
+          "type": "integer"
+        },
+        "exclusions": {
+          "items": {
+            "$ref": "#/$defs/PairedGroupExclusion"
+          },
+          "title": "Exclusions",
+          "type": "array"
+        },
+        "mean_candidate_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Candidate Effect"
+        },
+        "mean_loss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Loss"
+        },
+        "mean_reference_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Reference Effect"
+        },
+        "mean_reference_repeat_effect": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Reference Repeat Effect"
+        },
+        "planned_groups": {
+          "exclusiveMinimum": 0,
+          "title": "Planned Groups",
+          "type": "integer"
+        },
+        "predicted_direction": {
+          "enum": [
+            "increase",
+            "decrease"
+          ],
+          "title": "Predicted Direction",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "paired-assessment.v1",
+          "default": "paired-assessment.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "planned_groups",
+        "eligible_groups",
+        "complete_group_coverage",
+        "predicted_direction",
+        "absolute_tolerance",
+        "clean_gap_epsilon",
+        "cells",
+        "exclusions"
+      ],
+      "title": "PairedAssessment",
+      "type": "object"
+    },
+    "PairedBranch": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_digest": {
+          "title": "Artifact Digest",
+          "type": "string"
+        },
+        "cells": {
+          "items": {
+            "$ref": "#/$defs/PairedCell"
+          },
+          "title": "Cells",
+          "type": "array"
+        },
+        "forward_hooks_restored": {
+          "const": true,
+          "default": true,
+          "title": "Forward Hooks Restored",
+          "type": "boolean"
+        },
+        "measurement_cache_hits": {
+          "const": 0,
+          "default": 0,
+          "title": "Measurement Cache Hits",
+          "type": "integer"
+        },
+        "provenance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeasurementProvenance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "reference",
+            "reference_repeat",
+            "candidate"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "runtime_fingerprint": {
+          "title": "Runtime Fingerprint",
+          "type": "string"
+        },
+        "target_id": {
+          "title": "Target Id",
+          "type": "string"
+        },
+        "worker_receipt_id": {
+          "format": "uuid",
+          "title": "Worker Receipt Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "worker_receipt_id",
+        "target_id",
+        "revision",
+        "artifact_digest",
+        "runtime_fingerprint",
+        "cells"
+      ],
+      "title": "PairedBranch",
+      "type": "object"
+    },
+    "PairedCell": {
+      "additionalProperties": false,
+      "properties": {
+        "cell_id": {
+          "title": "Cell Id",
+          "type": "string"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "input_id": {
+          "title": "Input Id",
+          "type": "string"
+        },
+        "repetition": {
+          "title": "Repetition",
+          "type": "integer"
+        },
+        "scores": {
+          "$ref": "#/$defs/CapitalArmScores"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cell_id",
+        "group_id",
+        "input_id",
+        "repetition",
+        "seed",
+        "scores"
+      ],
+      "title": "PairedCell",
+      "type": "object"
+    },
+    "PairedCellAssessment": {
+      "additionalProperties": false,
+      "properties": {
+        "cell_id": {
+          "title": "Cell Id",
+          "type": "string"
+        },
+        "clean_gaps": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "propertyNames": {
+            "enum": [
+              "reference",
+              "reference_repeat",
+              "candidate"
+            ]
+          },
+          "title": "Clean Gaps",
+          "type": "object"
+        },
+        "failed_shams": {
+          "items": {
+            "enum": [
+              "reference",
+              "reference_repeat",
+              "candidate"
+            ],
+            "type": "string"
+          },
+          "title": "Failed Shams",
+          "type": "array"
+        },
+        "near_zero_clean_gap": {
+          "items": {
+            "enum": [
+              "reference",
+              "reference_repeat",
+              "candidate"
+            ],
+            "type": "string"
+          },
+          "title": "Near Zero Clean Gap",
+          "type": "array"
+        },
+        "reference_repeat_outside_tolerance": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reference Repeat Outside Tolerance",
+          "type": "array"
+        }
+      },
+      "required": [
+        "cell_id",
+        "clean_gaps",
+        "near_zero_clean_gap",
+        "failed_shams",
+        "reference_repeat_outside_tolerance"
+      ],
+      "title": "PairedCellAssessment",
+      "type": "object"
+    },
+    "PairedGroupEffect": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate": {
+          "title": "Candidate",
+          "type": "number"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "loss": {
+          "title": "Loss",
+          "type": "number"
+        },
+        "reference": {
+          "title": "Reference",
+          "type": "number"
+        },
+        "reference_repeat": {
+          "title": "Reference Repeat",
+          "type": "number"
+        }
+      },
+      "required": [
+        "group_id",
+        "reference",
+        "reference_repeat",
+        "candidate",
+        "loss"
+      ],
+      "title": "PairedGroupEffect",
+      "type": "object"
+    },
+    "PairedGroupExclusion": {
+      "additionalProperties": false,
+      "properties": {
+        "cell_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cell Ids",
+          "type": "array"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "enum": [
+              "sham_outside_tolerance",
+              "reference_repeat_outside_tolerance"
+            ],
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "group_id",
+        "reasons",
+        "cell_ids"
+      ],
+      "title": "PairedGroupExclusion",
+      "type": "object"
+    },
+    "PairedInferenceResult": {
+      "additionalProperties": false,
+      "properties": {
+        "alignment_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alignment Digest"
+        },
+        "assessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PairedAssessment"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "branches": {
+          "maxItems": 3,
+          "minItems": 3,
+          "prefixItems": [
+            {
+              "$ref": "#/$defs/PairedBranch"
+            },
+            {
+              "$ref": "#/$defs/PairedBranch"
+            },
+            {
+              "$ref": "#/$defs/PairedBranch"
+            }
+          ],
+          "title": "Branches",
+          "type": "array"
+        },
+        "dataset_digest": {
+          "title": "Dataset Digest",
+          "type": "string"
+        },
+        "device": {
+          "default": "cpu",
+          "enum": [
+            "cpu",
+            "cuda"
+          ],
+          "title": "Device",
+          "type": "string"
+        },
+        "dtype": {
+          "default": "float32",
+          "enum": [
+            "float32",
+            "bfloat16"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "execution_id": {
+          "format": "uuid",
+          "title": "Execution Id",
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/PairedGroupEffect"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "metric": {
+          "title": "Metric",
+          "type": "string"
+        },
+        "plan_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plan Digest"
+        },
+        "purpose": {
+          "const": "fixture_surveillance",
+          "default": "fixture_surveillance",
+          "title": "Purpose",
+          "type": "string"
+        },
+        "reference_repeat_within_tolerance": {
+          "title": "Reference Repeat Within Tolerance",
+          "type": "boolean"
+        },
+        "resource_estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComparisonCost"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "shams_within_tolerance": {
+          "title": "Shams Within Tolerance",
+          "type": "boolean"
+        },
+        "source_manifest_digest": {
+          "title": "Source Manifest Digest",
+          "type": "string"
+        },
+        "units": {
+          "title": "Units",
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "source_manifest_digest",
+        "dataset_digest",
+        "metric",
+        "units",
+        "branches",
+        "groups",
+        "reference_repeat_within_tolerance",
+        "shams_within_tolerance"
+      ],
+      "title": "PairedInferenceResult",
+      "type": "object"
+    },
+    "PairedReductionRules": {
+      "additionalProperties": false,
+      "properties": {
+        "absolute_tolerance": {
+          "title": "Absolute Tolerance",
+          "type": "number"
+        },
+        "clean_gap_epsilon": {
+          "title": "Clean Gap Epsilon",
+          "type": "number"
+        },
+        "predicted_direction": {
+          "enum": [
+            "increase",
+            "decrease"
+          ],
+          "title": "Predicted Direction",
+          "type": "string"
+        }
+      },
+      "required": [
+        "absolute_tolerance",
+        "clean_gap_epsilon",
+        "predicted_direction"
+      ],
+      "title": "PairedReductionRules",
+      "type": "object"
+    },
+    "QuantizedComposition": {
+      "additionalProperties": false,
+      "properties": {
+        "base_artifact_digest": {
+          "title": "Base Artifact Digest",
+          "type": "string"
+        },
+        "bits": {
+          "maximum": 32,
+          "minimum": 1,
+          "title": "Bits",
+          "type": "integer"
+        },
+        "calibration_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calibration Digest"
+        },
+        "group_size": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group Size"
+        },
+        "kernel_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "maxProperties": 32,
+          "title": "Kernel Versions",
+          "type": "object"
+        },
+        "kind": {
+          "const": "quantized",
+          "title": "Kind",
+          "type": "string"
+        },
+        "quantizer": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Quantizer",
+          "type": "string"
+        },
+        "recipe_digest": {
+          "title": "Recipe Digest",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "base_artifact_digest",
+        "recipe_digest",
+        "quantizer",
+        "bits"
+      ],
+      "title": "QuantizedComposition",
+      "type": "object"
+    },
+    "ReleaseManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "ad3_diagnostic_runs": {
+          "default": [],
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Ad3 Diagnostic Runs",
+          "type": "array"
+        },
+        "artifact_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artifact Digest"
+        },
+        "candidate_version_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Version Id"
+        },
+        "ci_trigger_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ci Trigger Id"
+        },
+        "diagnostics": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VerificationSelection"
+          },
+          "maxItems": 20,
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "required": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/VerificationSelection"
+          },
+          "maxItems": 20,
+          "title": "Required",
+          "type": "array"
+        },
+        "runtime_fingerprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Runtime Fingerprint"
+        },
+        "schema_version": {
+          "const": "mechanistic-release-manifest.v1",
+          "default": "mechanistic-release-manifest.v1",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "tenant_id"
+      ],
+      "title": "ReleaseManifest",
+      "type": "object"
+    },
+    "ReproductionEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "$ref": "#/$defs/MechanisticApproval"
+        },
+        "decision": {
+          "$ref": "#/$defs/MechanisticDecisionRule"
+        },
+        "execution": {
+          "$ref": "#/$defs/VerificationExecution"
+        },
+        "policy": {
+          "$ref": "#/$defs/MechanisticPolicy"
+        },
+        "requested_by": {
+          "format": "uuid",
+          "title": "Requested By",
+          "type": "string"
+        },
+        "result": {
+          "$ref": "#/$defs/PairedInferenceResult"
+        },
+        "rules": {
+          "$ref": "#/$defs/PairedReductionRules"
+        },
+        "view": {
+          "$ref": "#/$defs/VerificationPlanView"
+        }
+      },
+      "required": [
+        "approval",
+        "policy",
+        "decision",
+        "rules",
+        "view",
+        "execution",
+        "requested_by",
+        "result"
+      ],
+      "title": "ReproductionEvidence",
+      "type": "object"
+    },
+    "RequestedModelProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter": {
+          "title": "Adapter",
+          "type": "string"
+        },
+        "device": {
+          "enum": [
+            "cpu",
+            "cuda"
+          ],
+          "title": "Device",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "float32",
+            "float16",
+            "bfloat16"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "dtype",
+        "adapter"
+      ],
+      "title": "RequestedModelProfile",
+      "type": "object"
+    },
+    "RequiredContract": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_id": {
+          "format": "uuid",
+          "title": "Contract Id",
+          "type": "string"
+        },
+        "contract_version": {
+          "exclusiveMinimum": 0,
+          "title": "Contract Version",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "contract_id",
+        "contract_version",
+        "contract_digest"
+      ],
+      "title": "RequiredContract",
+      "type": "object"
+    },
+    "RoleInput": {
+      "additionalProperties": false,
+      "properties": {
+        "prompt": {
+          "maxLength": 8192,
+          "minLength": 1,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "roles": {
+          "items": {
+            "$ref": "#/$defs/TokenRoleSpan"
+          },
+          "maxItems": 16,
+          "title": "Roles",
+          "type": "array"
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "title": "RoleInput",
+      "type": "object"
+    },
+    "SignedBundle": {
+      "additionalProperties": false,
+      "properties": {
+        "payload": {
+          "$ref": "#/$defs/BundlePayload"
+        },
+        "signature": {
+          "$ref": "#/$defs/DecisionSignature"
+        }
+      },
+      "required": [
+        "payload",
+        "signature"
+      ],
+      "title": "SignedBundle",
+      "type": "object"
+    },
+    "SignedMechanisticDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "report": {
+          "$ref": "#/$defs/MechanisticReleaseReport"
+        },
+        "signature": {
+          "$ref": "#/$defs/DecisionSignature"
+        }
+      },
+      "required": [
+        "report",
+        "signature"
+      ],
+      "title": "SignedMechanisticDecision",
+      "type": "object"
+    },
+    "SitePair": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_layer": {
+          "minimum": 0,
+          "title": "Candidate Layer",
+          "type": "integer"
+        },
+        "component": {
+          "enum": [
+            "residual",
+            "attn",
+            "mlp"
+          ],
+          "title": "Component",
+          "type": "string"
+        },
+        "heads": {
+          "items": {
+            "$ref": "#/$defs/HeadPair"
+          },
+          "maxItems": 128,
+          "title": "Heads",
+          "type": "array"
+        },
+        "reference_layer": {
+          "minimum": 0,
+          "title": "Reference Layer",
+          "type": "integer"
+        },
+        "token_role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Token Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reference_layer",
+        "candidate_layer",
+        "component",
+        "token_role"
+      ],
+      "title": "SitePair",
+      "type": "object"
+    },
+    "SkippedSlots": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "exclusiveMinimum": 0,
+          "title": "Count",
+          "type": "integer"
+        },
+        "first": {
+          "format": "date-time",
+          "title": "First",
+          "type": "string"
+        },
+        "last": {
+          "format": "date-time",
+          "title": "Last",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "coalesced",
+            "subscription_paused"
+          ],
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "first",
+        "last",
+        "count",
+        "reason"
+      ],
+      "title": "SkippedSlots",
+      "type": "object"
+    },
+    "SourceBinding": {
+      "additionalProperties": false,
+      "description": "The exact source and latest agreement supplied by an authorized resolver.",
+      "properties": {
+        "finding_id": {
+          "format": "uuid",
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "finding_revision": {
+          "minimum": 1,
+          "title": "Finding Revision",
+          "type": "integer"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "review_id": {
+          "format": "uuid",
+          "title": "Review Id",
+          "type": "string"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tenant_id",
+        "project_id",
+        "finding_id",
+        "finding_revision",
+        "review_id"
+      ],
+      "title": "SourceBinding",
+      "type": "object"
+    },
+    "SubmitVerification": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_version_id": {
+          "format": "uuid",
+          "title": "Candidate Version Id",
+          "type": "string"
+        },
+        "compatibility_challenge": {
+          "anyOf": [
+            {
+              "const": true,
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compatibility Challenge"
+        },
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_id": {
+          "format": "uuid",
+          "title": "Contract Id",
+          "type": "string"
+        },
+        "contract_version": {
+          "exclusiveMinimum": 0,
+          "title": "Contract Version",
+          "type": "integer"
+        },
+        "rerun_of": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rerun Of"
+        }
+      },
+      "required": [
+        "contract_id",
+        "contract_version",
+        "contract_digest",
+        "candidate_version_id"
+      ],
+      "title": "SubmitVerification",
+      "type": "object"
+    },
+    "SweepSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "components": {
+          "items": {
+            "enum": [
+              "residual",
+              "attn",
+              "mlp"
+            ],
+            "type": "string"
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "title": "Components",
+          "type": "array"
+        },
+        "donor_positions": {
+          "additionalProperties": {
+            "maximum": 4095,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": "Donor Positions",
+          "type": "object"
+        },
+        "kind": {
+          "enum": [
+            "patch",
+            "ablate",
+            "inspect"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "layers": {
+          "items": {
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Layers",
+          "type": "array"
+        },
+        "positions": {
+          "items": {
+            "maximum": 4095,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "title": "Positions",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "layers",
+        "positions",
+        "components"
+      ],
+      "title": "SweepSelection",
+      "type": "object"
+    },
+    "TokenRoleSpan": {
+      "additionalProperties": false,
+      "properties": {
+        "end_byte": {
+          "exclusiveMinimum": 0,
+          "title": "End Byte",
+          "type": "integer"
+        },
+        "start_byte": {
+          "minimum": 0,
+          "title": "Start Byte",
+          "type": "integer"
+        },
+        "token_role": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Token Role",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token_role",
+        "start_byte",
+        "end_byte"
+      ],
+      "title": "TokenRoleSpan",
+      "type": "object"
+    },
+    "TriggerSkip": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Contract Id"
+        },
+        "model_version_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model Version Id"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "TriggerSkip",
+      "type": "object"
+    },
+    "ValidationControls": {
+      "additionalProperties": false,
+      "properties": {
+        "bidirectional": {
+          "default": false,
+          "title": "Bidirectional",
+          "type": "boolean"
+        },
+        "random_component": {
+          "enum": [
+            "residual",
+            "attn",
+            "mlp"
+          ],
+          "title": "Random Component",
+          "type": "string"
+        },
+        "random_layer": {
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Random Layer",
+          "type": "integer"
+        },
+        "random_seed": {
+          "default": 7,
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Random Seed",
+          "type": "integer"
+        },
+        "restoration_epsilon": {
+          "default": 0.001,
+          "exclusiveMinimum": 0,
+          "title": "Restoration Epsilon",
+          "type": "number"
+        },
+        "sensitivity_scales": {
+          "items": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "type": "number"
+          },
+          "maxItems": 10,
+          "title": "Sensitivity Scales",
+          "type": "array"
+        }
+      },
+      "required": [
+        "random_layer",
+        "random_component"
+      ],
+      "title": "ValidationControls",
+      "type": "object"
+    },
+    "VerificationChild": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted_cells": {
+          "default": 0,
+          "title": "Accepted Cells",
+          "type": "integer"
+        },
+        "manifest": {
+          "$ref": "#/$defs/VerificationChildManifest"
+        },
+        "status": {
+          "enum": [
+            "queued",
+            "running",
+            "succeeded",
+            "failed",
+            "rejected",
+            "cancelled",
+            "interrupted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "worker_receipt_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Worker Receipt Id"
+        }
+      },
+      "required": [
+        "manifest",
+        "status"
+      ],
+      "title": "VerificationChild",
+      "type": "object"
+    },
+    "VerificationChildManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "arms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Arms",
+          "type": "array"
+        },
+        "cell_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Cell Ids",
+          "type": "array"
+        },
+        "digest": {
+          "title": "Digest",
+          "type": "string"
+        },
+        "group_digest": {
+          "title": "Group Digest",
+          "type": "string"
+        },
+        "group_id": {
+          "title": "Group Id",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "ordinal": {
+          "title": "Ordinal",
+          "type": "integer"
+        },
+        "plan_digest": {
+          "title": "Plan Digest",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "reference",
+            "reference_repeat",
+            "candidate"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "run_id",
+        "plan_digest",
+        "role",
+        "group_id",
+        "ordinal",
+        "group_digest",
+        "cell_ids",
+        "arms",
+        "digest"
+      ],
+      "title": "VerificationChildManifest",
+      "type": "object"
+    },
+    "VerificationDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "allowance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Allowance"
+        },
+        "baseline_floor": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Baseline Floor"
+        },
+        "calibration_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Calibration Digest"
+        },
+        "candidate_effect_interval": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Effect Interval"
+        },
+        "decision": {
+          "default": "INSUFFICIENT EVIDENCE",
+          "enum": [
+            "PASS",
+            "BLOCK",
+            "INSUFFICIENT EVIDENCE"
+          ],
+          "title": "Decision",
+          "type": "string"
+        },
+        "eligible_groups": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Eligible Groups",
+          "type": "integer"
+        },
+        "evidence_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evidence Digest"
+        },
+        "groups": {
+          "items": {
+            "$ref": "#/$defs/PairedGroupEffect"
+          },
+          "title": "Groups",
+          "type": "array"
+        },
+        "loss_interval": {
+          "anyOf": [
+            {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Loss Interval"
+        },
+        "mean_loss": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Loss"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "enum": [
+                "fixed_group_percentile",
+                "exact_fixture_agreement"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Method"
+        },
+        "planned_groups": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Planned Groups",
+          "type": "integer"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "selection": {
+          "$ref": "#/$defs/VerificationSelection"
+        }
+      },
+      "required": [
+        "selection"
+      ],
+      "title": "VerificationDecision",
+      "type": "object"
+    },
+    "VerificationExecution": {
+      "additionalProperties": false,
+      "properties": {
+        "finished_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Finished At"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "title": "Started At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "started_at"
+      ],
+      "title": "VerificationExecution",
+      "type": "object"
+    },
+    "VerificationPlanView": {
+      "additionalProperties": false,
+      "properties": {
+        "children": {
+          "items": {
+            "$ref": "#/$defs/VerificationChild"
+          },
+          "title": "Children",
+          "type": "array"
+        },
+        "plan": {
+          "$ref": "#/$defs/FrozenPairedPlan"
+        }
+      },
+      "required": [
+        "plan",
+        "children"
+      ],
+      "title": "VerificationPlanView",
+      "type": "object"
+    },
+    "VerificationSelection": {
+      "additionalProperties": false,
+      "properties": {
+        "contract_digest": {
+          "title": "Contract Digest",
+          "type": "string"
+        },
+        "contract_id": {
+          "format": "uuid",
+          "title": "Contract Id",
+          "type": "string"
+        },
+        "contract_version": {
+          "exclusiveMinimum": 0,
+          "title": "Contract Version",
+          "type": "integer"
+        },
+        "plan_digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plan Digest"
+        },
+        "run_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Run Id"
+        }
+      },
+      "required": [
+        "contract_id",
+        "contract_version",
+        "contract_digest"
+      ],
+      "title": "VerificationSelection",
+      "type": "object"
+    },
+    "VerificationSubmissionReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "child_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Child Ids",
+          "type": "array"
+        },
+        "plan_digest": {
+          "title": "Plan Digest",
+          "type": "string"
+        },
+        "run_id": {
+          "format": "uuid",
+          "title": "Run Id",
+          "type": "string"
+        },
+        "status_url": {
+          "title": "Status Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "plan_digest",
+        "child_ids",
+        "status_url"
+      ],
+      "title": "VerificationSubmissionReceipt",
+      "type": "object"
+    },
+    "VerificationTriggerEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Candidate Ids",
+          "type": "array"
+        },
+        "ci": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CiTrigger"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "created_at": {
+          "format": "date-time",
+          "title": "Created At",
+          "type": "string"
+        },
+        "deadline": {
+          "format": "date-time",
+          "title": "Deadline",
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "schedule",
+            "ci"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "project_id": {
+          "format": "uuid",
+          "title": "Project Id",
+          "type": "string"
+        },
+        "requested_by": {
+          "format": "uuid",
+          "title": "Requested By",
+          "type": "string"
+        },
+        "runs": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "title": "Runs",
+          "type": "array"
+        },
+        "scheduled_for": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scheduled For"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/TriggerSkip"
+          },
+          "title": "Skipped",
+          "type": "array"
+        },
+        "skipped_slots": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SkippedSlots"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "default": "pending",
+          "enum": [
+            "pending",
+            "completed",
+            "skipped"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "subscription_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subscription Id"
+        },
+        "subscription_revision": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subscription Revision"
+        },
+        "tenant_id": {
+          "format": "uuid",
+          "title": "Tenant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "tenant_id",
+        "project_id",
+        "kind",
+        "created_at",
+        "deadline",
+        "requested_by",
+        "candidate_ids"
+      ],
+      "title": "VerificationTriggerEvent",
+      "type": "object"
+    }
+  },
+  "$id": "urn:evals:v0.5:integration",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EVALS v0.5 public integration models",
+  "x-evals-models": {
+    "ActionBinding": {
+      "$ref": "#/$defs/ActionBinding"
+    },
+    "BundleVerification": {
+      "$ref": "#/$defs/BundleVerification"
+    },
+    "CheckpointComparisonRun": {
+      "$ref": "#/$defs/CheckpointComparisonRun"
+    },
+    "CiTrigger": {
+      "$ref": "#/$defs/CiTrigger"
+    },
+    "CiTriggerReceipt": {
+      "$ref": "#/$defs/CiTriggerReceipt"
+    },
+    "ComparisonPreflight": {
+      "$ref": "#/$defs/ComparisonPreflight"
+    },
+    "ComparisonPreflightRequest": {
+      "$ref": "#/$defs/ComparisonPreflightRequest"
+    },
+    "ComparisonReceipt": {
+      "$ref": "#/$defs/ComparisonReceipt"
+    },
+    "CreateModelVersion": {
+      "$ref": "#/$defs/CreateModelVersion"
+    },
+    "DatasetRecord": {
+      "$ref": "#/$defs/DatasetRecord"
+    },
+    "ExtensionDescription": {
+      "$ref": "#/$defs/ExtensionDescription"
+    },
+    "ExtensionInput": {
+      "$ref": "#/$defs/ExtensionInput"
+    },
+    "ExtensionResult": {
+      "$ref": "#/$defs/ExtensionResult"
+    },
+    "ExtensionVerification": {
+      "$ref": "#/$defs/ExtensionVerification"
+    },
+    "InstalledExtension": {
+      "$ref": "#/$defs/InstalledExtension"
+    },
+    "MechanisticDecisionView": {
+      "$ref": "#/$defs/MechanisticDecisionView"
+    },
+    "MechanisticVersion": {
+      "$ref": "#/$defs/MechanisticVersion"
+    },
+    "ModelRegistrationReceipt": {
+      "$ref": "#/$defs/ModelRegistrationReceipt"
+    },
+    "ModelVersionLineage": {
+      "$ref": "#/$defs/ModelVersionLineage"
+    },
+    "ObservationSet": {
+      "$ref": "#/$defs/ObservationSet"
+    },
+    "SignedBundle": {
+      "$ref": "#/$defs/SignedBundle"
+    },
+    "SubmitVerification": {
+      "$ref": "#/$defs/SubmitVerification"
+    },
+    "VerificationSubmissionReceipt": {
+      "$ref": "#/$defs/VerificationSubmissionReceipt"
+    },
+    "VerificationTriggerEvent": {
+      "$ref": "#/$defs/VerificationTriggerEvent"
+    }
+  }
+}

@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import FiniteFloat, NonNegativeInt, PositiveInt, model_serializer
+from pydantic import FiniteFloat, NonNegativeInt, PositiveInt, model_serializer, model_validator
 
 from backend.core.comparison_budget import ComparisonCost
 from backend.core.fresh_inference import CACHE_POLICY
@@ -117,8 +117,8 @@ class PairedInferenceResult(StrictModel):
     metric: str
     units: str
     purpose: Literal["fixture_surveillance"] = "fixture_surveillance"
-    device: Literal["cpu"] = "cpu"
-    dtype: Literal["float32"] = "float32"
+    device: Literal["cpu", "cuda"] = "cpu"
+    dtype: Literal["float32", "bfloat16"] = "float32"
     branches: tuple[PairedBranch, PairedBranch, PairedBranch]
     groups: list[PairedGroupEffect]
     reference_repeat_within_tolerance: bool
@@ -126,6 +126,12 @@ class PairedInferenceResult(StrictModel):
     alignment_digest: Sha256Digest | None = None
     resource_estimate: ComparisonCost | None = None
     assessment: PairedAssessment | None = None
+
+    @model_validator(mode="after")
+    def bound_device_dtype(self):
+        if (self.device == "cuda") != (self.dtype == "bfloat16"):
+            raise ValueError("Unsupported paired device and dtype")
+        return self
 
     @model_serializer(mode="wrap")
     def preserve_legacy_result(self, serialize):

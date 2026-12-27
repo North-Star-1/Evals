@@ -1,0 +1,61 @@
+{
+  "record": {
+    "schema_version": "evals-release-rehearsal.v1",
+    "scope": "local_rehearsal",
+    "gate": 4,
+    "decision": "NO-GO",
+    "candidate_head": "aa806e06432fa24968bf9426023feba08f75e6b4",
+    "candidate_inventory_digest": "sha256:dc993ae554d7ec9770bb3d8b8090756d4f8cde4d2121a23e4cdeb9a6ab957135",
+    "recorded_at": "2026-12-26T16:14:02.193579Z",
+    "checks": [
+      {
+        "id": "backend-suite",
+        "status": "passed",
+        "result": "1018 passed, 18 skipped, 0 failed in the final full backend run."
+      },
+      {
+        "id": "frontend-and-shared",
+        "status": "passed",
+        "result": "62 frontend and 24 shared tests passed."
+      },
+      {
+        "id": "populated-restore",
+        "status": "passed",
+        "result": "Legacy and signed history reopened from SQLite and PostgreSQL backups. Paused producers and fresh reliance were denied."
+      },
+      {
+        "id": "resource-observations",
+        "status": "passed",
+        "result": "Measured the local Qwen3 CPU and Neutrino CUDA development profiles. Replayed the archived Qwen3 reference offline."
+      },
+      {
+        "id": "reference-gate",
+        "status": "blocked",
+        "result": "Neutrino ordinary calibration did not meet required power. Current independent review and approval and all required trained held-out reference outcomes are outstanding."
+      },
+      {
+        "id": "independent-collector-qualification",
+        "status": "blocked",
+        "result": "Independent reproduction and approval of all six mandatory collector scopes are outstanding."
+      },
+      {
+        "id": "pilot-and-deployment",
+        "status": "blocked",
+        "result": "No production shadow-decision, protected GitHub deployment, or opt-in advisory pilot evidence was supplied for Gate 4."
+      }
+    ],
+    "artifacts": {
+      "profile-matrix.md": "sha256:d934cb365f1e748ad9bb85fc53deb5a06358fb3a5f6c58f94a1a043e7fc82f0a",
+      "sqlite-rollback.json": "sha256:2153ff03385cc33e92c086b99391c387c582a047450d8242f753dbe0189e43fb",
+      "postgres-rollback.json": "sha256:7c833edb0f114b1715ca1e4dfded7f8d8ff2812de7a47bea672b4bdc6a796ced",
+      "qwen3-resource.json": "sha256:7cad917d42cccbb204584e4919c1f54c98f1796dc569bb52e4e7828ee9e12bd0",
+      "neutrino-resource.json": "sha256:6d176c88194338458e0ad18075ebd22a0c75efcdfdb47c963db87d0c2002e39e",
+      "archived-reference-replay.json": "sha256:63a285872331a5507caff3dc1740c367dac6f6f396b7f05a8c7ce6be186147f6",
+      "reference-prerequisites.json": "sha256:9d042fe1dd7096dce67f83f1fd3d85600c8f4837f12af9912b6a2e5fda1aefc5",
+      "test-results.json": "sha256:96c5db9ef29fd30dfb0ebe6a77ee3cf36ccc05e4cb272a5de6b66e7e5c4a10ad",
+      "candidate-inventory.json": "sha256:dc993ae554d7ec9770bb3d8b8090756d4f8cde4d2121a23e4cdeb9a6ab957135"
+    }
+  },
+  "digest": "sha256:5659feca8dfe40c799b9701e18b166c30004f6d3314d3a1ed3adb6724b8e82ce",
+  "signature": "c90023b00b3368b12f1a138931297efbfb73a285c7945e2393186d87378de88fc7e0b082df8b5715708bfd449bfedab3c4031e37c7e7ac5448ca4f32bc3d6f06"
+}

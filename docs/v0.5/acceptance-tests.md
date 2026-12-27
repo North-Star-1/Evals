@@ -289,11 +289,57 @@ The full backend run passed 987 tests with three opt-in skips for the live OpenT
 
 Run the challenge below with real worker receipts and independent agreement. Compare recomputed per-arm values before comparing the verdict.
 
+The [A15 workflow suite](../../backend/tests/test_v05_part15_workflow.py) runs the browser against FastAPI with separate test author and approver credentials. It compiles from an exact finding revision, registers derivative and alias lineage, checks an incompatible candidate without holdout exposure, and downloads all three signed decisions. The offline tests verify the release and approval signatures, recompute the paired observations, reject changed evidence, and compare genuine separate worker receipts from the test executor at each arm before checking the verdict.
+
+```powershell
+python -m pytest -q -rs backend/tests/test_v05_part15_workflow.py backend/tests/test_v05_part14_triggers.py backend/tests/test_v05_part13_decisions.py backend/tests/test_v05_production_paired_inference.py backend/tests/test_pilot_browser.py
+```
+
+Set `EVALS_TEST_POSTGRES_DSN` for PostgreSQL and `EVALS_TEST_CHROMIUM` for the browser. Set `HF_HUB_CACHE`, `EVALS_TEST_TRAINED_GPT2=1`, and `EVALS_TEST_TRAINED_QWEN=1` for the pinned checkpoint regressions.
+
+The focused run passed 45 tests on Windows with Python 3.10, SQLite, PostgreSQL 17.6, Chromium, and the pinned checkpoints. The report `part15-final-acceptance.xml` has SHA-256 `c6d4b563a9fab1dbac6944a446733df74c1b6899b58e07045c0b9cb1bdd57990`. All 86 shared and frontend tests passed.
+
+Two production-worker rehearsals ran the exact staged GPT-2 derivative on four development groups with explicit parent lineage and a temporary development-only activation cap of 250,000. Both measured a mean loss of 0.569717 nats and a mean absolute unpatched margin shift of 0.438026 nats. A separate comparison joined the 96 retained arm scores by branch, cell, and arm. The maximum absolute difference was zero and the six worker receipts were distinct. The runs used the isolated test authority and left the held-out challenge unscored. The JSON evidence has SHA-256 `e85c17815caf713902432da6f2777b3c7dca9cf89affa1412bd271fb5ce6bf1b` and `dc9e197ad6f3caa7fabbf4e429aebe8754a52c4ec5c8b438fb388d0a2ae370b5`, respectively.
+
+The supplemental pinned Qwen challenge passed. It checked the registered GPT-2 and Qwen bytes, recorded family, architecture, and tokenizer mismatches, and created no holdout reservations or worker execution. The report `part15-pinned-qwen.xml` has SHA-256 `94ca9db1b01b591709f60c52f53861363598b933781a1bb83d95434f9b07da22`.
+
+The full backend run passed 995 tests with three opt-in skips for the live OpenTelemetry collector and the two complete v0.4 reference dataset runs. The supplemental Qwen case ran separately. The report `part15-final-backend.xml` has SHA-256 `ab99d15b357d17a84f199c6d3431efd68c15ff8dcbae7f501fe14f9bfb94c3b3`.
+
+**Trained development follow-up.** Freeze seven new country groups before inference and combine their measurements with the four retained groups. The added groups produced 168 arm scores from the staged GPT-2 reference, reference repeat, and derivative. The resulting 11-group study satisfied the sample minimum. Reference repeat noise was zero and the boundary false-block rate was 1.56%. The no-loss pass rate was 2.34% against the required 80%. The ordinary decision rule failed qualification and the exact fixture rule qualified. The calibration digest is `sha256:a58da023fd2cedd6b7355bf74d52f8f35ea9ffcf180414359acc8bc021b26e54`. The freeze and measurement file SHA-256 digests are `9c2e07ab4c88218e1221ffcd28b6676bcd8f4b0dd2b9dee1572f9919343e30e2` and `42ba7842c203c169c0e5f637fcd946557cec2d487e2f7ed82d8daf7aad81ee9f`.
+
+The signed contract can now approve `paired_activation_limit` independently of the single-reference source budget. The existing source plan permits 16,384 activation elements, and the ten-input paired run needs 92,160. The worker still enforces both operator caps. Tests cover the legacy fallback, the approved budget reaching the worker, and rejection when a stricter operator cap applies.
+
+After the budget change, 83 focused backend tests passed across SQLite and PostgreSQL, including the Chromium reference workflow and pinned checkpoint cases. All 86 shared and frontend tests passed. The report `part15-qualification-tests.xml` has SHA-256 `8905881a6ca043dcbae5c704d47eac570c97043a1ac6b86879193f82ef0c2295`.
+
+**Neutrino-8B is the selected Gate 3 reference.** On revision `83680bf550cb5e2b4c5a03b72697a882db859aa9`, Investigation run `db051117-40d2-4923-9325-32700748ae5b` retained two ablation prompt pairs. All 12 files matched their investigation export manifest. The export has no signature. The saved Investigation workspace contained no registered model versions, capability proofs, finding reviews, mechanistic contract versions, verification runs, or signed decisions at the read-only audit. [Neutrino capability review](capability-review.md)
+
+The focused registry, compatibility, and reference workflow regression passed 29 tests using SQLite, PostgreSQL, and Chromium, with three trained GPT-2 or Qwen cases deselected. The report `part15-neutrino-gate-pg-tests.xml` has SHA-256 `0c99ee3c6e538210876dfa28d19c5be8f0d62e6196eddbecc0d1a9b366bbd2ae`.
+
+Two fresh CUDA bfloat16 Neutrino processes measured the eight patch and control arms at a frozen layer 8 MLP site on five development groups. A separate numerical join matched 40 arm values with zero maximum difference. Both shams passed in every group. The reference and repeat records have SHA-256 `49f7c2158b45830f80bb94f1c69eb009fcccbb2df5e02880ba3ea34d32361a2f` and `feee7110d861d81bd0124e0ecc9d9d2e8384e10dcf18d54526ac12eb5180036e`. These runs used the local native loader. No changed checkpoint or held-out groups were scored.
+
+The production registry then accepted the pinned native container and issued an eligible CUDA bfloat16 intervention proof after 12 fresh forwards. The production paired worker registered a separate unchanged alias and evaluated a development fixture with three distinct worker receipts and 12 forwards per branch. All eight arm scores agreed across the branches. The paired test ran with a 12,288 MiB host memory ceiling on the 8 GiB CUDA device. The test used disposable review credentials. Gate 3 still requires a changed candidate, qualifying Neutrino calibration, authenticated independent approval, and held-out results.
+
+The final harness run passed four CUDA tests and 22 CPU regression tests, with five environment-dependent CPU skips. The SHA-256 digests are `c47b5362f3d225f9342bd753d10325ca032c5f67516914ecc3f1c4b98aeb7ab2` for `neutrino-runtime-final.xml` and `9d99404c5af1239725978b21b198a9ca5d4907f4a25f79ad878e3a4a1e6c8171` for `neutrino-harness-regression-final.xml`. [EVALS Codex harness queue](../../EVALS-Codex-Harness/EVALS_QUEUE.md)
+
+The controlled Neutrino derivative halves 8,192 packed float32 scales in layer 8 `mlp.down_proj`. Its container digest is `sha256:b1569654ad9c7b85ae21aee3f618f10579cfa707b2a3ff100cd16fea42342a48`. The byte audit verified the declared edit, the remaining container bytes, and the pinned reference.
+
+The Neutrino calibration measured ten frozen development groups. Mean effect loss was 3.5125 nats and mean absolute unpatched margin shift was 0.134375 nats. All 80 reference and repeat arm values matched exactly, and both shams passed in every group and branch. At the 0.25-nat allowance, the ordinary rule had a 0% no-loss pass rate against the required 80%. Its boundary false-block rate was 7.03%. The exact-fixture rule qualified. The calibration digest is `sha256:107fba0ecd30bf193dd3ae863ae70fc6be30a4610f123312d87ba40ce0dc4a83`.
+
+The production registry accepted derivative revision `local-sha256-357a8f51de4e0f89a9022dd2def3b298059e0bc78b4d586735dc13406d9f3162` with `derived_from` lineage and returned an eligible intervention proof after 12 fresh forwards. The proof record SHA-256 is `97b0e0e53f99e82372994d735108f9716912d9df74e09a8f772cc6332aa21848`. The registry and capability regression passed 30 tests with 18 environment-dependent skips.
+
+The development-only power follow-up evaluated 10, 15, and 20 planned groups at the same 0.25-nat allowance and 0.4-nat positive candidate effect. Each study had 0% no-loss power. The observed loss standard deviation was 5.17 nats. A marginal normal approximation gives 3,359 groups for the loss bound alone under that variance and margin. This estimate describes the power gap. The current protocol supports at most 20 groups and no change to the reviewed release policy was made. The diagnostic JSON SHA-256 is `6eb149dafb538bda7913ad4a9e2e7c421f57a7d6d0f75314379f06203921437b`.
+
 ## A16
 
 **Drift dashboard.** Add timeline, heatmap, history and evidence links. Reopen after restart with keyboard only. Confirm expired and missing cells never render as zero.
 
 Navigate from CI to a failed group, revoke raw access, then reload. Verify that aggregate navigation remains usable without protected bytes.
+
+Six A16 cases passed. SQLite and Postgres both retained separate original and rerun decisions while counting repeated publications once. Chromium reopened the exact decision and group after an API restart. The suite also verified tenant isolation and unavailable values for pending and expired evidence. [Part 16 tests](../../backend/tests/test_v05_part16_drift.py)
+
+The Chromium revocation exercise used a repository-bound CI trigger and the resulting signed `BLOCK` publication link from the local API. It opened a failed group by keyboard, displayed its three branches, removed the candidate's export right, and reloaded with the same operator credentials. The raw view, CI run details, progress, and bundle no longer returned protected measurements. The group's signed loss and decision history remained accessible.
+
+The focused JUnit file `part16-verified.xml` has SHA-256 `874695974612a9336ae758bb2d91581e3fdd53ac80dc80b29f8bfa4718e4a077`. The combined backend regression passed 44 tests and skipped one optional trained GPT-2 test. Its JUnit file `part16-complete-final.xml` has SHA-256 `cbe4564ba4e8afff316006c1f73706d42a389ea10533e532c6e920c2193cddd6`. All 86 frontend and shared tests passed.
 
 ## A17
 
@@ -301,11 +347,41 @@ Navigate from CI to a failed group, revoke raw access, then reload. Verify that 
 
 Retain separate negative reports for calibration leakage, an omitted confidence label and a missing paraphrase. None may be promoted by an unrelated scorer.
 
+The local checkpoint worker ran all three protocols on Qwen3-0.6B at `c1899de289a04d12100db370d81485cdf75e47ca` in CPU float32. Each ran fresh reference, reference-repeat, and candidate forwards on the same pinned checkpoint. The registrations remain drafts pending independent review.
+
+| Method | Held-out reference measurements | Retained reports |
+|---|---|---|
+| AD1 | Four clean calibration groups froze a maximum L2 norm threshold of 45.1771. Held-out sensitivity was 4/4 and false alarms were 2/4. | [Held-out and calibration](evidence/part17/ad1-held-out.json), [Calibration leakage refusal](evidence/part17/ad1-calibration-leakage.json) |
+| BE3 | Brier score 0.4809 on six examples. All six confidences were in the top bin with mean confidence 0.9859 and accuracy 3/6. Four bins had no observations. | [Held-out](evidence/part17/be3-held-out.json), [Omitted confidence label refusal](evidence/part17/be3-omitted-confidence-label.json) |
+| BE1 | Three groups with all nine arms retained. Paraphrases changed two answers and deliberate errors changed none. Exact final-answer accuracy was zero across the frozen one-token arms. | [Held-out](evidence/part17/be1-held-out.json), [Missing paraphrase refusal](evidence/part17/be1-missing-paraphrase.json) |
+
+The negative reports retain the rejected registration and the separate attempt to promote a live report with another method's worker run. The registry refused each attempt. The test suite also exercises a linked synthetic reproduction through separately authenticated test actors. [Part 17 tests](../../backend/tests/test_v05_part17_collectors.py)
+
+The focused live test passed. Its local JUnit file `part17-live.xml` has SHA-256 `419a98331bd0588a5d8e2ba4da117a317a1e16e18c306c58a791f6795a8e4679`. An archive check also reproduced AD1 counts, BE3 confidence and Brier metrics, and BE1 paired changes from the retained observations on all three worker branches.
+
+The SQLite and PostgreSQL regression passed 75 tests. It skipped the opt-in live case, which passed in the separate run. The regression JUnit file `part17-regression.xml` has SHA-256 `88b1b7740fd2938eab48edde7e7df01c8d70d6a2bf300bc7b0864a74818f0790`.
+
 ## A18
 
 **OB4 and DX2.** Measure streamed timing and usage, verify known pricing, then replay a local reference offline. Reject invented cost and unavailable replay inputs.
 
 Deny outbound calls for replay. Remove one dependency and require an explicit prerequisite error. A separate priced run must retain the original tariff.
+
+The OB4 profile used the pinned local Qwen3-0.6B checkpoint on CPU float32 with two PyTorch threads, six measured requests, and three warm-up requests excluded from the measured totals. The priced run recorded 50 input tokens, 24 output tokens, and zero cached tokens. Its frozen benchmark tariff calculated $0.000292 for measured requests. A second live run kept cost unknown. Re-checking the priced report after replacing the source tariff recovered the original rates and charge.
+
+| Latency in the retained priced run | p50 | p95 |
+|---|---:|---:|
+| First token | 992.7 ms | 1013.1 ms |
+| Inter-token gap | 965.4 ms | 1113.7 ms |
+| Request duration | 3857.8 ms | 4197.2 ms |
+
+[Priced stream report](evidence/part18/ob4-priced.json) · [Unpriced stream report](evidence/part18/ob4-unpriced.json)
+
+DX2 reproduced exact input and output tokens and exact layer-12 residual activation digests at the last prompt token across three cases. The maximum activation error was 0 against the 0.000001 tolerance. Replay reproduced the reference model's `FAIL` under the frozen final-answer rule. The guarded replay completed with zero network attempts. Separate exercises refused a missing `safetensors` binary, a loopback connection attempt, and an edited input in the reference bundle. [Replay bundle](evidence/part18/dx2-reference.json) · [Replay result](evidence/part18/dx2-result.json) · [Refusals](evidence/part18/dx2-refusals.json) · [Local registry fixture](evidence/part18/checkpoint-registry-fixture.json)
+
+The live suite passed three tests. Its local `part18-verified.xml` SHA-256 is `3485b7bffcc154691767e6a8edf2ac5fbacb1bd11d91b6fe34a8bd63759dc597`.
+
+The regression run passed 94 tests on SQLite and PostgreSQL and skipped the separately run live case. The local `part18-regression.xml` SHA-256 is `176e5fcf3affe6f3e9076ab7cb3e85a180def0b7e9ca8f10e7fa40434a9c8cb7`. The final focused contract checks passed three tests, including changed dependency bytes at the same version. The `part18-contract-final.xml` SHA-256 is `82cd4789694417895db1241b992b2d63c2a0a29e6270016d17943b7421800e8d`.
 
 ## A19
 
@@ -313,11 +389,29 @@ Deny outbound calls for replay. Remove one dependency and require an explicit pr
 
 Simulate a changed PR head between submission and publication. Require a failed check and no auto-merge. Verify CLI behavior for a timed-out request.
 
+The CLI returned 0, 1, and 2 for current signed `PASS`, `BLOCK`, and `INSUFFICIENT EVIDENCE` releases from the local API. Polling past the deadline returned 3 and preserved the original receipt and idempotency key. The tests rejected a signed decision for another candidate and a revoked trust key. They also verified offline bundle recomputation and typed SDK registration, dataset selection, and comparison submission.
+
+The GitHub simulation used real EVALS trigger admission, worker fixtures, and publication. A stable pull request head received success. When the PR head changed after submission, the Action published failure on the tested SHA. The simulated API observed only pull request reads and status writes. Tests also verified that the CI role could not read another actor's event or the raw verification run, and that revoking its binding denied further event reads.
+
+The conformance kit checked repeated observations, denied operations, budget exhaustion, unsupported profiles, invalid inputs, tampered reductions, digest mismatch, and timeouts. The built wheel supplied the SDK, three schema files, and the example extension. An offline installation ran the packaged example successfully. [Integration guide](sdk-and-ci.md) · [A19 tests](../../backend/tests/test_v05_part19_integration.py)
+
+The focused suite passed 10 tests on SQLite and PostgreSQL. The local `part19-verified.xml` SHA-256 is `b0e138e6e78129d6639ddfed25e1cd122eb5ffd5b3ae7f9d55ee1c72c1d79136`. The regression passed 75 tests with one optional trained GPT-2 test skipped. The `part19-regression.xml` SHA-256 is `567d28ee782a587d0c85469cf7ab56d13062bffe97af7a373dad74235f735337`.
+
 ## A20
 
 **Release rehearsal.** Run full suites, migration and rollback, isolation, resource and independent reference checks. Publish a profile matrix with omissions and a signed go/no-go record.
 
 Disable the new producers, restore a populated backup and reopen old and new history. Require dated independent evidence, measured resource limits and a list of unsupported profiles.
+
+The SQLite rehearsal upgraded a populated archive made by the pinned v0.4.1 reader, backed up the migrated database, and restored it to a fresh file. The restore preserved the legacy decision and finding history byte-for-byte, the frozen plan, and a synthetic signed v0.5 decision. The archived reader reopened the legacy decision from a separate restored copy. While paused, the current service retained a queued comparison and signed aggregate history, denied cross-tenant reads, blocked producers and fresh bundle signing, and prevented fresh reliance on the retained decision. A bundle exported before the pause still recomputed offline. [SQLite rollback](evidence/part20/sqlite-rollback.json)
+
+The PostgreSQL rehearsal upgraded a database with a legacy project, created a populated backup and a separate restore with database templates, and reopened the legacy decision and modern signed report. The paused service denied new publication. The rehearsal used disposable databases and a fixture artifact store. [PostgreSQL rollback](evidence/part20/postgres-rollback.json) · [Recovery guide](release-rehearsal.md)
+
+The monitored Qwen3 CPU run used 3,311 MiB peak sampled process-tree RSS and measured a 384.9 ms p50 first token. The five-test Neutrino CUDA run used 9,734 MiB peak sampled process-tree RSS and 4,675 MiB peak whole-device VRAM on the 8,188 MiB device. Its three development branches completed 36 fresh forwards. The archived Qwen3 DX2 reference replayed three exact matches with zero activation error. These observations cover the recorded local profiles. [Profile matrix](evidence/part20/profile-matrix.md) · [Archived reference replay](evidence/part20/archived-reference-replay.json)
+
+The final full backend suite passed 1,018 tests with 18 documented skips. The separate full run with live Qwen3 collectors and replay enabled passed 1,017 tests with 16 skips. The focused A20 suite passed three tests, the Neutrino CUDA suite passed five, and the local OpenTelemetry collector test passed. The normal frontend command passed 62 tests and the shared suite passed 24. The wheel contained the release verifier, migrations, schemas, and extension example. [Run summaries and skip reasons](evidence/part20/test-results.json)
+
+Gate 4 is **NO-GO**. Neutrino’s ordinary calibration still has 0% no-loss power at 10, 15, and 20 planned groups against the 80% requirement. The trained held-out outcomes need an authenticated independent reviewer and approval. Independent collector qualification and pilot evidence also remain open. A local rehearsal key signed the disposition and its evidence inventory. Offline verification checked the signature and all referenced artifact digests. [Signed disposition](evidence/part20/gate4-no-go.json) · [Rehearsal public key](evidence/part20/rehearsal-public-key.txt) · [Reference prerequisites](evidence/part20/reference-prerequisites.json)
 
 ## Reference experiment
 

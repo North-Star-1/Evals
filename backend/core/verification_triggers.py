@@ -113,6 +113,11 @@ class TriggerSkip(StrictModel):
     reason: str
 
 
+class CiTriggerReceipt(StrictModel):
+    event_id: UUID
+    status_url: str
+
+
 class VerificationTriggerEvent(StrictModel):
     id: UUID
     tenant_id: UUID

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "evals-assurance"
-version = "0.1.0"
+version = "0.5.0"
 description = "Evidence-based AI release assurance CLI and local simulation primitives"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -33,3 +33,7 @@ exclude = ["backend.tests*"]
 [tool.setuptools.package-data]
 "backend" = ["migrations/0002_model_lineage.sql", "migrations/0003_capability_proofs.sql", "migrations/0004_verification_plans.sql", "migrations/0005_verification_recovery.sql", "migrations/0006_behavioral_comparisons.sql", "migrations/0007_mechanistic_decisions.sql", "migrations/0008_continuous_triggers.sql"]
 "backend.core" = ["reference-v1.yaml"]
+
+[tool.setuptools.data-files]
+"share/evals/schemas/v0.5" = ["schemas/v0.5/openapi.json", "schemas/v0.5/integration.schema.json", "schemas/v0.5/golden-integration.json"]
+"share/evals/extensions/example" = ["examples/extensions/mean.py", "examples/extensions/registry.json", "examples/extensions/fixture.json"]

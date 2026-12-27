@@ -138,6 +138,66 @@ Each eligible candidate and slot gets a fresh paired execution. Schedules can re
 
 `POST /v1/ci-verifications` requires an idempotency key and an operator grant from `EVALS_VERIFICATION_CI_BINDINGS_FILE`. A grant pins the tenant, project, actor, repository, head SHA, candidate version, artifact digest, and canonical required contract digest. The workflow run ID also participates in deduplication, so equivalent deliveries share one event even with different request keys. Read or redeliver the event through `/v1/verification-trigger-events/{id}` and its `/dispatch` endpoint. A release with `ci_trigger_id` rechecks the grant and requires the approved contract runs from that event. The signed report retains the repository, head, workflow, artifact, and required set. See the [A14 acceptance evidence](acceptance-tests.md#a14).
 
+## Part 15 reference workflow
+
+Open **Reference verification** in the browser or follow the link from an exact mechanism finding revision. The workspace shows the current review, compiles a contract from the operator-staged signed source, and exposes the contract review, approval, and activation actions for the appropriate actors. The candidate registration form records derivative or alias lineage to the registered reference. A fixture subscription queues fresh same-family observations. An explicit compatibility challenge records a rejected comparison with family, architecture, or tokenizer reasons before holdout reservation or paired inference.
+
+The paired comparison shows eligible and planned groups, signed effects and loss, and all eight arms for each branch of the selected group. An approver publishes a signed release. The browser can reopen the release by decision ID and download its current signed evidence. A different developer can request a linked rerun and download a signed rerun receipt after execution.
+
+The offline verifier checks a separately distributed release key and contract approval key, frozen plan and worker receipt identities, the eight-arm reduction, and the signed decision. When supplied a separately signed linked rerun, it compares individual arm values against the frozen tolerance before comparing decisions. See the [reference workflow guide](drift-analysis.md#reference-verification-workflow) and [A15 acceptance evidence](acceptance-tests.md#a15).
+
+The contract policy can sign a separate `paired_activation_limit` for the three-branch run. The worker binds that limit to the frozen paired plan and applies both checkpoint operators' caps. The authenticated reference remains bound to its original plan and 16,384-element limit. The ten-group paired validation requires 92,160 activation elements.
+
+Neutrino-8B is the selected Gate 3 reference. The registry accepted the pinned TRTC v4 container on CUDA bfloat16 and issued an eligible intervention proof. A production paired run used the reference, a fresh reference repeat, and a registered alias on an isolated development fixture. The three worker receipts were distinct, and all eight arm scores matched across the branches. Both shams passed. The earlier five-group local development check also reproduced all 40 arm scores. See the [runtime configuration](model-versioning.md#registration) and [A15 qualification results](acceptance-tests.md#a15).
+
+A changed Neutrino development checkpoint halves the packed scales at layer 8 `mlp.down_proj`. The derivation preserves the other container bytes and pins the parent and recipe. The registry accepted the content-addressed derivative and issued an eligible intervention proof after 12 fresh forwards. Across ten frozen development groups, mean effect loss was 3.5125 nats and mean absolute unpatched margin shift was 0.134375 nats. The exact-fixture rule qualified. The ordinary rule recorded a 0% no-loss pass rate against the required 80% at the frozen 0.25-nat allowance.
+
+The reciprocal development follow-up froze ten country groups and measured both donor–recipient directions on the pinned reference, a fresh repeat, and the changed checkpoint. The three CUDA processes completed 720 uncached forwards, and all 160 reference-repeat arm values matched exactly. Across the new groups, the loss standard deviation was 4.12 nats and the candidate-effect standard deviation was 1.60 nats. With the 0.25-nat loss allowance and the original effect floors, the ordinary rule passed 0 of 128 no-loss trials at each planned size of 10, 15, and 20 groups. It requires at least 80%. [Reciprocal development evidence](evidence/neutrino-ordinary-v2/README.md)
+
+Gate 3 remains open. It requires qualifying ordinary calibration, an authenticated independent finding review and signed contract approval, and the trained held-out challenge with independent reproduction. No independent reviewer is assigned. The held-out challenge remains unrun. Exclude the frozen development countries and previously exposed fixtures from held-out validation.
+
+All 12 reciprocal study tests passed, including offline replay. The focused gate and collector regressions passed across SQLite, PostgreSQL, and Chromium, and the two live Qwen3 cases passed separately. [Test results](evidence/neutrino-ordinary-v2/README.md#results)
+
+## Part 16 drift dashboard
+
+The dashboard opens a signed decision by ID and shows candidate lineage, required comparisons, and signed group losses in a keyboard-accessible heatmap table. Decision, run, and group IDs persist in the URL. History shows verified publications in the same tenant, project, and model family. It flags changes in comparison scope, links reruns to their original decisions, and counts repeat publications of the same measured runs once. Missing and expired scores remain unavailable in the table.
+
+CI publication returns a dashboard link for the exact signed decision. Opening raw group measurements requires the caller's export permission and current export rights for both checkpoints. Each reload checks these rights again. Revoking raw access also closes the general CI run, progress, and signed download paths for protected measurements. Signed historical aggregates and navigation remain available to authorized readers, with the current decision status shown separately.
+
+Part 16 is complete. Six A16 cases passed, including Chromium restart and revocation checks and cross-run history on SQLite and Postgres. The combined backend run passed 44 tests with one optional trained GPT-2 test skipped. All 86 frontend and shared tests passed. Gate 3 still requires qualifying prospective Neutrino ordinary calibration, authenticated independent review and approval, and the held-out challenge. [A16 evidence](acceptance-tests.md#a16)
+
+The prior GPT-2 development study remains in the evidence record. Its exact fixture rule qualified on 11 groups and its ordinary rule achieved a 2.34% no-loss pass rate against the required 80%. Gate 3 remains open for the selected Neutrino target.
+
+## Part 17 diagnostic collectors
+
+AD1, BE3, and BE1 now register and run independently through the checkpoint benchmark API. AD1 binds a measured clean calibration report and threshold before queuing held-out work. BE3 scores two frozen token choices using full-vocabulary logits and retains empty reliability bins. BE1 compares final answers under original, paraphrased, and deliberately erroneous supplied steps.
+
+The held-out runs used the pinned local Qwen3-0.6B CPU float32 checkpoint. AD1 flagged all four perturbed inputs and two of four clean inputs. BE3 returned a Brier score of 0.4809 on six examples. BE1's paraphrase changed the output in two of three groups and the deliberate error changed it in zero of three. All BE1 arms missed the exact final-answer label under the frozen one-token budget. These observations describe this fixture and execution profile.
+
+The registry separately rejected AD1 calibration leakage, an omitted BE3 confidence label, and a missing BE1 paraphrase. A run from another collector was refused for each promotion attempt. The live Qwen3 test and 75 regression tests passed, with registry checks on SQLite and PostgreSQL. The live registrations are drafts pending independent review. [A17 acceptance evidence](acceptance-tests.md#a17)
+
+## Part 18 timing, cost and offline replay
+
+OB4 streams and timestamps actual tokens from the pinned local Qwen3-0.6B CPU float32 checkpoint. The priced report retains per-request timings and token counts, an immutable copy of the benchmark tariff, and recomputable decimal charges. Six measured requests used 50 input and 24 output tokens with no cached input. The benchmark tariff calculated $0.000292. A separate measured run retained unknown cost, and report verification preserved the original tariff after the source file changed.
+
+DX2 checks the checkpoint, pinned eager-runtime dependency files, and collector source before repeating a frozen reference in a process that denies network calls during inference. Three cases reproduced exact generated tokens, exact selected activation digests, and the original `FAIL` decision. The maximum activation error was 0. Missing dependency bytes, attempted networking, and changed reference inputs were refused. The live suite and 94 regression tests passed. [A18 acceptance evidence](acceptance-tests.md#a18)
+
+## Part 19 SDK, CLI and trusted CI
+
+Versioned OpenAPI, JSON Schema, and golden wire fixtures ship with the Python SDK. The CLI supports checkpoint registration, preflight and comparison, signed verification, offline bundle verification, and extension conformance. A verification timeout preserves the receipt and idempotency key. Signed verdicts require current trust and the exact tenant, candidate, and contract selection.
+
+The protected default-branch GitHub workflow uses an EVALS CI identity scoped to its own approved events. It checks the signed publication against the tested head, candidate artifact, and contract set, then rechecks the pull request head before publishing a status on the tested SHA. In local GitHub simulation, a head change caused a failed status. The operator extension kit verifies a digest-pinned local extension, scoped operations, replay tolerance, estimates, and deadlines.
+
+Ten A19 acceptance tests and 75 regression tests passed across SQLite and PostgreSQL. The optional trained GPT-2 test was skipped. An offline wheel installation verified the SDK, bundled schemas, and runnable conformance example. GitHub coverage used a simulated API against the real test EVALS service. [A19 acceptance evidence](acceptance-tests.md#a19)
+
+## Part 20 release rehearsal
+
+Set `EVALS_PAUSE_V05_PRODUCERS=1` during recovery. The service holds v0.5 workers and admissions, preserves queued work and signed history, and disables fresh reliance and signing. The SQLite rehearsal upgraded a populated v0.4.1 database, restored a new copy, and reopened history with the current and archived readers. The PostgreSQL rehearsal upgraded legacy data, cloned a populated backup and restore, and reopened legacy and signed v0.5 history. Both rehearsals used disposable databases. [Recovery guide](release-rehearsal.md) · [A20 evidence](acceptance-tests.md#a20)
+
+The profile matrix records local CPU and CUDA resource measurements and coverage exclusions. The Neutrino development alias agreed across three fresh branches on one group. A fresh Qwen3 offline replay matched the archived outputs, activation digests, and decision. Gate 4 remains **NO-GO** pending Gate 3, independent reproduction and approval of all six collector scopes (AD1, AD3, BE1, BE3, OB4, and DX2), and evidence from production shadow decisions, the protected GitHub deployment, and an opt-in advisory pilot. [Profile matrix](evidence/part20/profile-matrix.md)
+
+The final backend suite passed 1,018 tests with 18 documented skips. The full run with live Qwen3 enabled passed 1,017 tests with 16 skips, and the separate CUDA and OpenTelemetry checks passed. All 62 frontend and 24 shared tests passed. The local attestation pins the tested working-tree inventory and the evidence hashes. [Test results](evidence/part20/test-results.json) · [Signed Gate 4 disposition](evidence/part20/gate4-no-go.json)
+
 ## Reading map
 
 - [Architecture and persistence](architecture.md)
@@ -169,12 +229,12 @@ Each row defines a deliverable and its acceptance test. Start with a failing fix
 | 12 · Paired inference | 07, 11 | Retain all within-checkpoint arms and recompute signed effects from exact joins over the common eligible groups. Report control failures and refuse incomplete or forged results. |
 | 13 · Decision engine | 10, 12 | Freeze a development-only calibration study and apply the approved paired interval or exact fixture rule. Sign releases over verified common identity and the required set. |
 | 14 · Continuous triggers | 13 | Durable registration, UTC scheduling, and repository-bound CI delivery implemented. Verified restart, concurrent dispatch, pause, skipped slots, and signed workflow identity. |
-| 15 · Reference workflow | 14 | Build finding wizard, comparison view and signed bundle. In a browser complete A/B, A/A′ and C. Independent verifier reproduces decisions and rejects tampering. |
-| 16 · Drift dashboard | 15 | Add timeline, heatmap, history and evidence links. Reopen after restart with keyboard only. Confirm expired and missing cells never render as zero. |
-| 17 · AD1, BE3 and BE1 | 10, 13 | Deliver three separate collector registrations and held-out live reports. Fail leakage, invalid confidence and missing intervention arms independently. |
-| 18 · OB4 and DX2 | 07, 15 | Measure streamed timing and usage, verify known pricing, then replay a local reference offline. Reject invented cost and unavailable replay inputs. |
-| 19 · SDK, CLI and Actions | 13, 14, 15 | Ship schemas, client, trusted Action and extension conformance kit. Verify four exit codes, stale SHA, wrong candidate, revoked key and denied plugin operations. |
-| 20 · Release rehearsal | 16–19 | Run full suites, migration and rollback, isolation, resource and independent reference checks. Publish a profile matrix with omissions and a signed go/no-go record. |
+| 15 · Reference workflow | 14 | Browser workflow, signed export, and offline verification implemented. Gate 3 requires reviewed and independently reproduced trained held-out outcomes. |
+| 16 · Drift dashboard | 15 | Timeline, heatmap, cross-run history and evidence links implemented. Verified keyboard reopening after restart, unavailable cells, and CI raw-access revocation. |
+| 17 · AD1, BE3 and BE1 | 10, 13 | Three separate collectors and local Qwen3 held-out reports implemented. Verified leakage, missing confidence label, missing paraphrase, and cross-method promotion refusals. |
+| 18 · OB4 and DX2 | 07, 15 | Measured local token timing and retained tariff verified. Offline replay reproduced the frozen reference. Missing dependencies, changed inputs, and attempted network access were refused. |
+| 19 · SDK, CLI and Actions | 13, 14, 15 | Schemas, client, CLI, trusted workflow, and extension kit shipped. Verified four exits, timeout receipt, stale head, wrong candidate, revoked key, and denied extension operations. |
+| 20 · Release rehearsal | 16–19 | Full suites, SQLite and PostgreSQL restore, producer pause, resource profiles, and automated replay verified. Signed local NO-GO. Independent qualification and pilot evidence remain open. |
 
 **Phase gates.** After 05, prove identity and explicit incompatibility. After 10, demonstrate measured paired drift with recovery. After 15, demonstrate the complete reviewed contract workflow. After 20, release only independently verified scopes.
 

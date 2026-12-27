@@ -132,7 +132,8 @@ class CheckpointComparisonWorker:
             return False
         tenant, attempt, deadline, run, payload = claim
         try:
-            report, rows = self._execute(tenant, run.preflight, payload, deadline, retain_cka_vectors=run.benchmark is not None)
+            report, rows = self._execute(tenant, run.preflight, payload, deadline,
+                                         retain_cka_vectors=run.benchmark is not None and run.benchmark.id == "AD3")
         except (BehavioralMeasurementError, RegistrationError) as exc:
             reason = exc.code if isinstance(exc, RegistrationError) else str(exc)
             self.store.finish_checkpoint_comparison(tenant, run.id, attempt, now=utcnow(), reason=reason)

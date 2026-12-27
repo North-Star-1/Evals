@@ -71,14 +71,18 @@ class TransformerForensicsAdapter:
 
         if model is None or tokenizer is None:
             from transformers import AutoModelForCausalLM, AutoTokenizer
+            from backend.core import neutrino_runtime
 
             source = self.model_id
+            native = checkpoint is not None and checkpoint.adapter == neutrino_runtime.ADAPTER
             if checkpoint is not None:
                 path, profile = resolve_approved_checkpoint(
                     checkpoint, cache, self.adapter_version, allow_derived=allow_derived,
                 )
                 if profile["fingerprint"] != runtime_fingerprint:
                     raise ValueError("Approved checkpoint runtime fingerprint changed")
+                if native and device != profile["device"]:
+                    raise ValueError("Neutrino must use the device in its approved runtime")
                 source = str(path)
             self.tokenizer = AutoTokenizer.from_pretrained(
                 source,
@@ -86,18 +90,23 @@ class TransformerForensicsAdapter:
                 local_files_only=True,
                 trust_remote_code=False,
             )
-            self.model = (
-                AutoModelForCausalLM.from_pretrained(
+            if native:
+                import fermion
+
+                loader = fermion.language_model_loader()
+                self.model = loader.TrtcV4ForCausalLM.from_pretrained(
+                    source, local_files_only=True, trust_remote_code=False, dtype=torch.bfloat16,
+                ).to("cuda:0").eval()
+                self.model.set_attn_implementation(self.inference_settings["attention"])
+            else:
+                self.model = AutoModelForCausalLM.from_pretrained(
                     source,
                     revision=None if local else revision,
                     local_files_only=True,
                     trust_remote_code=False,
                     attn_implementation=self.inference_settings["attention"],
                     **({"use_safetensors": True, "torch_dtype": torch.float32} if checkpoint is not None else {}),
-                )
-                .to(device)
-                .eval()
-            )
+                ).to(device).eval()
         else:
             self.model = model.to(device).eval() if hasattr(model, "to") else model
             self.tokenizer = tokenizer

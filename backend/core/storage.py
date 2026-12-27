@@ -1656,7 +1656,10 @@ class ControlPlaneStore:
         tenant = str(run.tenant_id)
         rejected = run.status == "rejected"
         groups = [] if rejected else resolve_holdout_groups(draft, source)
-        plan = freeze_paired_plan(run, model, source, reference or self._verification_reference(draft, model))
+        plan = freeze_paired_plan(
+            run, model, source, reference or self._verification_reference(draft, model),
+            paired_activation_limit=draft.policy.paired_activation_limit,
+        )
         run.plan_digest = plan.digest
         if not rejected and run.rerun_of is None:
             if run.surveillance_reuse:
@@ -1715,6 +1718,8 @@ class ControlPlaneStore:
         return execution.reference
 
     def _verification_compatibility_challenge(self, run, model, draft, reference):
+        from backend.core.checkpoint_compatibility import _tokenizer_inventory
+
         if draft.execution is None:
             raise RegistrationError("reference_binding_required", "A compatibility challenge requires a registered reference")
         entries = operator_checkpoint_registry()
@@ -1732,7 +1737,7 @@ class ControlPlaneStore:
             reasons.append("candidate_family_mismatch")
         if candidate_runtime["architecture"] != reference_runtime["architecture"]:
             reasons.append("architecture_mismatch")
-        if candidate_entry.files["tokenizer.json"] != reference_entry.files["tokenizer.json"]:
+        if _tokenizer_inventory(candidate_entry) != _tokenizer_inventory(reference_entry):
             reasons.append("tokenizer_mismatch")
         if not reasons:
             raise RegistrationError("compatible_checkpoint_pair", "Use paired verification for compatible checkpoints")
@@ -1877,11 +1882,14 @@ class ControlPlaneStore:
         groups = resolve_holdout_groups(draft, source)
         allowed = {"queued", "succeeded"} if resumed else {"queued"}
         if (source.manifest_digest != frozen.plan.source_manifest_digest
+                or draft.policy.paired_activation_limit != frozen.plan.paired_activation_limit
                 or any(child.status not in allowed for child in frozen.children)):
             raise PairedInferenceError("verification_plan_mismatch")
         if candidate is not None:
             reference = self._verification_reference(draft, candidate)
-            if freeze_paired_plan(run, candidate, source, reference) != frozen.plan:
+            if freeze_paired_plan(
+                run, candidate, source, reference, paired_activation_limit=draft.policy.paired_activation_limit,
+            ) != frozen.plan:
                 raise PairedInferenceError("verification_plan_mismatch")
         if run.holdout_owner_id is not None:
             if run.surveillance_reuse and run.rerun_of is None:
@@ -2376,6 +2384,32 @@ class ControlPlaneStore:
                 signed=signed, current=not reasons, reliance_allowed=not reasons and report.decision in {"PASS", "BLOCK"},
                 current_reasons=list(dict.fromkeys(reasons)),
             )
+
+    def linked_release_id(self, tenant_id, *, event_id=None, run_id=None):
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT d.id FROM verification_decisions d "
+                "JOIN verification_decision_publications p ON d.tenant_id=p.tenant_id AND d.id=p.decision_id "
+                "WHERE d.tenant_id=? AND (json_extract(d.data_json, '$.report.manifest.ci_trigger_id')=? OR "
+                "(json_extract(d.data_json, '$.report.manifest.ci_trigger_id') IS NULL "
+                "AND json_extract(d.data_json, '$.report.manifest.required[0].run_id')=? "
+                "AND json_extract(d.data_json, '$.report.manifest.required[1].contract_id') IS NULL)) "
+                "ORDER BY p.published_at DESC, d.id DESC LIMIT 1",
+                (str(tenant_id), str(event_id) if event_id else None, str(run_id) if run_id else None),
+            ).fetchone()
+        return UUID(row[0]) if row else None
+
+    def drift_publications(self, tenant_id, project_id, family_id):
+        with self._lock:
+            return self._conn.execute(
+                "SELECT d.data_json, p.report_digest, d.id FROM verification_decisions d "
+                "JOIN verification_decision_publications p ON d.tenant_id=p.tenant_id AND d.id=p.decision_id "
+                "JOIN model_versions m ON m.tenant_id=d.tenant_id AND m.project_id=d.project_id "
+                "AND m.id=json_extract(d.data_json, '$.report.manifest.candidate_version_id') "
+                "WHERE d.tenant_id=? AND d.project_id=? AND json_extract(m.data_json, '$.family_id')=? "
+                "ORDER BY p.published_at DESC, d.id DESC LIMIT 100",
+                (str(tenant_id), str(project_id), str(family_id)),
+            ).fetchall()
 
     def release_report(self, decision_id: UUID) -> dict | None:
         with self._lock:

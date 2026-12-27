@@ -6,6 +6,7 @@ import { renderExplorerWorkspace } from "./explorer_dom.js";
 import { evidenceLabel } from "./explorer.js";
 import { mountInvestigations } from "./investigations.js";
 import { mountReferenceWorkflow } from "./reference.js";
+import { mountDriftDashboard } from "./drift.js";
 import "./visuals.js";
 
 const $ = (id) => document.getElementById(id);
@@ -34,23 +35,27 @@ const investigations = mountInvestigations(notice, async (draft) => {
 });
 const assuranceSections = new Set(["#projects", "#contracts", "#campaigns", "#explorer", "#release-report"]);
 const referenceWorkflow = mountReferenceWorkflow();
+const driftDashboard = mountDriftDashboard();
 
 function showWorkspace() {
   const hash = window.location.hash;
   const assurance = assuranceSections.has(hash);
   const forensics = hash === "#forensics";
   const reference = hash === "#reference";
-  $("investigations").hidden = assurance || forensics || reference;
+  const drift = hash === "#drift";
+  $("investigations").hidden = assurance || forensics || reference || drift;
   $("assurance-workspace").hidden = !assurance;
   $("forensics").hidden = !forensics;
   $("reference-workspace").hidden = !reference;
-  $("workspace-title").textContent = reference ? "Reference verification"
+  $("drift-workspace").hidden = !drift;
+  $("workspace-title").textContent = drift ? "Drift dashboard" : reference ? "Reference verification"
     : assurance ? "Deployment assurance" : forensics ? "Model forensics" : "Investigations";
   for (const link of document.querySelectorAll("aside nav a")) {
     const current = (assurance && link.hash === "#projects")
       || (forensics && link.hash === "#forensics")
       || (reference && link.hash === "#reference")
-      || (!assurance && !forensics && !reference && link.hash === "#investigations");
+      || (drift && link.hash === "#drift")
+      || (!assurance && !forensics && !reference && !drift && link.hash === "#investigations");
     if (current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -174,12 +179,14 @@ action("connection", "submit", async () => {
   $("session").textContent = role + " · tenant " + session.tenant_id;
   await Promise.all([investigations.connect(client, role, session.tenant_id, session.actor_id), refresh()]);
   referenceWorkflow.connect(client, session);
+  driftDashboard.connect(client);
   notice("Workspace connected.");
 });
 $("disconnect").addEventListener("click", () => {
   stopMonitoring(); api = null; role = null; projects = []; contracts = [];
   investigations.disconnect();
   referenceWorkflow.disconnect();
+  driftDashboard.disconnect();
   $("token").value = ""; $("session").textContent = "Disconnected.";
   $("project-list").replaceChildren(); displayProject();
   $("campaign-detail").replaceChildren(); $("monitor-status").textContent = "Monitoring stopped.";

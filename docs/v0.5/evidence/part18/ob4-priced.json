@@ -1,0 +1,279 @@
+{
+  "measurement": {
+    "calls": [
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 7176282300,
+        "emissions_ns": [
+          1935159800,
+          3922991900,
+          5473021100,
+          7175434800
+        ],
+        "id": "warmup-1-orchard",
+        "input_tokens": 10,
+        "output_token_ids": [
+          38341,
+          304,
+          279,
+          4126
+        ],
+        "output_tokens": 4,
+        "request_ns": 321500,
+        "warmup": true
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 11509765000,
+        "emissions_ns": [
+          8312887400,
+          9384375300,
+          10486798300,
+          11509325200
+        ],
+        "id": "warmup-1-geometry",
+        "input_tokens": 7,
+        "output_token_ids": [
+          25941,
+          13,
+          8886,
+          3108
+        ],
+        "output_tokens": 4,
+        "request_ns": 7177280600,
+        "warmup": true
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 15676101500,
+        "emissions_ns": [
+          12510571800,
+          13638617700,
+          14668345200,
+          15675687600
+        ],
+        "id": "warmup-1-river",
+        "input_tokens": 8,
+        "output_token_ids": [
+          11,
+          323,
+          279,
+          14796
+        ],
+        "output_tokens": 4,
+        "request_ns": 11509842200,
+        "warmup": true
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 19873369500,
+        "emissions_ns": [
+          16689301400,
+          17782771100,
+          18808385700,
+          19873015700
+        ],
+        "id": "measured-1-orchard",
+        "input_tokens": 10,
+        "output_token_ids": [
+          38341,
+          304,
+          279,
+          4126
+        ],
+        "output_tokens": 4,
+        "request_ns": 15676209100,
+        "warmup": false
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 23657331300,
+        "emissions_ns": [
+          20866793600,
+          21749313400,
+          22708521400,
+          23656852200
+        ],
+        "id": "measured-1-geometry",
+        "input_tokens": 7,
+        "output_token_ids": [
+          25941,
+          13,
+          8886,
+          3108
+        ],
+        "output_tokens": 4,
+        "request_ns": 19873452700,
+        "warmup": false
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 27515196400,
+        "emissions_ns": [
+          24650102300,
+          25615489400,
+          26550828400,
+          27514861000
+        ],
+        "id": "measured-1-river",
+        "input_tokens": 8,
+        "output_token_ids": [
+          11,
+          323,
+          279,
+          14796
+        ],
+        "output_tokens": 4,
+        "request_ns": 23657400700,
+        "warmup": false
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 31576653900,
+        "emissions_ns": [
+          28514342900,
+          29543242800,
+          30540632100,
+          31576421200
+        ],
+        "id": "measured-2-orchard",
+        "input_tokens": 10,
+        "output_token_ids": [
+          38341,
+          304,
+          279,
+          4126
+        ],
+        "output_tokens": 4,
+        "request_ns": 27515291200,
+        "warmup": false
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 35245301100,
+        "emissions_ns": [
+          32465087900,
+          33369108000,
+          34296846000,
+          35244978100
+        ],
+        "id": "measured-2-geometry",
+        "input_tokens": 7,
+        "output_token_ids": [
+          25941,
+          13,
+          8886,
+          3108
+        ],
+        "output_tokens": 4,
+        "request_ns": 31576713600,
+        "warmup": false
+      },
+      {
+        "cached_input_tokens": 0,
+        "completion_ns": 39339351800,
+        "emissions_ns": [
+          36145614300,
+          37247120500,
+          38360864100,
+          39339086200
+        ],
+        "id": "measured-2-river",
+        "input_tokens": 8,
+        "output_token_ids": [
+          11,
+          323,
+          279,
+          14796
+        ],
+        "output_tokens": 4,
+        "request_ns": 35245398700,
+        "warmup": false
+      }
+    ],
+    "checkpoint_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+    "excluded_model_load_ns": 41553841500,
+    "model_id": "Qwen/Qwen3-0.6B",
+    "plan_digest": "sha256:d542d792065b607b43751a618496f7702da38a974336d1b9f50e95b4dcff89b7",
+    "report_digest": "sha256:42db77637f867847986cabf8e5c7ede2a1168553267e469daccdf75fea7d6750",
+    "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+    "runtime_fingerprint": "sha256:ce66c5115b4a378426163cd2c5f30bc9a36588a74ab02ff233c3263e05b01b7a",
+    "schema_version": "ob4-local-stream.v1",
+    "summary": {
+      "cost": {
+        "by_call": {
+          "measured-1-geometry": "0.000046",
+          "measured-1-orchard": "0.000052",
+          "measured-1-river": "0.000048",
+          "measured-2-geometry": "0.000046",
+          "measured-2-orchard": "0.000052",
+          "measured-2-river": "0.000048",
+          "warmup-1-geometry": "0.000046",
+          "warmup-1-orchard": "0.000052",
+          "warmup-1-river": "0.000048"
+        },
+        "currency": "USD",
+        "measured_total": "0.000292",
+        "missing_measured_costs": 0,
+        "status": "priced"
+      },
+      "latency_ms": {
+        "inter_token_gap": {
+          "p50": 965.3871,
+          "p95": 1113.7436
+        },
+        "request_duration": {
+          "p50": 3857.7957,
+          "p95": 4197.1604
+        },
+        "time_to_first_token": {
+          "p50": 992.7016,
+          "p95": 1013.0923
+        }
+      },
+      "sample_count": 6,
+      "usage": {
+        "cached_input_tokens": 0,
+        "input_tokens": 50,
+        "output_tokens": 24
+      },
+      "warmup_count": 3
+    },
+    "tariff": {
+      "basis": "benchmark_fixture",
+      "cached_input_per_million": "0.50",
+      "currency": "USD",
+      "id": "a18-local-validation",
+      "model_id": "Qwen/Qwen3-0.6B",
+      "output_per_million": "8.00",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "source": "EVALS local token metering validation schedule",
+      "uncached_input_per_million": "2.00",
+      "version": "2026-fixture-v1"
+    },
+    "tariff_digest": "sha256:c57f64a2baa9b5f630b76c1272148c340a962bbaa65dbdfd1932904f54fcb5e8",
+    "threads": 2
+  },
+  "plan": {
+    "cases": [
+      {
+        "id": "orchard",
+        "prompt": "In the orchard, the old apple tree was"
+      },
+      {
+        "id": "geometry",
+        "prompt": "A rectangle has four sides and four"
+      },
+      {
+        "id": "river",
+        "prompt": "From the bridge we watched the river flow"
+      }
+    ],
+    "max_new_tokens": 4,
+    "repetitions": 2,
+    "target_id": "a18-qwen3",
+    "threads": 2,
+    "warmup_repetitions": 1
+  },
+  "verified_after_tariff_update": true
+}

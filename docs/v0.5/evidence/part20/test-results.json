@@ -1,0 +1,221 @@
+{
+  "backend_runs": [
+    {
+      "completed_browser_cases": [
+        "test_browser_loads_durable_sweep_after_closing_session",
+        "test_section_07_browser_recovers_lost_receipt_and_reopens_history",
+        "test_findings_contract_benchmark_and_pilot_in_browser",
+        "test_a15_browser_connects_finding_to_all_three_signed_outcomes",
+        "test_a16_browser_reopens_exact_group_after_server_restart"
+      ],
+      "digest": "sha256:20812007c6133d2cd9303a7f56e881e90e98ace8b0616ee763ce12e749cad37a",
+      "elapsed_seconds": 1308.904,
+      "failures": [],
+      "filename": "part20-final-backend.xml",
+      "passed": 1018,
+      "scope": "Final full backend with disposable PostgreSQL and Chromium",
+      "skipped": [
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned trained cache to enable this CPU case",
+          "test": "backend.tests.test_approved_model_registry.test_two_trained_cpu_profiles_match_direct_scoring_and_restore_hooks[openai-community/gpt2-607a30d783dfa663caf39e06633721c8d4cfcd7e-EVALS_TEST_TRAINED_GPT2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned trained cache to enable this CPU case",
+          "test": "backend.tests.test_approved_model_registry.test_two_trained_cpu_profiles_match_direct_scoring_and_restore_hooks[Qwen/Qwen2.5-0.5B-060db6499f32faf8b98477b0a26969ef7d8b9987-EVALS_TEST_TRAINED_QWEN]"
+        },
+        {
+          "reason": "Enable both pinned CPU checkpoints to render real measurements in Chromium",
+          "test": "backend.tests.test_diagnostic_runs.test_trained_inspections_render_in_browser"
+        },
+        {
+          "reason": "Enable with EVALS_TEST_TRAINED_GPT2=1 and a cached trained checkpoint",
+          "test": "backend.tests.test_investigation_interventions.test_pinned_trained_reproduction_in_separate_worker[gpt2]"
+        },
+        {
+          "reason": "Enable with EVALS_TEST_TRAINED_QWEN=1 and a cached trained checkpoint",
+          "test": "backend.tests.test_investigation_interventions.test_pinned_trained_reproduction_in_separate_worker[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_OTELCOL to verify the official collector restart path",
+          "test": "backend.tests.test_live_trace_collector.test_official_collector_preserves_redacted_traces_across_restart"
+        },
+        {
+          "reason": "Requires the pinned local Neutrino container",
+          "test": "backend.tests.test_neutrino_runtime.test_neutrino_real_registration_produces_qualified_intervention_proof"
+        },
+        {
+          "reason": "Opt-in real Neutrino paired worker test",
+          "test": "backend.tests.test_neutrino_runtime.test_neutrino_paired_worker_runs_a_fresh_alias_on_a_development_fixture"
+        },
+        {
+          "reason": "Requires cached trained GPT-2",
+          "test": "backend.tests.test_trained_checkpoint_worker.test_trained_hook_recovery_then_supervisor_kills_stalled_process"
+        },
+        {
+          "reason": "Requires cached trained GPT-2",
+          "test": "backend.tests.test_trained_checkpoint_worker.test_configured_capture_returns_only_summary_from_fresh_child"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned snapshot",
+          "test": "backend.tests.test_v04_reference.test_reference_discovery_to_held_out_validation[gpt2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned snapshot",
+          "test": "backend.tests.test_v04_reference.test_reference_discovery_to_held_out_validation[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_part15_workflow.test_a15_pinned_qwen_challenge_stops_before_holdout"
+        },
+        {
+          "reason": "Set EVALS_A17_QWEN_CACHE to the operator's pinned local Qwen3 cache",
+          "test": "backend.tests.test_v05_part17_collectors.test_a17_live_qwen_reports_and_refusals[sqlite]"
+        },
+        {
+          "reason": "Set EVALS_A18_QWEN_CACHE to the pinned local Qwen3 cache",
+          "test": "backend.tests.test_v05_part18_reference.test_a18_live_stream_retains_tariff_and_replays_offline"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_local_models_run_three_uncached_branches_on_all_reserved_groups[gpt2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_local_models_run_three_uncached_branches_on_all_reserved_groups[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_gpt2_qwen_pair_rejects_unmapped_internal_site"
+        }
+      ]
+    },
+    {
+      "completed_browser_cases": [
+        "test_browser_loads_durable_sweep_after_closing_session",
+        "test_section_07_browser_recovers_lost_receipt_and_reopens_history",
+        "test_findings_contract_benchmark_and_pilot_in_browser",
+        "test_a15_browser_connects_finding_to_all_three_signed_outcomes",
+        "test_a16_browser_reopens_exact_group_after_server_restart"
+      ],
+      "digest": "sha256:9a4305251318d9cdeb5099c25fe05369d4755a0c812834829518c339917d2b9e",
+      "elapsed_seconds": 1719.031,
+      "failures": [],
+      "filename": "part20-full.xml",
+      "passed": 1017,
+      "scope": "Full backend with opt-in Qwen3 A17 and A18 before the final producer-pause fixes",
+      "skipped": [
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned trained cache to enable this CPU case",
+          "test": "backend.tests.test_approved_model_registry.test_two_trained_cpu_profiles_match_direct_scoring_and_restore_hooks[openai-community/gpt2-607a30d783dfa663caf39e06633721c8d4cfcd7e-EVALS_TEST_TRAINED_GPT2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned trained cache to enable this CPU case",
+          "test": "backend.tests.test_approved_model_registry.test_two_trained_cpu_profiles_match_direct_scoring_and_restore_hooks[Qwen/Qwen2.5-0.5B-060db6499f32faf8b98477b0a26969ef7d8b9987-EVALS_TEST_TRAINED_QWEN]"
+        },
+        {
+          "reason": "Enable both pinned CPU checkpoints to render real measurements in Chromium",
+          "test": "backend.tests.test_diagnostic_runs.test_trained_inspections_render_in_browser"
+        },
+        {
+          "reason": "Enable with EVALS_TEST_TRAINED_GPT2=1 and a cached trained checkpoint",
+          "test": "backend.tests.test_investigation_interventions.test_pinned_trained_reproduction_in_separate_worker[gpt2]"
+        },
+        {
+          "reason": "Enable with EVALS_TEST_TRAINED_QWEN=1 and a cached trained checkpoint",
+          "test": "backend.tests.test_investigation_interventions.test_pinned_trained_reproduction_in_separate_worker[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_OTELCOL to verify the official collector restart path",
+          "test": "backend.tests.test_live_trace_collector.test_official_collector_preserves_redacted_traces_across_restart"
+        },
+        {
+          "reason": "Requires the pinned local Neutrino container",
+          "test": "backend.tests.test_neutrino_runtime.test_neutrino_real_registration_produces_qualified_intervention_proof"
+        },
+        {
+          "reason": "Opt-in real Neutrino paired worker test",
+          "test": "backend.tests.test_neutrino_runtime.test_neutrino_paired_worker_runs_a_fresh_alias_on_a_development_fixture"
+        },
+        {
+          "reason": "Requires cached trained GPT-2",
+          "test": "backend.tests.test_trained_checkpoint_worker.test_trained_hook_recovery_then_supervisor_kills_stalled_process"
+        },
+        {
+          "reason": "Requires cached trained GPT-2",
+          "test": "backend.tests.test_trained_checkpoint_worker.test_configured_capture_returns_only_summary_from_fresh_child"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned snapshot",
+          "test": "backend.tests.test_v04_reference.test_reference_discovery_to_held_out_validation[gpt2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned snapshot",
+          "test": "backend.tests.test_v04_reference.test_reference_discovery_to_held_out_validation[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_part15_workflow.test_a15_pinned_qwen_challenge_stops_before_holdout"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_local_models_run_three_uncached_branches_on_all_reserved_groups[gpt2]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_QWEN=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_local_models_run_three_uncached_branches_on_all_reserved_groups[qwen]"
+        },
+        {
+          "reason": "Set EVALS_TEST_TRAINED_GPT2=1 with the pinned local snapshot",
+          "test": "backend.tests.test_v05_production_paired_inference.test_pinned_gpt2_qwen_pair_rejects_unmapped_internal_site"
+        }
+      ]
+    },
+    {
+      "completed_browser_cases": [],
+      "digest": "sha256:66afb3df9ab3d0241f9ed6e0c79c764075fbf919cdcffc04c7ceecd0ea80dfa2",
+      "elapsed_seconds": 26.184,
+      "failures": [],
+      "filename": "part20-rehearsal-target.xml",
+      "passed": 3,
+      "scope": "Focused A20 rehearsal and attestation verification",
+      "skipped": []
+    },
+    {
+      "completed_browser_cases": [],
+      "digest": "sha256:9eb74018f688e088edfe829169ad112b9e2cdf26d3cfd9d9d2fd58ec51c1549c",
+      "elapsed_seconds": 448.298,
+      "failures": [],
+      "filename": "part20-neutrino.xml",
+      "passed": 5,
+      "scope": "Opt-in Neutrino CUDA runtime and one-group development alias",
+      "skipped": []
+    },
+    {
+      "completed_browser_cases": [],
+      "digest": "sha256:65af80085788dbf827f4fd4541622fe30bf4071dd264ba2578190a355fbf759d",
+      "elapsed_seconds": 7.421,
+      "failures": [],
+      "filename": "part20-otel.xml",
+      "passed": 1,
+      "scope": "Opt-in loopback OpenTelemetry collector",
+      "skipped": []
+    }
+  ],
+  "frontend": {
+    "failed": 0,
+    "log": "part20-frontend.tap",
+    "passed": 62,
+    "sha256": "sha256:5384347194a2b3933832f614c89f1cd47020fbc2901ed87b885a43ecfe83f030"
+  },
+  "shared": {
+    "failed": 0,
+    "log": "part20-shared.txt",
+    "passed": 24,
+    "sha256": "sha256:ecaa16e4140e6915535d66c95bbcb8910ecdef2e4a71e0a79e3e6875ec230bbe"
+  },
+  "wheel": {
+    "archive_check": "passed",
+    "filename": "evals_assurance-0.5.0-py3-none-any.whl",
+    "sha256": "sha256:2fea72bc5f0f084addb853c856dc5faa00dab7787dd98cfb659b071099bc8750"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "changed_input": {
+    "locator": "file:altered.json",
+    "reason": "invalid_evidence",
+    "status": "rejected"
+  },
+  "missing_dependency": {
+    "locator": "dependency:safetensors/safetensors/_safetensors_rust.pyd",
+    "reason": "prerequisite_missing",
+    "status": "rejected"
+  },
+  "network_attempt": {
+    "locator": "socket.getaddrinfo",
+    "reason": "offline_network_attempt",
+    "status": "rejected"
+  }
+}

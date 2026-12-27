@@ -258,6 +258,7 @@ def _cmd_gate(args: argparse.Namespace, *, http_client: httpx.Client | None = No
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from backend.cli.integration import add_integration_commands
     """Build the top-level ArgumentParser for `evals`."""
     parser = argparse.ArgumentParser(prog="evals", description="EVALS release assurance CLI")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -295,16 +296,25 @@ def build_parser() -> argparse.ArgumentParser:
     gate_p.add_argument("--api-url", default=None, help="Control plane API URL")
     gate_p.add_argument("--json", action="store_true", help="Emit JSON output")
 
+    add_integration_commands(subparsers)
     return parser
 
 
 def main(argv: Sequence[str] | None = None, *, http_client: httpx.Client | None = None) -> int:
     """CLI entrypoint returning process exit code."""
+    from backend.cli.integration import COMMANDS, run_integration
+
+    values = list(argv) if argv is not None else sys.argv[1:]
     parser = build_parser()
     try:
-        args = parser.parse_args(list(argv) if argv is not None else None)
+        args = parser.parse_args(values)
     except SystemExit as exc:
+        if exc.code and values and values[0] in COMMANDS:
+            return 3
         return int(exc.code) if isinstance(exc.code, int) else EXIT_INSUFFICIENT_OR_ERROR
+
+    if args.command in COMMANDS:
+        return run_integration(args, http_client)
 
     if args.command == "init":
         return _cmd_init(args)

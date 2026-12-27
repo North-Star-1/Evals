@@ -205,12 +205,13 @@ def _check_reference(run, reference):
         raise DecisionError("reference_profile_changed")
 
 
-def _validate_retained_result(store, run, view, protocol):
+def _validate_worker_result(store, run, view, protocol, *, for_release=False):
     if run.status != "succeeded" or run.paired_result is None or run.execution is None or not run.execution.finished_at:
         raise DecisionError(run.reason or "verification_result_unavailable")
-    if run.rerun_of is not None or not store.first_candidate_look(run):
-        raise DecisionError("verification_look_unapproved")
-    store.verify_ci_run_context(run)
+    if for_release:
+        if run.rerun_of is not None or not store.first_candidate_look(run):
+            raise DecisionError("verification_look_unapproved")
+        store.verify_ci_run_context(run)
     result = run.paired_result
     verify_measurement_provenance(
         result, execution_id=run.execution.id, capability_proof_id=run.capability_proof_id,
@@ -278,7 +279,9 @@ def _component(store, manifest, selection, candidate, clock, memory_review, *, r
         return decision, False, None
     try:
         _, source = store._check_verification_source(draft, events, selection.contract_digest, clock, memory_review)
-        if plan.source_manifest_digest != source.manifest_digest or plan.reference.artifact_digest != source.source.checkpoint_digest:
+        if (plan.source_manifest_digest != source.manifest_digest
+                or plan.reference.artifact_digest != source.source.checkpoint_digest
+                or plan.paired_activation_limit != draft.policy.paired_activation_limit):
             raise DecisionError("verification_source_mismatch")
         if problem := store._verification_checkpoint_rejection(run, candidate):
             raise DecisionError(problem)
@@ -293,7 +296,7 @@ def _component(store, manifest, selection, candidate, clock, memory_review, *, r
             return decision, True, min(draft.source.review_expires_at, draft.source.evidence_expires_at, draft.policy.evaluation_horizon)
         if raw.get("paired_result") is not None:
             run.paired_result = PairedInferenceResult.model_validate(raw["paired_result"])
-        result = _validate_retained_result(store, run, view, source.plan)
+        result = _validate_worker_result(store, run, view, source.plan, for_release=True)
         decision = evaluate_mechanistic_result(selection, draft, result)
     except ValidationError:
         decision.reasons.append("verification_result_invalid")

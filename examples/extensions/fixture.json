@@ -1,0 +1,5 @@
+{
+  "profile": "local-cpu",
+  "samples": [1.25, 2.75, 5.0],
+  "budget": {"samples": 3, "memory_bytes": 2048}
+}

@@ -1,0 +1,13 @@
+{
+  "clone_method": "CREATE DATABASE TEMPLATE",
+  "elapsed_seconds": 4.817,
+  "evidence_scope": "synthetic_rehearsal",
+  "legacy_decision_equal": true,
+  "legacy_project_byte_exact": true,
+  "modern_report_digest": "sha256:0cae9010ad69fcf1e02177a9aed1963b220d763186049ae35aebb68d99a46c55",
+  "modern_signature_valid": true,
+  "paused_publication_denied": true,
+  "restored_database_bytes": 10538131,
+  "status": "passed",
+  "version": 170006
+}

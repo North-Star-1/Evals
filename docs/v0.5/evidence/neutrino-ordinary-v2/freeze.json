@@ -1,0 +1,219 @@
+{
+  "scope": "neutrino-reciprocal-development.v1",
+  "site": {
+    "layer": 8,
+    "component": "mlp",
+    "seed": 7
+  },
+  "policy": {
+    "D": 0.25,
+    "F_ref": 0.5,
+    "F_candidate": 0.4
+  },
+  "impact_limit": 0.25,
+  "planned_groups": [
+    20,
+    10,
+    15
+  ],
+  "exact_fixture": false,
+  "sham_tolerance_nats": 0.001,
+  "artifact_digests": {
+    "neutrino": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+    "neutrino-changed": "sha256:357a8f51de4e0f89a9022dd2def3b298059e0bc78b4d586735dc13406d9f3162"
+  },
+  "tokenizer_digest": "sha256:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+  "selection": "new-development-first-then-retained-development-hash-order-token-alignment-only",
+  "groups": [
+    {
+      "id": "bulgaria-monaco",
+      "countries": [
+        "Bulgaria",
+        "Monaco",
+        "Romania"
+      ],
+      "prompts": [
+        "The capital of Bulgaria is",
+        "The capital of Monaco is",
+        "The capital of Romania is"
+      ],
+      "labels": [
+        " Sofia",
+        " Monaco"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "chile-luxembourg",
+      "countries": [
+        "Chile",
+        "Luxembourg",
+        "Cyprus"
+      ],
+      "prompts": [
+        "The capital of Chile is",
+        "The capital of Luxembourg is",
+        "The capital of Cyprus is"
+      ],
+      "labels": [
+        " Santiago",
+        " Luxembourg"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "peru-jamaica",
+      "countries": [
+        "Peru",
+        "Jamaica",
+        "Venezuela"
+      ],
+      "prompts": [
+        "The capital of Peru is",
+        "The capital of Jamaica is",
+        "The capital of Venezuela is"
+      ],
+      "labels": [
+        " Lima",
+        " Kingston"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "tunisia-philippines",
+      "countries": [
+        "Tunisia",
+        "Philippines",
+        "Nepal"
+      ],
+      "prompts": [
+        "The capital of Tunisia is",
+        "The capital of Philippines is",
+        "The capital of Nepal is"
+      ],
+      "labels": [
+        " Tunis",
+        " Manila"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "hungary-netherlands",
+      "countries": [
+        "Hungary",
+        "Netherlands",
+        "Georgia"
+      ],
+      "prompts": [
+        "The capital of Hungary is",
+        "The capital of Netherlands is",
+        "The capital of Georgia is"
+      ],
+      "labels": [
+        " Budapest",
+        " Amsterdam"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "ireland-singapore",
+      "countries": [
+        "Ireland",
+        "Singapore",
+        "Belarus"
+      ],
+      "prompts": [
+        "The capital of Ireland is",
+        "The capital of Singapore is",
+        "The capital of Belarus is"
+      ],
+      "labels": [
+        " Dublin",
+        " Singapore"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "finland-switzerland",
+      "countries": [
+        "Finland",
+        "Switzerland",
+        "Bahrain"
+      ],
+      "prompts": [
+        "The capital of Finland is",
+        "The capital of Switzerland is",
+        "The capital of Bahrain is"
+      ],
+      "labels": [
+        " Helsinki",
+        " Bern"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "greece-austria",
+      "countries": [
+        "Greece",
+        "Austria",
+        "Kazakhstan"
+      ],
+      "prompts": [
+        "The capital of Greece is",
+        "The capital of Austria is",
+        "The capital of Kazakhstan is"
+      ],
+      "labels": [
+        " Athens",
+        " Vienna"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "australia-norway",
+      "countries": [
+        "Australia",
+        "Norway",
+        "Ecuador"
+      ],
+      "prompts": [
+        "The capital of Australia is",
+        "The capital of Norway is",
+        "The capital of Ecuador is"
+      ],
+      "labels": [
+        " Canberra",
+        " Oslo"
+      ],
+      "length": 5,
+      "position": 3
+    },
+    {
+      "id": "turkey-italy",
+      "countries": [
+        "Turkey",
+        "Italy",
+        "Morocco"
+      ],
+      "prompts": [
+        "The capital of Turkey is",
+        "The capital of Italy is",
+        "The capital of Morocco is"
+      ],
+      "labels": [
+        " Ankara",
+        " Rome"
+      ],
+      "length": 5,
+      "position": 3
+    }
+  ]
+}

@@ -112,22 +112,32 @@ from backend.core.investigations import (
 )
 from backend.core.gray_box import SIGNAL, GrayBoxAdapter, GrayBoxConfiguration, SignalCheckRequest
 from backend.core.ad3_benchmark import (
-    AD3_COLLECTOR, AD3_VALIDATOR, AD3RunRequest, AD3Spec, approved_preflight, check_export_rights, is_bound_run,
+    AD3_COLLECTOR, AD3_VALIDATOR, AD3Spec, approved_preflight, check_export_rights, is_bound_run,
     registered_spec, score_retained_run, verify_reproduction,
 )
 from backend.core.benchmarks import (
     BenchmarkPromotion,
     BenchmarkRunRequest,
     BenchmarkSpec,
+    CheckpointBenchmarkRunRequest,
+    DIAGNOSTIC_COLLECTORS,
     method_catalog,
     present_benchmark,
     validate_promotion_evidence,
     validate_run_protocol,
     within_tolerance,
 )
+from backend.core.diagnostic_collectors import (
+    AD1Spec, BE1Spec, BE3Spec, DiagnosticSpec, approved_diagnostic,
+    bound_diagnostic, calibration_binding, diagnostic_spec, score_diagnostic, verify_diagnostic_reproduction,
+)
 from backend.core.paired_verification_worker import PairedVerificationExecutor, PairedVerificationWorker
 from backend.core.paired_inference_results import PairedInferenceError
-from backend.core.mechanistic_bundle import export_bundle
+from backend.core.mechanistic_bundle import export_bundle, export_rerun
+from backend.core.drift_dashboard import (
+    ci_run_has_protected_evidence, comparison_plan, dashboard_url, group_measurements, release_history,
+    require_raw_checkpoint_rights,
+)
 from backend.core.paired_plan import SubmitVerification, VerificationPlanView, VerificationSubmissionReceipt
 from backend.core.paired_inference import configured_paired_executor
 from backend.core.investigation_worker import (
@@ -170,7 +180,7 @@ from backend.core.verification_subscriptions import (
     CreateVerificationSubscription, SubscriptionRevision, UpdateVerificationSubscription, VerificationSubscription,
     provision_subscription,
 )
-from backend.core.verification_triggers import CiTrigger, TriggerError, VerificationTriggerEvent
+from backend.core.verification_triggers import CiTrigger, CiTriggerReceipt, TriggerError, VerificationTriggerEvent, authorize_ci_trigger
 from backend.core.verification_holdout import VerificationHoldoutError
 from backend.core.verification_recovery import VerificationCancellation, VerificationProgress
 from backend.core.registration_dispatch import (
@@ -395,11 +405,16 @@ def create_app(
     require_external_interventions: bool = False,
     automatic_registration_dispatch: bool = True,
     paired_verification_executor: PairedVerificationExecutor | None = None,
+    pause_v05_producers: bool = False,
 ) -> FastAPI:
     """Create and configure the EVALS control plane FastAPI application."""
     forensics = forensics_service or ForensicsService()
     if inline_checkpoint_comparison_worker is None:
         inline_checkpoint_comparison_worker = inline_investigation_worker
+    if pause_v05_producers:
+        inline_checkpoint_comparison_worker = False
+        automatic_registration_dispatch = False
+        paired_verification_executor = None
     @asynccontextmanager
     async def lifespan(_app):
         async def retain_artifacts():
@@ -498,7 +513,19 @@ def create_app(
             if stopped:
                 findings.close()
                 store.close()
-    app = FastAPI(title="EVALS Control Plane", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="EVALS Control Plane", version="0.5.0", lifespan=lifespan)
+
+    class ProducersPausedError(Exception):
+        pass
+
+    @app.exception_handler(ProducersPausedError)
+    async def handle_paused_producers(_request: Request, _exc: ProducersPausedError):
+        return _error_response(503, "v05_producers_paused", "Continuous verification is paused")
+
+    def assert_producers_running():
+        if pause_v05_producers:
+            raise ProducersPausedError()
+
 
     tokens = token_service or TokenService()
     rate_limiter = DualLayerRateLimiter(rate_limit_config)
@@ -1097,7 +1124,7 @@ def create_app(
         return JSONResponse(content={"source": "synthetic", "results": run_suite()})
 
     @app.post("/benchmarks", status_code=201)
-    def register_benchmark(request: Request, payload: BenchmarkSpec | AD3Spec) -> JSONResponse:
+    def register_benchmark(request: Request, payload: BenchmarkSpec | AD3Spec | AD1Spec | BE3Spec | BE1Spec) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_WRITE)
         key = _require_idempotency_key(request)
@@ -1110,6 +1137,16 @@ def create_app(
                     spec = replay.body
                 else:
                     _, scope = approved_preflight(store, auth.tenant_id, payload)
+                    spec = store.register_benchmark(str(auth.tenant_id), key, {**raw, **scope}, identity=identity)
+            elif isinstance(payload, DiagnosticSpec):
+                identity = ["register-diagnostic", raw]
+                replay = store.check_or_reserve(auth.tenant_id, key, identity)
+                if replay is not None:
+                    spec = replay.body
+                else:
+                    _, scope = approved_diagnostic(store, auth.tenant_id, payload)
+                    if isinstance(payload, AD1Spec):
+                        approved_diagnostic(store, auth.tenant_id, payload, calibration=True)
                     spec = store.register_benchmark(str(auth.tenant_id), key, {**raw, **scope}, identity=identity)
             else:
                 spec = store.register_benchmark(str(auth.tenant_id), key, raw)
@@ -1135,26 +1172,32 @@ def create_app(
     @app.post("/benchmarks/{benchmark_id}/versions/{version}/runs", status_code=202)
     def run_benchmark(
         request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
-        payload: BenchmarkRunRequest | AD3RunRequest,
+        payload: BenchmarkRunRequest | CheckpointBenchmarkRunRequest,
     ) -> JSONResponse:
         auth = _authenticate(request)
-        is_reproduction = isinstance(payload, AD3RunRequest) and payload.reference_run_id is not None
+        is_reproduction = isinstance(payload, CheckpointBenchmarkRunRequest) and payload.reference_run_id is not None
         assert_permission(auth, Permission.CONTRACT_APPROVE if is_reproduction else Permission.CAMPAIGN_WRITE)
         key = _require_idempotency_key(request)
         spec = store.get_benchmark(str(auth.tenant_id), benchmark_id, version)
         if spec is None:
             return _error_response(404, "not_found", "Benchmark version not found")
-        if spec.get("collector") == AD3_COLLECTOR and isinstance(payload, AD3RunRequest):
-            return queue_ad3(auth, registered_spec(spec), payload, key)
-        if spec.get("collector") == AD3_COLLECTOR or isinstance(payload, AD3RunRequest):
+        collector = spec.get("collector")
+        if isinstance(payload, CheckpointBenchmarkRunRequest):
+            if collector:
+                assert_producers_running()
+            if collector == AD3_COLLECTOR and payload.calibration_run_id is None:
+                return queue_ad3(auth, registered_spec(spec), payload, key)
+            if collector in DIAGNOSTIC_COLLECTORS.values():
+                return queue_diagnostic(auth, diagnostic_spec(spec), payload, key)
+        if collector or isinstance(payload, CheckpointBenchmarkRunRequest):
             return _error_response(409, "benchmark_conflict", "Run request does not match the registered collector")
         benchmark = BenchmarkSpec.model_validate({
             field: spec[field] for field in BenchmarkSpec.model_fields
         })
         return queue_investigation_run(auth, payload.investigation_id, None, key, benchmark=benchmark)
 
-    def queue_ad3(auth, spec: AD3Spec, payload: AD3RunRequest, key: str) -> JSONResponse:
-        identity = ["run-ad3", str(auth.actor_id), spec.digest, payload.model_dump(mode="json")]
+    def queue_ad3(auth, spec: AD3Spec, payload: CheckpointBenchmarkRunRequest, key: str) -> JSONResponse:
+        identity = ["run-ad3", str(auth.actor_id), spec.digest, payload.model_dump(mode="json", exclude={"calibration_run_id"})]
         previous = store.check_or_reserve(auth.tenant_id, key, identity)
         if previous is not None:
             receipt = previous.body
@@ -1184,6 +1227,54 @@ def create_app(
                 return _error_response(409, "benchmark_conflict", str(exc))
         return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
 
+    def queue_diagnostic(auth, spec, payload, key):
+        tenant = auth.tenant_id
+        identity = ["run-diagnostic", str(auth.actor_id), spec.digest, payload.model_dump(mode="json")]
+        previous = store.check_or_reserve(tenant, key, identity)
+        if previous is not None:
+            return JSONResponse(status_code=202, content=previous.body, headers={"Location": previous.body["status_url"]})
+        try:
+            binding = None
+            if payload.reference_run_id is not None:
+                raw = store.checkpoint_comparison(tenant, payload.reference_run_id)
+                if raw is None:
+                    return _error_response(404, "not_found", "Diagnostic reference run not found")
+                source = CheckpointComparisonRun.model_validate(raw)
+                if (not bound_diagnostic(source, spec) or source.benchmark.source_run_id is not None
+                        or source.status != "succeeded" or source.requested_by == auth.actor_id):
+                    raise ValueError("Diagnostic reproduction requires a completed original run and a different reviewer")
+                binding = source.benchmark.calibration
+                if isinstance(spec, AD1Spec) and binding is None:
+                    raise ValueError("AD1 reproduction requires a held-out run with frozen calibration")
+                if payload.calibration_run_id is not None and (binding is None or binding.run_id != payload.calibration_run_id):
+                    raise ValueError("Reproduction must use the original calibration")
+                score_diagnostic(store, tenant, spec, source)
+            elif payload.calibration_run_id is not None:
+                if not isinstance(spec, AD1Spec):
+                    raise ValueError("Only AD1 accepts a calibration run")
+                raw = store.checkpoint_comparison(tenant, payload.calibration_run_id)
+                if raw is None:
+                    return _error_response(404, "not_found", "AD1 calibration run not found")
+                approved_diagnostic(store, tenant, spec, calibration=True)
+                binding = calibration_binding(store, tenant, spec, CheckpointComparisonRun.model_validate(raw))
+            calibration = isinstance(spec, AD1Spec) and binding is None
+            frozen, _ = approved_diagnostic(store, tenant, spec, calibration=calibration)
+            plan = spec.calibration if calibration else spec.comparison
+            run = CheckpointComparisonRun(
+                id=uuid4(), project_id=plan.project_id, requested_by=auth.actor_id,
+                submitted_at=datetime.now(timezone.utc), preflight=frozen,
+                benchmark=ComparisonBenchmarkBinding(id=spec.id, version=spec.version, spec_digest=spec.digest,
+                                                     source_run_id=payload.reference_run_id, calibration=binding),
+            )
+            receipt = store.submit_checkpoint_comparison(tenant, key, identity, plan, run)
+        except IdempotencyConflictError:
+            raise
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except (KeyError, TypeError, ValueError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
+
     @app.get("/benchmarks/AD3/versions/{version}/runs/{run_id}")
     def get_ad3_score(request: Request, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)], run_id: UUID):
         auth = _authenticate(request)
@@ -1202,6 +1293,29 @@ def create_app(
             return _error_response(409, "benchmark_conflict", str(exc))
         return result
 
+    @app.get("/benchmarks/{benchmark_id}/versions/{version}/runs/{run_id}")
+    def get_diagnostic_score(request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
+                             run_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CAMPAIGN_READ)
+        tenant = auth.tenant_id
+        saved = store.get_benchmark(str(tenant), benchmark_id, version)
+        raw = store.checkpoint_comparison(tenant, run_id)
+        if (saved is None or benchmark_id not in DIAGNOSTIC_COLLECTORS
+                or saved.get("collector") != DIAGNOSTIC_COLLECTORS[benchmark_id] or raw is None):
+            return _error_response(404, "not_found", "Diagnostic benchmark run not found")
+        try:
+            spec = diagnostic_spec(saved)
+            run = CheckpointComparisonRun.model_validate(raw)
+            if not bound_diagnostic(run, spec):
+                return _error_response(404, "not_found", "Diagnostic benchmark run not found")
+            approved_diagnostic(store, tenant, spec, calibration=isinstance(spec, AD1Spec) and run.benchmark.calibration is None)
+            return score_diagnostic(store, tenant, spec, run)
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except (KeyError, TypeError, ValueError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+
     @app.post("/benchmarks/{benchmark_id}/versions/{version}/promote")
     def promote_benchmark(
         request: Request, benchmark_id: str, version: Annotated[int, ApiPath(ge=1, le=2**63 - 1)],
@@ -1216,6 +1330,8 @@ def create_app(
             return _error_response(404, "not_found", "Benchmark version not found")
         if saved.get("collector") == AD3_COLLECTOR:
             return promote_ad3(auth, saved, data, key)
+        if saved.get("collector") in DIAGNOSTIC_COLLECTORS.values():
+            return promote_diagnostic(auth, diagnostic_spec(saved), data, key)
         spec = BenchmarkSpec.model_validate({field: saved[field] for field in BenchmarkSpec.model_fields})
 
         def verify(reference, reproduction):
@@ -1288,6 +1404,33 @@ def create_app(
             return _error_response(exc.status, exc.code, str(exc))
         except KeyError:
             return _error_response(404, "not_found", "AD3 run or retained evidence not found")
+        except (TypeError, ValueError) as exc:
+            return _error_response(409, "benchmark_conflict", str(exc))
+        return JSONResponse(content=redact_investigation(present_benchmark(promoted)))
+
+    def promote_diagnostic(auth, spec, data, key):
+        tenant = auth.tenant_id
+        review = {**data, "reviewed_by": str(auth.actor_id)}
+
+        def verify(original, repeated):
+            reference, reproduction, maximum_error = verify_diagnostic_reproduction(
+                store, tenant, spec, CheckpointComparisonRun.model_validate(original),
+                CheckpointComparisonRun.model_validate(repeated), auth.actor_id,
+            )
+            return {**review, "reviewed_at": datetime.now(timezone.utc).isoformat(), "decision": "qualified",
+                    "validator": f"retained-{spec.collector}", "spec_digest": spec.digest,
+                    "maximum_absolute_error": maximum_error, "absolute_tolerance": spec.absolute_tolerance,
+                    "reference_report": reference["report_digest"], "reproduction_report": reproduction["report_digest"]}
+
+        try:
+            promoted = store.promote_benchmark(str(tenant), spec.id, spec.version, key, review, verify,
+                                               load_run=lambda run_id: store.checkpoint_comparison(tenant, UUID(run_id)))
+        except IdempotencyConflictError:
+            raise
+        except RegistrationError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        except KeyError:
+            return _error_response(404, "not_found", "Diagnostic run or retained evidence not found")
         except (TypeError, ValueError) as exc:
             return _error_response(409, "benchmark_conflict", str(exc))
         return JSONResponse(content=redact_investigation(present_benchmark(promoted)))
@@ -2881,6 +3024,7 @@ def create_app(
     def create_verification_subscription(request: Request, payload: CreateVerificationSubscription) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_WRITE)
+        assert_producers_running()
         key = _require_idempotency_key(request)
         raw = {"operation": "create_verification_subscription", "actor_id": str(auth.actor_id),
                **payload.model_dump(mode="json")}
@@ -2949,6 +3093,7 @@ def create_app(
     def dispatch_verification_schedule(request: Request, subscription_id: UUID):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_WRITE)
+        assert_producers_running()
         try:
             return JSONResponse(content=store.schedule_subscription(
                 auth.tenant_id, subscription_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
@@ -2967,10 +3112,11 @@ def create_app(
         except Exception:
             logging.getLogger(__name__).exception("Verification trigger remains pending")
 
-    @app.post("/v1/ci-verifications", status_code=202)
+    @app.post("/v1/ci-verifications", status_code=202, response_model=CiTriggerReceipt)
     def submit_ci_verification(request: Request, payload: CiTrigger, background_tasks: BackgroundTasks):
         auth = _authenticate(request)
-        assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        assert_permission(auth, Permission.CI_VERIFY if auth.role == Role.CI else Permission.CAMPAIGN_WRITE)
+        assert_producers_running()
         try:
             receipt = store.submit_ci_verification(
                 auth.tenant_id, auth.actor_id, payload, _require_idempotency_key(request),
@@ -2982,19 +3128,60 @@ def create_app(
             background_tasks.add_task(deliver_verification_trigger_safely, auth.tenant_id, UUID(receipt["event_id"]))
         return JSONResponse(status_code=202, content=receipt, headers={"Location": receipt["status_url"]})
 
+    def scoped_trigger_event(auth, event_id):
+        assert_permission(auth, Permission.CI_VERIFY if auth.role == Role.CI else Permission.CONTRACT_READ)
+        event = store.verification_trigger_event(auth.tenant_id, event_id)
+        if event is not None and auth.role == Role.CI:
+            scoped = VerificationTriggerEvent.model_validate(event)
+            if scoped.ci is None or scoped.requested_by != auth.actor_id:
+                return None
+            authorize_ci_trigger(auth.tenant_id, auth.actor_id, scoped.ci)
+        return event
+
     @app.get("/v1/verification-trigger-events/{event_id}", response_model=VerificationTriggerEvent)
     def get_verification_trigger_event(request: Request, event_id: UUID):
         auth = _authenticate(request)
-        assert_permission(auth, Permission.CONTRACT_READ)
-        event = store.verification_trigger_event(auth.tenant_id, event_id)
+        try:
+            event = scoped_trigger_event(auth, event_id)
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
         if event is None:
             return _error_response(404, "not_found", "Verification trigger not found")
         return JSONResponse(content=event)
+
+    @app.get("/v1/verification-trigger-events/{event_id}/release", response_model=MechanisticDecisionView)
+    def read_trigger_release(request: Request, event_id: UUID):
+        auth = _authenticate(request)
+        try:
+            event = scoped_trigger_event(auth, event_id)
+        except TriggerError as exc:
+            return _error_response(exc.status, exc.code, str(exc))
+        if event is None or event["kind"] != "ci":
+            return _error_response(404, "not_found", "CI verification trigger not found")
+        return linked_release(auth.tenant_id, event_id=event_id)
+
+    @app.get("/v1/verifications/{run_id}/release", response_model=MechanisticDecisionView)
+    def read_run_release(request: Request, run_id: UUID):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        if store.verification_run(auth.tenant_id, run_id) is None:
+            return _error_response(404, "not_found", "Verification run not found")
+        return linked_release(auth.tenant_id, run_id=run_id)
+
+    def linked_release(tenant, **scope):
+        identifier = store.linked_release_id(tenant, **scope)
+        if identifier is None:
+            return _error_response(404, "release_not_published", "No signed release has been published for this verification")
+        view = release_view(tenant, identifier)
+        if view is None:
+            return _error_response(404, "release_not_published", "No signed release has been published for this verification")
+        return JSONResponse(content=view.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/verification-trigger-events/{event_id}/dispatch", response_model=VerificationTriggerEvent)
     def redeliver_verification_trigger(request: Request, event_id: UUID):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        assert_producers_running()
         event = deliver_verification_trigger(auth.tenant_id, event_id)
         if event is None:
             return _error_response(404, "not_found", "Verification trigger not found")
@@ -3017,6 +3204,7 @@ def create_app(
     ) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CANDIDATE_WRITE)
+        assert_producers_running()
         key = _require_idempotency_key(request)
         project = store.get_project(payload.project_id)
         if project is None or project.tenant_id != auth.tenant_id:
@@ -3051,6 +3239,7 @@ def create_app(
     def submit_checkpoint_comparison(request: Request, payload: ComparisonPreflightRequest):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CAMPAIGN_WRITE)
+        assert_producers_running()
         key = _require_idempotency_key(request)
         identity = ["submit-checkpoint-comparison", str(auth.actor_id), payload.model_dump(mode="json")]
         previous = store.check_or_reserve(auth.tenant_id, key, identity)
@@ -3085,7 +3274,7 @@ def create_app(
         run = store.checkpoint_comparison(auth.tenant_id, run_id)
         if run is None:
             return _error_response(404, "not_found", "Checkpoint comparison not found")
-        if run.get("benchmark"):
+        if (run.get("benchmark") or {}).get("id") == "AD3":
             assert_permission(auth, Permission.TENSOR_EXPORT)
             try:
                 check_export_rights(store, auth.tenant_id, run)
@@ -3170,12 +3359,14 @@ def create_app(
     def redeliver_registration_event(request: Request, event_id: UUID) -> JSONResponse:
         auth = _authenticate(request)
         assert_permission(auth, Permission.CANDIDATE_WRITE)
+        assert_producers_running()
         event = dispatch_registration(auth.tenant_id, event_id)
         if event is None:
             return _error_response(404, "not_found", "Registration event not found")
         return JSONResponse(content=event)
 
     def _submit_verification(auth: AuthContext, payload: SubmitVerification, key: str) -> JSONResponse:
+        assert_producers_running()
         try:
             receipt = store.submit_manual_verification(
                 auth.tenant_id, auth.actor_id, payload, key,
@@ -3243,7 +3434,22 @@ def create_app(
             return _error_response(409, exc.code, str(exc))
         if view is None:
             return _error_response(404, "not_found", "Verification run not found")
-        return JSONResponse(content=view.model_dump(mode="json"))
+        content = view.model_dump(mode="json")
+        raw = store.verification_run(auth.tenant_id, run_id)
+        if ci_run_has_protected_evidence(store, auth.tenant_id, raw) and not can_read_ci_measurements(auth, run_id):
+            content["measurements"] = []
+        return JSONResponse(content=content, headers={"Cache-Control": "no-store"})
+
+    def can_read_ci_measurements(auth, run_id):
+        try:
+            assert_permission(auth, Permission.TENSOR_EXPORT)
+            view = store.verification_plan(auth.tenant_id, run_id)
+            if view is None:
+                return False
+            require_raw_checkpoint_rights(view.plan)
+        except (AuthorizationError, DecisionError, PairedInferenceError):
+            return False
+        return True
 
     @app.get("/v1/verifications/{run_id}", response_model=VerificationRun)
     def get_verification_run(request: Request, run_id: UUID) -> JSONResponse:
@@ -3252,7 +3458,9 @@ def create_app(
         run = store.verification_run(auth.tenant_id, run_id)
         if run is None:
             return _error_response(404, "not_found", "Verification run not found")
-        return JSONResponse(content=run)
+        if ci_run_has_protected_evidence(store, auth.tenant_id, run) and not can_read_ci_measurements(auth, run_id):
+            run.pop("paired_result", None)
+        return JSONResponse(content=run, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/mechanistic-calibrations", response_model=CalibrationEvidence)
     def preview_mechanistic_calibration(request: Request, payload: CalibrationRequest):
@@ -3264,6 +3472,7 @@ def create_app(
     def publish_mechanistic_release(request: Request, payload: ReleaseSelection):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_APPROVE)
+        assert_producers_running()
         try:
             signed = store.publish_mechanistic_release(
                 auth.tenant_id, auth.actor_id, payload, _require_idempotency_key(request),
@@ -3273,36 +3482,135 @@ def create_app(
             return _error_response(exc.status, exc.code, "The mechanistic release report could not be published")
         return JSONResponse(status_code=201, content=signed, headers={
             "Location": f"/v1/release-decisions/{signed['report']['id']}",
+            "Link": f"<{dashboard_url(signed['report']['id'])}>; rel=\"alternate\"; type=\"text/html\"",
         })
+
+    def release_view(tenant, decision_id, now=None):
+        view = store.mechanistic_release(
+            tenant, decision_id, clock=lambda: now or datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+        )
+        if pause_v05_producers and view is not None and view.current:
+            return view.model_copy(update={"current": False, "reliance_allowed": False,
+                                           "current_reasons": ["v05_producers_paused"]})
+        return view
 
     @app.get("/v1/release-decisions/{decision_id}", response_model=MechanisticDecisionView)
     def read_mechanistic_release(request: Request, decision_id: UUID):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_READ)
-        view = store.mechanistic_release(
-            auth.tenant_id, decision_id, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
-        )
+        view = release_view(auth.tenant_id, decision_id)
         if view is None:
             return _error_response(404, "not_found", "Mechanistic release decision not found")
         return view
 
-    @app.get("/v1/release-decisions/{decision_id}/bundle")
-    def download_mechanistic_release(request: Request, decision_id: UUID) -> Response:
+    @app.get("/v1/release-decisions/{decision_id}/drift")
+    def read_release_drift(request: Request, decision_id: UUID):
         auth = _authenticate(request)
         assert_permission(auth, Permission.CONTRACT_READ)
+        tenant = auth.tenant_id
+        now = datetime.now(timezone.utc)
+        release = release_view(tenant, decision_id, now)
+        if release is None:
+            return _error_response(404, "not_found", "Mechanistic release decision not found")
+        report = release.signed.report
+        manifest = report.manifest
+        model = store.model_version_lineage(tenant, manifest.candidate_version_id) if manifest.candidate_version_id else None
+        family = store.model_family_history(tenant, manifest.project_id, model.family_id) if model else None
+        expired = report.expires_at is not None and now >= report.expires_at
+        historical = not release.current and not expired and any(
+            reason in release.current_reasons for reason in ("current_evidence_changed", "v05_producers_paused")
+        )
+        comparisons = []
+        for component in report.required:
+            selection = component.selection
+            plan = comparison_plan(store, manifest, selection)
+            group_ids = [group.id for group in plan.groups] if plan else [group.group_id for group in component.groups]
+            measured = {group.group_id: group for group in component.groups} if release.current or historical else {}
+            groups = []
+            for group_id in group_ids:
+                row = measured.get(group_id)
+                groups.append({
+                    "id": group_id,
+                    "state": ("historical" if historical else "measured") if row else "expired" if expired else "unavailable",
+                    "reference": row.reference if row else None,
+                    "reference_repeat": row.reference_repeat if row else None,
+                    "candidate": row.candidate if row else None,
+                    "loss": row.loss if row else None,
+                })
+            comparisons.append({
+                "contract_id": selection.contract_id, "contract_version": selection.contract_version,
+                "run_id": selection.run_id, "metric": plan.metric if plan else None, "units": plan.units if plan else None,
+                "reference_version_id": plan.reference.model_version_id if plan else None,
+                "runtime_fingerprint": manifest.runtime_fingerprint, "verdict": component.decision,
+                "planned_groups": len(group_ids) if plan else component.planned_groups,
+                "eligible_groups": component.eligible_groups, "reasons": component.reasons, "groups": groups,
+            })
+        return {
+            "decision_id": report.id, "candidate_version_id": manifest.candidate_version_id,
+            "decision": report.decision, "current": release.current, "current_reasons": release.current_reasons,
+            "ci": {"repository": report.ci.repository, "head_sha": report.ci.head_sha} if report.ci else None,
+            "lineage": [{"id": item.id, "revision": item.revision, "target_id": item.target_id,
+                         "registered_at": item.registered_at, "parents": item.parents}
+                        for item in family.versions] if family else [],
+            "comparisons": comparisons,
+            "history": release_history(store, report, family, now),
+        }
+
+    @app.get("/v1/release-decisions/{decision_id}/drift/raw")
+    def read_drift_group(request: Request, response: Response, decision_id: UUID, run_id: UUID,
+                         group_id: Annotated[str, Query(min_length=1, max_length=256)]):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        assert_permission(auth, Permission.TENSOR_EXPORT)
+        release = release_view(auth.tenant_id, decision_id)
+        if release is None:
+            return _error_response(404, "not_found", "Mechanistic release decision not found")
         try:
-            data = export_bundle(
-                store, auth.tenant_id, decision_id, clock=lambda: datetime.now(timezone.utc),
+            data = group_measurements(store, release, run_id, group_id)
+        except DecisionError as exc:
+            return _error_response(exc.status, exc.code, "Raw group evidence is unavailable")
+        response.headers["Cache-Control"] = "no-store"
+        return data
+
+    def download_mechanistic_evidence(request, identifier, exporter, prefix):
+        auth = _authenticate(request)
+        assert_permission(auth, Permission.CONTRACT_READ)
+        assert_producers_running()
+        try:
+            if exporter is export_rerun:
+                raw = store.verification_run(auth.tenant_id, identifier)
+                if raw and ci_run_has_protected_evidence(store, auth.tenant_id, raw) and not can_read_ci_measurements(auth, identifier):
+                    raise DecisionError("raw_evidence_denied", status=403)
+            else:
+                release = store.mechanistic_release(
+                    auth.tenant_id, identifier, clock=lambda: datetime.now(timezone.utc), memory_review=mechanistic_review_in_memory,
+                )
+                if release:
+                    for item in (*release.signed.report.required, *release.signed.report.diagnostics):
+                        run_id = item.selection.run_id
+                        raw = store.verification_run(auth.tenant_id, run_id) if run_id else None
+                        if raw and ci_run_has_protected_evidence(store, auth.tenant_id, raw) and not can_read_ci_measurements(auth, run_id):
+                            raise DecisionError("raw_evidence_denied", status=403)
+            data = exporter(
+                store, auth.tenant_id, identifier, clock=lambda: datetime.now(timezone.utc),
                 memory_review=mechanistic_review_in_memory,
             )
         except SourceEligibilityError as exc:
             return _source_eligibility_response(exc)
-        except (DecisionError, PairedInferenceError, MechanisticLifecycleError) as exc:
+        except (DecisionError, PairedInferenceError, MechanisticLifecycleError, RegistrationError) as exc:
             return _error_response(getattr(exc, "status", 409), exc.code, "Release evidence could not be exported")
         return Response(content=data, media_type="application/json", headers={
-            "Content-Disposition": f'attachment; filename="mechanistic-release-{decision_id}.json"',
+            "Content-Disposition": f'attachment; filename="{prefix}-{identifier}.json"',
             "Cache-Control": "no-store",
         })
+
+    @app.get("/v1/release-decisions/{decision_id}/bundle")
+    def download_mechanistic_release(request: Request, decision_id: UUID) -> Response:
+        return download_mechanistic_evidence(request, decision_id, export_bundle, "mechanistic-release")
+
+    @app.get("/v1/verifications/{run_id}/receipt")
+    def download_verification_rerun(request: Request, run_id: UUID) -> Response:
+        return download_mechanistic_evidence(request, run_id, export_rerun, "mechanistic-rerun")
 
     @app.post("/candidates", status_code=201)
     async def create_candidate(request: Request) -> JSONResponse:
@@ -4007,7 +4315,7 @@ def configured_forensics() -> ForensicsService:
                                            file_digests=entry.files, caps=entry.caps.model_dump()) if profile else None,
                 adapter_factory=partial(
                     TransformerForensicsAdapter, model_id=entry.model_id, revision=entry.revision, checkpoint=entry,
-                    cache=cache, runtime_fingerprint=(profile or {}).get("fingerprint"),
+                    cache=cache, runtime_fingerprint=(profile or {}).get("fingerprint"), device=entry.device,
                 ),
             )
     return service
@@ -4015,6 +4323,7 @@ def configured_forensics() -> ForensicsService:
 
 def get_app() -> FastAPI:
     """ASGI factory for Uvicorn (`uvicorn backend.api.app:get_app --factory`)."""
+    paused = os.environ.get("EVALS_PAUSE_V05_PRODUCERS") == "1"
     return create_app(
         db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"),
         forensics_service=configured_forensics(),
@@ -4022,5 +4331,6 @@ def get_app() -> FastAPI:
         inline_checkpoint_comparison_worker=True,
         investigation_trace_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"),
         require_external_interventions=True,
-        paired_verification_executor=configured_paired_executor(),
+        paired_verification_executor=None if paused else configured_paired_executor(),
+        pause_v05_producers=paused,
     )

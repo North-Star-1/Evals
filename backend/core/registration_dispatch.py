@@ -210,6 +210,7 @@ def checkpoint_registration_digest(entry: ApprovedCheckpoint) -> str:
 
 
 def freeze_reference_checkpoint(model: ModelVersion, artifact_digest: str) -> FrozenCheckpoint:
+    from backend.core import neutrino_runtime
     from backend.core.capability_probes import device_unavailable_reason, operation_is_approved
     from backend.core.evidence import _sha256_digest
     from backend.core.forensics_adapter import TransformerForensicsAdapter
@@ -238,6 +239,8 @@ def freeze_reference_checkpoint(model: ModelVersion, artifact_digest: str) -> Fr
             configuration = json.loads(raw)
             if not isinstance(configuration, dict):
                 raise ValueError("The checkpoint configuration must be a JSON object")
+            if entry.adapter == neutrino_runtime.ADAPTER:
+                _, configuration = verify_checkpoint_inventory(entry, cache)
             fingerprint = checkpoint_runtime_profile(entry, configuration, TransformerForensicsAdapter.adapter_version)["fingerprint"]
         except (OSError, RuntimeError, ValueError):
             reason = "checkpoint_integrity_unavailable"
@@ -303,7 +306,7 @@ def resolve_operator_checkpoint(entry: ApprovedCheckpoint, *, allow_derived: boo
     from backend.core.forensics_adapter import TransformerForensicsAdapter
 
     reason = device_unavailable_reason(entry) or entry.execution_unavailable_reason
-    if reason and not (allow_derived and reason == "unverified_derived_checkpoint" and entry.dtype in {None, "float32"}):
+    if reason and not (allow_derived and reason == "unverified_derived_checkpoint" and entry.supports_derived_profile):
         raise RegistrationError(reason, "No qualified execution profile for this checkpoint")
     if not operation_is_approved(entry, "intervention"):
         raise RegistrationError("checkpoint_rights_unavailable", "The checkpoint lacks approved intervention rights")

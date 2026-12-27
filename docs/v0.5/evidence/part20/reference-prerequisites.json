@@ -1,0 +1,38 @@
+{
+  "allowable_loss_nats": 0.25,
+  "authenticated_independent_approval": false,
+  "changed_candidate": {
+    "artifact_digest": "sha256:357a8f51de4e0f89a9022dd2def3b298059e0bc78b4d586735dc13406d9f3162",
+    "eligible_development_proof": "sha256:a09b13fd9698d6ab8c5686f1aa6e3aa496731c132df9c56aab59efafd3450841",
+    "recipe_digest": "sha256:be2087f4ab391fa060f2967140bfb4fdc69da0e751f482a27e198ac0041a49a4",
+    "revision": "local-sha256-357a8f51de4e0f89a9022dd2def3b298059e0bc78b4d586735dc13406d9f3162"
+  },
+  "development_alias": {
+    "artifact_digest": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+    "worker_receipt": "378c9d3c-1b0d-4701-be21-be0cac84ae59"
+  },
+  "held_out_challenge_completed": false,
+  "independent_reviewer_assigned": false,
+  "measured_loss_sd_nats": 5.171792652080235,
+  "ordinary_calibration_qualified": false,
+  "power_by_planned_groups": {
+    "10": 0.0,
+    "15": 0.0,
+    "20": 0.0
+  },
+  "reference": {
+    "artifact_digest": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+    "revision": "83680bf550cb5e2b4c5a03b72697a882db859aa9"
+  },
+  "required_no_loss_power": 0.8,
+  "scope": "Gate 3 development evidence and Gate 4 readiness",
+  "source_evidence_digests": {
+    "agreement.json": "sha256:437cc2f2a09d5ff953211695f7c000ea78c16ab326a982ce590db383ca000468",
+    "calibration-result.json": "sha256:4bbf992a501da6363bcd722299cacd2d767182ed561fa0baeb73f9822ab675eb",
+    "changed-checkpoint-proof.json": "sha256:97b0e0e53f99e82372994d735108f9716912d9df74e09a8f772cc6332aa21848",
+    "changed-checkpoint-recipe.json": "sha256:be2087f4ab391fa060f2967140bfb4fdc69da0e751f482a27e198ac0041a49a4",
+    "ordinary-power-followup.json": "sha256:6eb149dafb538bda7913ad4a9e2e7c421f57a7d6d0f75314379f06203921437b",
+    "reference.json": "sha256:49f7c2158b45830f80bb94f1c69eb009fcccbb2df5e02880ba3ea34d32361a2f",
+    "repeat.json": "sha256:feee7110d861d81bd0124e0ecc9d9d2e8384e10dcf18d54526ac12eb5180036e"
+  }
+}

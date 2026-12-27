@@ -47,7 +47,7 @@ export function mountReferenceWorkflow() {
     const { session, finding, contract, run, release } = state ?? {};
     const write = ["admin", "developer"].includes(session?.role);
     const approve = ["admin", "reviewer"].includes(session?.role);
-    const reviewed = finding?.claim_kind === "mechanism_hypothesis" && finding.reviews?.at(-1)?.disposition === "agree";
+    const reviewed = finding?.claim_kind === "mechanism_hypothesis" && finding.validation_status === "validated";
     const active = contract?.status === "active";
     element("compile").hidden = !(write && reviewed);
     element("source-download").hidden = !(session?.role === "admin" && reviewed);
@@ -58,8 +58,10 @@ export function mountReferenceWorkflow() {
     element("register").hidden = !(write && active);
     element("registration").hidden = !(session && active);
     element("submit").hidden = !(write && active);
-    element("publish").hidden = !(approve && terminal.has(run?.status)
+    element("publish").hidden = !(approve && terminal.has(run?.status) && !run.rerun_of
       && (run.trigger !== "ci" || run.ci.required.length === 1));
+    element("rerun").hidden = !(write && run?.status === "succeeded" && !run.rerun_of);
+    element("run-download").hidden = !(run?.rerun_of && run.paired_result);
     element("bundle").hidden = !release?.current;
     element("group-fields").hidden = !run?.paired_result;
   }
@@ -112,6 +114,7 @@ export function mountReferenceWorkflow() {
     element("contract-version").value = contract.version;
     summary("contract", `${contract.contract_slug} · Version ${contract.version} · ${contract.status}`, contract.contract_digest,
       `Loss allowance: ${contract.policy.D} ${contract.experiment.metric.units}`,
+      contract.policy.paired_activation_limit ? `Paired activation limit ${contract.policy.paired_activation_limit} elements` : null,
       `${contract.decision?.minimum_eligible_groups ?? contract.experiment.dataset.sample_ids.length} planned groups`);
   }
 
@@ -172,8 +175,12 @@ export function mountReferenceWorkflow() {
       ? " " + event.skipped.map((item) => label(item.reason)).join(", ") : "");
   }
   listen("register", async (current) => {
+    const relationship = value("lineage");
+    const referenceId = current.contract.execution?.reference.model_version_id;
+    if (relationship && !referenceId) throw new Error("The contract has no registered reference for this lineage.");
     const receipt = await current.api.post("/v1/model-versions", {
       project_id: current.contract.source.binding.project_id, target_id: value("target"),
+      ...(relationship && { parents: [{ version_id: referenceId, relationship }] }),
     });
     if (current !== state) return;
     element("event-id").value = receipt.event_id ?? receipt.status_url.split("/").at(-1);
@@ -232,6 +239,15 @@ export function mountReferenceWorkflow() {
     return terminal.has(run.status) ? "Verification opened." : "Verification is in progress. Open the run again to refresh.";
   }
   listen("run", (current) => openRun(current, id("run-id")));
+  listen("rerun", async (current) => {
+    const receipt = await current.api.post(`/v1/verifications/${current.run.id}/rerun`);
+    return openRun(current, receipt.run_id);
+  }, "click");
+  listen("run-download", async ({ api, run }) => {
+    const file = await api.download(`/v1/verifications/${run.id}/receipt`);
+    if (state?.api === api) download(file, `mechanistic-rerun-${run.id}.json`);
+    return "Signed rerun ready.";
+  }, "click");
 
   async function openRelease(current, decisionId) {
     const release = await current.api.get("/v1/release-decisions/" + decisionId);
@@ -246,6 +262,9 @@ export function mountReferenceWorkflow() {
         component.loss_interval ? `Loss interval ${component.loss_interval.map(number).join(" to ")} · Allowance ${number(component.allowance)}` : null,
         ...component.reasons.map(label),
       ]));
+    const drift = node("a", "Open drift dashboard");
+    drift.href = "?" + new URLSearchParams({ decision: report.id }) + "#drift";
+    element("decision-summary").append(drift);
     return "Signed decision opened.";
   }
   listen("publish", async (current) => {
@@ -272,6 +291,7 @@ export function mountReferenceWorkflow() {
     for (const form of element("workspace").querySelectorAll("form")) form.reset();
     for (const name of ["finding", "contract", "run", "decision"]) summary(name);
     element("arms").replaceChildren();
+    status("");
     render();
   }
 

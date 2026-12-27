@@ -1,0 +1,38 @@
+{
+  "ci_trigger": {
+    "project_id": "10000000-0000-4000-8000-000000000001",
+    "repository": "example/repo",
+    "head_sha": "3333333333333333333333333333333333333333",
+    "workflow_run_id": "17",
+    "candidate_version_id": "10000000-0000-4000-8000-000000000002",
+    "candidate_artifact_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "required": [
+      {
+        "contract_id": "10000000-0000-4000-8000-000000000003",
+        "contract_version": 1,
+        "contract_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    ]
+  },
+  "ci_receipt": {
+    "event_id": "10000000-0000-4000-8000-000000000004",
+    "status_url": "/v1/verification-trigger-events/10000000-0000-4000-8000-000000000004"
+  },
+  "verify": {
+    "contract_id": "10000000-0000-4000-8000-000000000003",
+    "contract_version": 1,
+    "contract_digest": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "candidate_version_id": "10000000-0000-4000-8000-000000000002",
+    "rerun_of": null
+  },
+  "verification_receipt": {
+    "run_id": "10000000-0000-4000-8000-000000000005",
+    "plan_digest": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "child_ids": [
+      "10000000-0000-4000-8000-000000000006",
+      "10000000-0000-4000-8000-000000000007",
+      "10000000-0000-4000-8000-000000000008"
+    ],
+    "status_url": "/v1/verifications/10000000-0000-4000-8000-000000000005"
+  }
+}
