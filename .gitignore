@@ -29,3 +29,7 @@ build/
 *.log
 .DS_Store
 Thumbs.db
+
+# Local development assistants
+/EVALS-Codex-Harness/
+/.agents/skills/caveman/

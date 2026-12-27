@@ -1,4 +1,4 @@
-"""Part 20 behavioral handoff and measurement inputs. Human pilot checks are in docs/v0.3."""
+"""Part 20 behavioral handoff and measurement inputs."""
 
 from backend.tests.test_investigation_findings import (
     RetryDecisionAdapter, body, post, review, start_finding, workspace,
