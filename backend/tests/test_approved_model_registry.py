@@ -165,12 +165,12 @@ def test_two_trained_cpu_profiles_match_direct_scoring_and_restore_hooks(
             seed=7, intervention=None,
         )["score"]
         with torch.inference_mode():
-            prefix = adapter.tokens
-            direct = 0.0
-            for token in token_ids:
-                logits = adapter.model(prefix, use_cache=False).logits[0, -1].float()
-                direct += float(logits.log_softmax(-1)[token].item())
-                prefix = torch.cat((prefix, torch.tensor([[token]])), dim=1)
+            # Match the teacher-forced input shape so different CPU kernels do
+            # not confound the independent full-vocabulary normalization.
+            prefix = torch.cat((adapter.tokens, torch.tensor([token_ids[:-1]])), dim=1)
+            rows = adapter.model(prefix, use_cache=False).logits[0, -len(token_ids):].double()
+            direct = sum(float(row[token] - torch.logsumexp(row, dim=0))
+                         for row, token in zip(rows, token_ids, strict=True))
         assert measured == pytest.approx(direct, abs=1e-5)
         with pytest.raises(ValueError, match="foil must encode to exactly one token"):
             adapter.executor(target_token=" Paris", foil_token=" New York", metric="candidate_margin")

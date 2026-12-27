@@ -395,6 +395,7 @@ def _sanitize_validation_errors(errors: list[Any]) -> list[dict[str, Any]]:
 def create_app(
     *,
     token_service: TokenService | None = None,
+    local_identity: tuple[UUID, UUID] | None = None,
     rate_limit_config: RateLimitConfig | None = None,
     db_path: str | Path | None = None,
     artifact_store: ArtifactStore | None = None,
@@ -500,6 +501,8 @@ def create_app(
         try:
             yield
         finally:
+            if validation is not None:
+                await validation.shutdown()
             stop_workers.set()
             if registration_recovery is not None:
                 await registration_recovery
@@ -579,6 +582,7 @@ def create_app(
         if request.url.path in {"/docs", "/docs/oauth2-redirect", "/redoc"}:
             headers_to_apply["Content-Security-Policy"] = DOCS_CSP
         if request.url.path.startswith("/app"):
+            headers_to_apply["Cache-Control"] = "no-cache"
             import_map = '{"imports":{"yaml":"/app/vendor/yaml/index.js"}}'
             digest = base64.b64encode(hashlib.sha256(import_map.encode()).digest()).decode()
             headers_to_apply["Content-Security-Policy"] = (
@@ -695,11 +699,35 @@ def create_app(
     async def health_check() -> JSONResponse:
         return JSONResponse(status_code=200, content={"status": "ok", "storage": "sqlite"})
 
+    from backend.api.model_connections import mount_connections
+
+    def refresh_import(target_id, tenant):
+        fresh = configured_forensics(only=target_id)
+        try:
+            target = fresh.targets.get(target_id)
+            if not target or target.tenant_id != tenant or target.unavailable_reason:
+                raise ValueError("Target unavailable")
+            previous = forensics.targets.get(target_id)
+            if previous and (previous.tenant_id, previous.model_id, previous.revision) != (
+                target.tenant_id, target.model_id, target.revision
+            ):
+                raise ValueError("Target conflict")
+            forensics.targets[target_id] = target
+            return target_id
+        finally:
+            fresh.close()
+
+    can_import = mount_connections(app, _authenticate, tokens, local_identity, refresh_import)
+    validation = None
+    if local_identity:
+        from backend.api.validation import mount_validation
+        validation = mount_validation(app, _authenticate, local_identity)
+
     @app.get("/session")
     async def session(request: Request) -> JSONResponse:
         auth = _authenticate(request)
         return JSONResponse(content={"role": auth.role.value, "tenant_id": str(auth.tenant_id),
-                                     "actor_id": str(auth.actor_id)})
+                                     "actor_id": str(auth.actor_id), "can_import": can_import(auth)})
 
     @app.get("/forensics/targets")
     async def forensics_targets(
@@ -4250,11 +4278,17 @@ def create_app(
     if frontend.is_dir():
         if yaml_browser.is_dir():
             app.mount("/app/vendor/yaml", StaticFiles(directory=yaml_browser), name="yaml")
+        @app.get("/", include_in_schema=False)
+        async def website():
+            from fastapi.responses import RedirectResponse
+
+            return RedirectResponse("/app/site.html")
+
         app.mount("/app", StaticFiles(directory=frontend, html=True), name="frontend")
     return app
 
 
-def configured_forensics() -> ForensicsService:
+def configured_forensics(*, only: str | None = None) -> ForensicsService:
     service = ForensicsService()
     revision = os.environ.get("EVALS_FORENSICS_MODEL_REVISION")
     tenant = os.environ.get("EVALS_FORENSICS_TENANT_ID")
@@ -4295,6 +4329,8 @@ def configured_forensics() -> ForensicsService:
         hub_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
         cache = Path(os.environ.get("HF_HUB_CACHE", hub_home / "hub"))
         for entry in read_approved_checkpoints(manifest):
+            if only is not None and entry.target_id != only:
+                continue
             if entry.target_id in service.targets:
                 raise ValueError(f"Model registry target conflicts with legacy target: {entry.target_id}")
             profile, snapshot, unavailable = None, None, None
@@ -4321,10 +4357,11 @@ def configured_forensics() -> ForensicsService:
     return service
 
 
-def get_app() -> FastAPI:
+def get_app(*, local_identity: tuple[UUID, UUID] | None = None) -> FastAPI:
     """ASGI factory for Uvicorn (`uvicorn backend.api.app:get_app --factory`)."""
     paused = os.environ.get("EVALS_PAUSE_V05_PRODUCERS") == "1"
     return create_app(
+        local_identity=local_identity,
         db_path=os.environ.get("EVALS_DB_PATH", "data/evals.db"),
         forensics_service=configured_forensics(),
         inline_investigation_worker=os.environ.get("EVALS_INVESTIGATION_WORKER", "inline") != "external",

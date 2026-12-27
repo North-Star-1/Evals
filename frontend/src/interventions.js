@@ -117,6 +117,15 @@ export function renderInterventionPair(panel, run, pair, arms, input, element) {
     const label = { baseline: "Baseline", sham: "Sham", intervention: "Intervention" }[arm.condition];
     column.append(element("h4", label), element("p", `Probability ${score(arm.score)}`),
       element("p", `Revision ${arm.observed_revision ?? "unknown"}`));
+    if (Number.isFinite(arm.score) && arm.score >= 0 && arm.score <= 1) {
+      const bar = element("meter", "");
+      bar.min = 0;
+      bar.max = 1;
+      bar.value = arm.score;
+      bar.ariaLabel = label + " next-token probability";
+      bar.className = "probability " + condition;
+      column.append(bar);
+    }
     if (arm.missing_reason) column.append(element("p", arm.missing_reason));
     const comparison = comparisons.find(item => item.condition === condition);
     if (comparison) {
@@ -143,7 +152,6 @@ export function renderInterventionPair(panel, run, pair, arms, input, element) {
   if (pair.control_passed === false) panel.append(element("p", "Sham control exceeded tolerance. Excluded from the mean."));
   else if (pair.control_passed === true) panel.append(element("p", "Sham control passed."));
   else panel.append(element("p", "Sham control unavailable."));
-  if (pair.counterexample === true) panel.append(element("p", "Counterexample to the expected direction."));
   const source = report?.source_pairs?.find(matches);
   if (source) {
     const control = source.control_passed == null ? "unavailable" : source.control_passed ? "passed" : "failed";

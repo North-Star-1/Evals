@@ -515,16 +515,42 @@ def supervise_inference(child, deadline, limits, *, cancelled=None, wait_for_act
     }
 
 
-def main() -> None:
+def registry_stamp():
+    path = os.environ.get("EVALS_MODEL_REGISTRY_PATH")
+    if not path:
+        return None
+    try:
+        info = os.stat(path)
+        return info.st_mtime_ns, info.st_size, info.st_ino
+    except OSError:
+        return None
+
+
+def main(*, once=False, child_target=None) -> None:
     db_path = os.environ.get("EVALS_DB_PATH", "data/evals.db")
     if db_path == ":memory:":
         raise ValueError("The separate worker requires a file-backed EVALS_DB_PATH")
+    loaded = registry_stamp()
     worker = configured_worker(db_path)
     processes = get_context("spawn")
     try:
         while True:
+            current = registry_stamp()
+            if current != loaded:
+                from backend.api.app import configured_forensics
+                try:
+                    updated = configured_forensics()
+                except (OSError, ValueError):
+                    logging.getLogger(__name__).warning("Waiting for a valid model registry")
+                    sleep(2)
+                    continue
+                previous, worker.forensics = worker.forensics, updated
+                previous.close()
+                loaded = current
             claim = worker.claim()
             if claim is None:
+                if once:
+                    raise RuntimeError("Expected a queued investigation for the configured target")
                 sleep(0.5)
                 continue
             scope, run = claim
@@ -533,7 +559,7 @@ def main() -> None:
             child = None
             reason, usage = "worker_process_failed", {}
             try:
-                child = processes.Process(target=execute_claim, args=(db_path, scope, attempt["attempt_id"]))
+                child = processes.Process(target=child_target or execute_claim, args=(db_path, scope, attempt["attempt_id"]))
                 child.start()
                 limits = run["plan"]["resource_limit"].copy()
                 if caps := run.get("_runtime_caps"):
@@ -556,8 +582,13 @@ def main() -> None:
                 worker.store.record_investigation_process(scope, attempt["attempt_id"], usage, reason=reason)
                 if child is not None:
                     child.close()
+            if once:
+                if reason is not None:
+                    raise RuntimeError(f"Worker supervision failed: {reason}")
+                return
     except KeyboardInterrupt:
-        pass
+        if once:
+            raise
     finally:
         worker.forensics.close()
         worker.store.close()

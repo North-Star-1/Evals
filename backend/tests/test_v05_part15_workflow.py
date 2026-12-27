@@ -210,9 +210,22 @@ def test_a15_browser_connects_finding_to_all_three_signed_outcomes(configured, c
         page.goto(f"{server}/app/?finding={case.finding.id}&revision=1#reference")
 
         def connect(headers):
+            switching = page.locator("#disconnect").is_visible()
+            if switching:
+                selected_run = page.locator("#reference-run-id").input_value()
+                page.locator("#disconnect").click()
             page.locator("#token").fill(headers["Authorization"].split(" ", 1)[1])
             page.get_by_role("button", name="Connect", exact=True).click()
             expect(page.locator("#notice")).to_have_text("Workspace connected.")
+            if switching:
+                page.locator("#reference-contract-id").fill(contract_id)
+                page.locator("#reference-contract-version").fill(str(contract_version))
+                click("Open contract version")
+                expect(page.locator("#reference-status")).to_contain_text("Contract version opened")
+                if selected_run and headers == case.reviewer_auth:
+                    page.locator("#reference-run-id").fill(selected_run)
+                    click("Open verification run")
+                    expect(page.locator("#reference-status")).to_contain_text("Verification opened")
 
         def click(text):
             page.get_by_role("button", name=text, exact=True).click()

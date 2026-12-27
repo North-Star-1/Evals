@@ -9,6 +9,7 @@ from uuid import UUID
 
 from pydantic import Field, model_validator
 
+from backend.core.hypothesis import classify_effect
 from backend.core.forensics import CapturePlan, TokenAlignmentError, capture_activations, validate_revision
 from backend.core.forensics_adapter import TransformerForensicsAdapter
 from backend.core.forensics_service import ForensicsService
@@ -134,7 +135,10 @@ def run_intervention_experiment(
             if checkpoint is not None:
                 selected_tokens = checkpoint.describe_selection(position, example.token_alignment.donor_token_index)
             reason = "The score target does not resolve to a usable single token."
-            execute = adapter.executor(target_token=plan.metric.target_token)
+            if isinstance(adapter, TransformerForensicsAdapter):
+                execute = adapter.executor(target_token=plan.metric.target_token, metric="next_token_probability")
+            else:
+                execute = adapter.executor(target_token=plan.metric.target_token)
             if callable(getattr(adapter, "capture", None)):
                 capture_plan = CapturePlan(
                     tenant_id=tenant_id, model_id=target.model_id, model_revision=revision, approved=True,
@@ -286,16 +290,10 @@ def _interpret(scores, plan: InterventionPlan) -> dict:
     sham_effect = sham - baseline if sham is not None and baseline is not None else None
     effect = changed - baseline if changed is not None and baseline is not None else None
     control_passed = abs(sham_effect) <= plan.absolute_tolerance if sham_effect is not None else None
-    counterexample = None
-    if effect is not None and control_passed:
-        tolerance = plan.absolute_tolerance
-        counterexample = {
-            "increase": effect <= tolerance,
-            "decrease": effect >= -tolerance,
-            "no_change": abs(effect) > tolerance,
-        }[plan.expected_direction]
+    status = classify_effect(effect, plan.expected_direction, plan.absolute_tolerance, valid=control_passed)
     return {"effect": effect, "sham_effect": sham_effect, "control_passed": control_passed,
-            "counterexample": counterexample}
+            "hypothesis_status": status,
+            "counterexample": {"supported": False, "contradicted": True}.get(status)}
 
 
 def reproduce_intervention(source: dict, rerun: dict, tolerance: float) -> dict:

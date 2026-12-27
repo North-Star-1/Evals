@@ -71,8 +71,20 @@ class CaptureResult(StrictModel):
     model_id: str
     model_revision: str
     summaries: dict[str, dict[str, float | int]]
+    activation_histograms: dict[str, list[int]] = Field(default_factory=dict)
     raw_tensors: dict[str, Any] | None = None
     retention_seconds: int
+
+
+def _activation_counts(values, low, high):
+    """Count values in equal-width intervals without preserving feature indices."""
+    if low == high:
+        return [len(values)]
+    bins = [0] * 24
+    for value in values:
+        index = int(((value - low) / (high - low)) * len(bins))
+        bins[min(index, len(bins) - 1)] += 1
+    return bins
 
 
 def capture_activations(*, plan: CapturePlan, tenant_id: UUID, capabilities: Capabilities, adapter: Any) -> CaptureResult:
@@ -96,6 +108,7 @@ def capture_activations(*, plan: CapturePlan, tenant_id: UUID, capabilities: Cap
             raise ValueError("Adapter returned unexpected activation layers")
         total = 0
         summaries = {}
+        histograms = {}
         for name, matrix in tensors.items():
             if len(matrix) != len(plan.token_indices):
                 raise ValueError("Adapter returned unexpected token selection")
@@ -106,7 +119,10 @@ def capture_activations(*, plan: CapturePlan, tenant_id: UUID, capabilities: Cap
             if not values or any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
                 raise ValueError("Invalid activation values")
             summaries[name] = {"element_count": len(values), "mean": fmean(values), "min": min(values), "max": max(values)}
+            if len(values) >= 32:
+                histograms[name] = _activation_counts(values, summaries[name]["min"], summaries[name]["max"])
         return CaptureResult(
+            activation_histograms=histograms,
             model_id=plan.model_id, model_revision=plan.model_revision, summaries=summaries,
             raw_tensors=deepcopy(tensors) if plan.retain_raw_tensors else None,
             retention_seconds=plan.retention_seconds,
@@ -151,7 +167,7 @@ def run_internal_intervention(
         if not math.isfinite(effect):
             raise ValueError("Intervention effect must be finite")
         effects.append(effect)
-        if effect <= 0:
+        if effect < 0:
             counterexamples.append(seed)
         observations.append({"seed": seed, "control": control, "intervention": changed, "effect": effect})
     return InterventionReport(

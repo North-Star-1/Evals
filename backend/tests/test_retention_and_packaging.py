@@ -82,6 +82,7 @@ def test_installed_distribution_exposes_cli_and_local_simulator(tmp_path):
     files = {str(path).replace("\\", "/") for path in command.dist.files}
     assert "backend/cli/main.py" in files
     assert "backend/core/simulator.py" in files
+    assert {"scripts/web_import.py", "scripts/private_models.py", "scripts/parity_checkpoints.json"} <= files
     executable = Path(sysconfig.get_path("scripts")) / ("evals.exe" if os.name == "nt" else "evals")
     result = subprocess.run([str(executable), "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=15)
     assert result.returncode == 0, result.stderr
@@ -92,6 +93,7 @@ def test_installed_distribution_imports_outside_checkout(tmp_path):
     result = subprocess.run(
         [sys.executable, "-I", "-c",
          "from backend.cli.main import main; from backend.core.simulator import RefundCrmSimulator, SimulatorFixture; "
+         "from scripts.web_import import parse_link; assert callable(parse_link); "
          "from uuid import uuid4; assert callable(main); "
          "assert RefundCrmSimulator(tenant_id=uuid4(), trial_id=uuid4(), "
          "fixture=SimulatorFixture(fixture_id='wheel-smoke@1', customers=[], orders=[])).snapshot().state_hash.startswith('sha256:')"],

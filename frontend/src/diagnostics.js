@@ -165,7 +165,7 @@ export function mountDiagnostics({ showError, openRun, refreshTargets, currentRu
   action("benchmark-promote", async (client) => {
     if (!selected()) throw new Error("Select a registered benchmark first.");
     const spec = await client.post(versionPath(selected()) + "/promote", {
-      reference_run_id: $("reference-run").value.trim(), reproduction_run_id: $("independent-run").value.trim(),
+      reference_run_id: $("benchmark-reference-run").value.trim(), reproduction_run_id: $("independent-run").value.trim(),
     });
     if (client !== api) return;
     detail(spec);

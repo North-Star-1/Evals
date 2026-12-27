@@ -1,3 +1,5 @@
+import { renderTrial } from "./lab.js";
+import { effectChart } from "./effect_chart.js";
 import { fillInterventionPlan, mountInterventionFields, readInterventionPlan, renderInterventionPair, reproductionRows } from "./interventions.js";
 import { mountFindings } from "./findings.js";
 import { mountDiagnostics } from "./diagnostics.js";
@@ -48,6 +50,7 @@ function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
     : `${outcome(run.outcome ?? run.status)}.${run.error ? " " + run.error : ""}`;
   const detail = document.createElement("dl");
   const internal = run.operation === "intervention";
+  evidence.dataset.controlled = internal ? "yes" : "no";
   const revisions = [run.plan.prompt_version, run.execution?.tokenizer_version ?? run.plan.tokenizer_version,
     run.execution?.adapter_version ?? run.plan.adapter_version, run.execution?.model_config_version ?? run.plan.model_config_version];
   const scoring = internal || run.diagnostic
@@ -129,7 +132,11 @@ function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
     rows.push(["Independent reproduction", "Criterion open · No comparison available"]);
   }
   for (const [label, value] of rows) detail.append(element("dt", label), element("dd", value));
-  evidence.append(detail);
+  const audit = element("details", "");
+  audit.className = "lab-drawer";
+  audit.append(element("summary", "Run details · " + run.target.model_id + " · Plan " + run.plan_version), detail);
+  if (internal) evidence.append(audit);
+  else evidence.append(detail);
   if (run.diagnostic) {
     const diagnostic = run.diagnostic;
     evidence.append(element("p", `${diagnostic.completed_cells} of ${diagnostic.planned_cells} cells completed · ${diagnostic.excluded_cells} excluded · ${diagnostic.missing_cells} missing`));
@@ -295,7 +302,11 @@ function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
       }
       table.append(row);
     }
-    evidence.append(table, selectionPanel);
+    const chart = effectChart(diagnostic.cells, run.plan.metric.units, controls, cell => {
+      showCell(cell);
+      selectionPanel.scrollIntoView({block: "nearest"});
+    });
+    evidence.append(chart, selectionPanel, table);
     const selection = window.history.state?.selectedDiagnosticCell;
     const previous = selection?.runId === run.run_id && ordered.find((cell) => cell.cell_id === selection.cellId);
     if (previous) showCell(previous);
@@ -328,7 +339,11 @@ function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
         `Repetition ${pair.repetition}`, `Seed ${pair.seed}`,
       ].filter(Boolean).join(" · ")));
       if (internal) {
-        renderInterventionPair(panel, run, pair, arms, input, element);
+        const record = element("details", "");
+        record.className = "lab-drawer";
+        record.append(element("summary","Prompts, exact scores and activation data"));
+        renderInterventionPair(record, run, pair, arms, input, element);
+        panel.append(renderTrial(run,pair,arms,input),record);
         evidence.append(panel);
         continue;
       }
@@ -363,7 +378,7 @@ function renderComparison(run, cancelDiagnostic, openEvidence, followUp) {
       }
       panel.append(columns, element("p", `Expected output ${input.expected_output}`), element("p",
         pair.effect == null ? "Effect unavailable."
-          : `Effect ${pair.effect} · ${pair.counterexample ? "Counterexample" : "Matches expected direction"}${pair.revision_drift ? " · Revision drift; interpretation inconclusive" : ""}`,
+          : `Effect ${pair.effect} · ${pair.hypothesis_status ?? (pair.counterexample ? "Counterexample" : "See saved plan")}${pair.revision_drift ? " · Revision drift; interpretation inconclusive" : ""}`,
       ));
       evidence.append(panel);
     }
@@ -543,7 +558,7 @@ export function mountInvestigations(notice, openContract) {
   });
 
   const approvedTargets = () => targets[$("investigation-operation").value] ?? [];
-  const onInvestigationPage = () => ["", "#investigations"].includes(window.location.hash);
+  const onInvestigationPage = () => ["", "#investigations", "#evidence"].includes(window.location.hash);
 
   function rememberSelection(investigationId, runId = null) {
     const state = window.history.state;
@@ -567,7 +582,12 @@ export function mountInvestigations(notice, openContract) {
     }
   }
 
-  window.addEventListener("popstate", () => restoreSelection().catch(showError));
+  window.addEventListener("popstate", event => {
+    // Hash-only section changes have no saved investigation and must preserve the draft.
+    if (event.state?.investigation || new URLSearchParams(location.search).has("finding")) {
+      restoreSelection().catch(showError);
+    }
+  });
 
   function showTargetDetails() {
     const target = approvedTargets().find((item) => item.target_id === $("investigation-target").value);
@@ -581,6 +601,7 @@ export function mountInvestigations(notice, openContract) {
     details.textContent = [
       `Revision ${target.model_revision ?? "unknown"}`,
       `Access ${outcome(target.access_mode)}`,
+      ...(target.access_mode === "gray_box" ? ["Hosted model. Running this comparison sends prompts to the provider."] : []),
       `Operations ${(target.approved_operations ?? []).join(", ")}`,
       `Signals ${(target.available_signals ?? []).join(", ") || "none"}`,
       ...unavailable,
@@ -593,9 +614,9 @@ export function mountInvestigations(notice, openContract) {
     $("investigation-question").readOnly = Boolean(selected);
     $("pilot-cohort").readOnly = Boolean(selected);
     $("compare").textContent = selected ? "Run new plan version" : "Run comparison";
-    $("compare").disabled = selected
-      ? !approvedTargets().some((item) => item.target_id === selected.target_id)
-      : !approvedTargets().length;
+    $("compare").disabled = !writable || busy || !approvedTargets().some(
+      item => !item.unavailable_reason && (!selected || item.target_id === selected.target_id)
+    );
     $("new-investigation").disabled = !api || busy;
     $("investigation-filter-fields").disabled = !api;
     $("comparison-run").disabled = busy;
@@ -610,7 +631,7 @@ export function mountInvestigations(notice, openContract) {
     $("intervention-fields").disabled = !internal;
     const target = $("investigation-target");
     const previous = target.value;
-    const models = approvedTargets();
+    const models = approvedTargets().filter(item => !item.unavailable_reason);
     target.replaceChildren(new Option(
       api ? (models.length ? "Select an approved model" : "No approved models for this experiment") : "Connect to load models", "",
     ));
@@ -632,6 +653,7 @@ export function mountInvestigations(notice, openContract) {
     fillInterventionPlan();
     $("investigation-form-title").textContent = "Start an investigation";
     $("comparison-result").hidden = true;
+    $("investigations").classList.remove("evidence-only");
     $("comparison-evidence").replaceChildren();
     findings.reset();
     diagnostics.context(null);
@@ -732,12 +754,27 @@ export function mountInvestigations(notice, openContract) {
       },
     } : null);
     diagnostics.observe(run);
-    await findings.setContext(selected, run);
+    if (!waiting(run.status)) await findings.setContext(selected, run);
     if (client !== api || request !== selection) return;
     if (!waiting(run.status)) renderRetainedEvidence(client, run, () => client === api && request === selection);
     updateControls();
     if (waiting(run.status)) {
-      timer = setTimeout(() => loadRun(client, id, runId, request, false).catch(showError), run.diagnostic ? 3000 : 1000);
+      if (run.status === "queued" && Date.now() - Date.parse(run.created_at) > 15000) {
+        $("comparison-status").textContent = "Queued. Check that the external investigation worker is running with this registry.";
+      }
+      const poll = () => loadRun(client, id, runId, request, false).catch(error => {
+        if (client !== api || request !== selection) return;
+        if (error.status === 429 && currentRun && !waiting(currentRun.status)) {
+          updateControls();
+          notice("Run complete. Related records are rate limited. Reopen the run later to refresh them.");
+          return;
+        }
+        if (error.status === 429) {
+          $("comparison-status").textContent = "Waiting for the API rate limit to reset. Polling will resume automatically.";
+          timer = setTimeout(poll, Math.max(3,Number(error.details?.retry_after_seconds) || 10) * 1000);
+        } else showError(error);
+      });
+      timer = setTimeout(poll, 3000);
     } else {
       const option = $("comparison-run").selectedOptions[0];
       option.textContent = `Plan ${run.plan_version} · ${date(run.created_at)} · ${outcome(run.outcome ?? run.status)}`;
@@ -773,6 +810,7 @@ export function mountInvestigations(notice, openContract) {
     write(async (client) => {
       const request = selection;
       const plan = readPlan();
+      notice("Saving the plan and queueing the comparison…");
       const investigation = { target_id: $("investigation-target").value, question: $("investigation-question").value };
       if ($("pilot-cohort").value) investigation.pilot_cohort = $("pilot-cohort").value;
       const target = approvedTargets().find((item) => item.target_id === investigation.target_id);
@@ -798,6 +836,10 @@ export function mountInvestigations(notice, openContract) {
       });
       if (client !== api || request !== selection) return;
       await openInvestigation(client, record.id, run.run_id);
+      if (client === api) {
+        notice("Run saved. Review its status and evidence below.");
+        $("comparison-result").scrollIntoView({block:"start"});
+      }
       await loadHistory(client);
     });
   });
@@ -813,8 +855,11 @@ export function mountInvestigations(notice, openContract) {
     });
   });
   $("new-investigation").addEventListener("click", () => {
+    if (location.hash === "#evidence") location.hash = "investigations";
     if (selected) rememberSelection(null);
     resetSelection();
+    $("investigation-target").focus();
+    notice("New investigation. Select a model and enter a question.");
   });
   $("investigation-operation").addEventListener("change", () => {
     fillTargets();
@@ -841,7 +886,11 @@ export function mountInvestigations(notice, openContract) {
     const run = await client.post(`/investigations/${id}/runs`, {
       plan_version: currentRun.plan_version, source_run_id: currentRun.run_id,
     }, { idempotencyKey: rerunRequest });
-    if (client === api && request === selection) await openInvestigation(client, id, run.run_id);
+    if (client === api && request === selection) {
+      await openInvestigation(client, id, run.run_id);
+      notice("Linked rerun saved. Check its status below.");
+      $("comparison-result").scrollIntoView({block:"start"});
+    }
   }));
 
   function disconnect() {
@@ -858,6 +907,16 @@ export function mountInvestigations(notice, openContract) {
   }
 
   return {
+    async refreshTargets(client) {
+      const [behavioral, intervention] = await Promise.all([
+        client.get("/forensics/targets?operation=behavioral"),
+        client.get("/forensics/targets?operation=intervention"),
+      ]);
+      if (client !== api) return;
+      targets = {behavioral, intervention};
+      fillTargets();
+      updateControls();
+    },
     openRun: (investigationId, runId) => openInvestigation(api, investigationId, runId),
     async connect(client, role, tenantId, actorId) {
       disconnect();
@@ -869,7 +928,7 @@ export function mountInvestigations(notice, openContract) {
       const [behavioral, intervention] = await Promise.all([
         client.get("/forensics/targets?operation=behavioral"),
         client.get("/forensics/targets?operation=intervention"),
-        loadHistory(client),
+        loadHistory(client).catch(error => { if (api === client) showError(error); }),
       ]);
       if (client !== api) return;
       targets = { behavioral, intervention };

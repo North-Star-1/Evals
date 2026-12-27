@@ -2,6 +2,10 @@
 
 EVALS helps developers investigate model behavior and verify checkpoint changes. Run controlled experiments, compare a candidate against a pinned reference, and inspect the evidence behind a release decision.
 
+## Local workspace
+
+Double-click **Start EVALS.cmd** for local access without pasting a workspace token. Choose **Models** to import a checkpoint from Hugging Face or GitHub Releases. This mode trusts users on this computer. Keep the loopback port private. Follow [the Windows setup and model import guide](docs/v0.5/local-workspace.md) for the Graphite Lab website, workspace, API, external worker and private model setup. For the current scope and qualification limits see [the v0.5 capability review](docs/v0.5/capability-review.md).
+
 ## Quick start
 
 Use Python 3.10 or later. From the repository root, create an environment and install the CLI, API, and test dependencies. These commands use PowerShell.
@@ -24,6 +28,8 @@ python -m uvicorn backend.api.app:get_app --factory --host 127.0.0.1 --port 8000
 ```
 
 Open [the local app](http://127.0.0.1:8000/app/) and connect with an authorized token. In Investigations, select an approved model and compare a baseline prompt with a changed prompt. Open the saved run to inspect its evidence or rerun the frozen plan.
+
+The local launcher uses the review registry. See the [validation lab](docs/v0.5/validation.md) for offline adapter and worker checks.
 
 ## Architecture
 

@@ -89,11 +89,14 @@ def test_each_seed_uses_the_frozen_control_and_selection(open_workspace, interna
 
 
 @pytest.mark.parametrize(("direction", "delta", "outcome", "counterexample"), [
-    ("increase", 0.125, "null_effect", True),
-    ("decrease", -0.125, "null_effect", True),
+    ("increase", 0.125, "null_effect", None),
+    ("decrease", -0.125, "null_effect", None),
     ("no_change", -0.125, "null_effect", False),
     ("no_change", 0.25, "measured_effect", True),
     ("increase", -0.25, "measured_effect", True),
+    ("increase", 0, "null_effect", None),
+    ("decrease", 0.25, "measured_effect", True),
+    ("increase", 0.25, "measured_effect", False),
 ])
 def test_tolerance_boundary_and_counterexamples(
     open_workspace, internal_plan, direction, delta, outcome, counterexample,
@@ -116,6 +119,7 @@ def test_tolerance_boundary_and_counterexamples(
     assert pair["sham_effect"] == 0.125
     assert pair["effect"] == delta
     assert pair["counterexample"] is counterexample
+    assert pair["hypothesis_status"] == {None: "inconclusive", False: "supported", True: "contradicted"}[counterexample]
     assert run["outcome"] == outcome
 
 

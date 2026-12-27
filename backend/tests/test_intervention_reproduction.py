@@ -92,7 +92,8 @@ def test_one_held_out_arm_controls_reproduction(open_workspace, internal_plan, c
     assert pair["control_passed"] is True
     assert pair["sham_effect"] == 0
     assert pair["effect"] == change
-    assert pair["counterexample"] is (None if change is None else True)
+    assert pair["counterexample"] is (True if change == -1 / 64 else None)
+    assert pair["hypothesis_status"] == {None: "invalid", 1 / 128: "inconclusive", -1 / 64: "contradicted"}[change]
 
 
 def test_identical_failed_controls_keep_criterion_open(open_workspace, internal_plan):

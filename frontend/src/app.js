@@ -1,3 +1,7 @@
+import {mountValidation} from './validation.js';
+import {mountModels} from "./models.js";
+import {localClient} from "./session.js";
+import {mountWorkflow} from "./workflow.js";
 import { validateProjectSetup, parseContractDocument, validateContractSpec, diffContracts,
   canApproveContract, campaignView, createApiClient } from "./core.js";
 import { failureExplorerView, reproduceCommand, releaseReportView } from "./reports.js";
@@ -8,6 +12,7 @@ import { mountInvestigations } from "./investigations.js";
 import { mountReferenceWorkflow } from "./reference.js";
 import { mountDriftDashboard } from "./drift.js";
 import "./visuals.js";
+import { mountLab } from "./lab.js";
 
 const $ = (id) => document.getElementById(id);
 let api, role, projects = [], contracts = [], loadedContract = null, originalSpec = null;
@@ -22,6 +27,7 @@ const toSpec = (contract) => Object.fromEntries(specKeys.map((key) => [key, cont
 function notice(message, error = false) {
   $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
+  if (error) $("notice").scrollIntoView({block:"nearest"});
 }
 const investigations = mountInvestigations(notice, async (draft) => {
   const client = api;
@@ -37,25 +43,36 @@ const assuranceSections = new Set(["#projects", "#contracts", "#campaigns", "#ex
 const referenceWorkflow = mountReferenceWorkflow();
 const driftDashboard = mountDriftDashboard();
 
+$("guide").onclick = () => $("help").showModal();
+const validation = mountValidation();
+const lab = mountLab(() => forensicsTargets);
 function showWorkspace() {
   const hash = window.location.hash;
+  const validating = hash === "#validation";
+  validation.route(validating);
+  const test = hash === "#hypothesis";
+  const results = hash === "#evidence" && !$("comparison-result").hidden;
+  lab.route(test, results);
+  $("workflow").hidden = $("step-hint").hidden = !["","#investigations","#forensics","#hypothesis","#evidence"].includes(hash);
   const assurance = assuranceSections.has(hash);
   const forensics = hash === "#forensics";
   const reference = hash === "#reference";
   const drift = hash === "#drift";
-  $("investigations").hidden = assurance || forensics || reference || drift;
+  $("investigations").hidden = validating || test || assurance || forensics || reference || drift;
   $("assurance-workspace").hidden = !assurance;
   $("forensics").hidden = !forensics;
   $("reference-workspace").hidden = !reference;
   $("drift-workspace").hidden = !drift;
-  $("workspace-title").textContent = drift ? "Drift dashboard" : reference ? "Reference verification"
-    : assurance ? "Deployment assurance" : forensics ? "Model forensics" : "Investigations";
+  $("workspace-title").textContent = validating ? "Validation lab" : test ? "Test hypothesis" : results ? "Visualize evidence" : drift ? "Drift dashboard" : reference ? "Reference verification"
+    : assurance ? "Deployment assurance" : forensics ? "Inspect activations" : "Investigations";
+  document.title = "EVALS · " + $("workspace-title").textContent;
+  $("new-investigation").hidden = $("investigations").hidden;
   for (const link of document.querySelectorAll("aside nav a")) {
-    const current = (assurance && link.hash === "#projects")
-      || (forensics && link.hash === "#forensics")
+    const current = (validating && link.hash === "#validation") || (assurance && link.hash === "#projects")
+      || ((test || forensics) && link.hash === "#forensics")
       || (reference && link.hash === "#reference")
       || (drift && link.hash === "#drift")
-      || (!assurance && !forensics && !reference && !drift && link.hash === "#investigations");
+      || (!validating && !test && !assurance && !forensics && !reference && !drift && link.hash === "#investigations");
     if (current) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -76,15 +93,21 @@ function requireProject() {
 function action(id, event, callback) {
   $(id).addEventListener(event, async (e) => {
     e.preventDefault();
-    if (!api && id !== "connection") return notice("Connect with an access token first.", true);
+    if (!api && id !== "connection") return notice("Connect to the workspace first.", true);
     const button = e.submitter ?? (e.currentTarget instanceof HTMLButtonElement ? e.currentTarget : null);
-    if (button) button.disabled = true;
+    if (button) {
+      button.disabled = true;
+      button.setAttribute("aria-busy","true");
+    }
     try { await callback(e); }
     catch (error) {
       notice(error.message + (error.details ? "\n" + JSON.stringify(error.details) : ""), true);
       if (error.status === 401) stopMonitoring();
     } finally {
-      if (button) button.disabled = false;
+      if (button) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
       updateContractActions();
     }
   });
@@ -103,13 +126,23 @@ function displayProject() {
     : "No project selected.";
   renderContracts();
 }
-async function refresh() {
-  const selected = $("project-list").value;
-  [projects, contracts, forensicsTargets] = await Promise.all([api.get("/projects"), api.get("/contracts"), api.get("/forensics/targets")]);
+async function refreshModels(client) {
+  const incoming = await client.get("/forensics/targets");
+  if (api !== client) return;
+  const previous = $("forensics-target").value;
+  forensicsTargets = incoming;
   $("forensics-target").replaceChildren();
   option($("forensics-target"), "", forensicsTargets.length ? "Select an approved target" : "No approved targets configured");
   for (const target of forensicsTargets) option($("forensics-target"), target.target_id, target.model_id + " · " + target.model_revision);
+  $("forensics-target").value = incoming.some(item => item.target_id === previous) ? previous : "";
   resetForensicsCapabilities();
+}
+async function refresh() {
+  const client = api;
+  const selected = $("project-list").value;
+  const next = await Promise.all([client.get("/projects"), client.get("/contracts")]);
+  if (api !== client) return;
+  [projects, contracts] = next;
   $("project-list").replaceChildren();
   option($("project-list"), "", projects.length ? "Select a project" : "Create your first project");
   for (const project of projects) option($("project-list"), project.id, project.name);
@@ -169,20 +202,58 @@ function updateContractActions() {
   $("approve").disabled = changed || !canApproveContract({ role, status: loadedContract?.status });
 }
 
-action("connection", "submit", async () => {
-  stopMonitoring();
-  const client = createApiClient({ token: $("token").value });
+let connectionAttempt = 0;
+async function signIn(client, local, attempt) {
+  notice("Loading models and investigation history…");
   const session = await client.get("/session");
+  if (attempt !== connectionAttempt) return;
+  stopMonitoring();
   api = client;
+  validation.session(local ? client : null);
   role = session.role;
   tenantId = session.tenant_id;
-  $("session").textContent = role + " · tenant " + session.tenant_id;
-  await Promise.all([investigations.connect(client, role, session.tenant_id, session.actor_id), refresh()]);
+  $("workspace-credentials").hidden = $("connect").hidden = $("token").disabled = true;
+  $("disconnect").hidden = false;
+  $("disconnect").textContent = local ? "Use a workspace token" : "Disconnect";
+  $("token").value = "";
+  $("session").textContent = local ? "Local workspace · Developer" : role + " · tenant " + session.tenant_id;
   referenceWorkflow.connect(client, session);
   driftDashboard.connect(client);
-  notice("Workspace connected.");
+  models.session(session.can_import);
+  const loaded = await Promise.allSettled([
+    investigations.connect(client,role,session.tenant_id,session.actor_id),
+    refreshModels(client), refresh()
+  ]);
+  if (api !== client) return;
+  const failures = loaded.flatMap((item,i) => item.status === "rejected"
+    ? [["Investigations","Models","Projects"][i] + ": " + item.reason.message] : []);
+  if (failures.length) {
+    notice("Some data could not load. " + failures.join(" · ") + " Reload to retry.",true);
+    return;
+  }
+  notice(local ? "Local developer workspace connected." : "Workspace connected.");
+  workflow.ready();
+  if (location.hash === "#evidence") showWorkspace();
+  const url = new URL(location.href);
+  if (url.searchParams.get("models") === "1") {
+    models.open();
+    url.searchParams.delete("models");
+    history.replaceState(history.state,"",url.pathname + url.search + url.hash);
+  }
+}
+action("connection", "submit", async () => {
+  const token = $("token").value.trim().replace(/^Bearer +/i,"");
+  if (!token) throw new Error("Paste a workspace token.");
+  await signIn(createApiClient({token}), false, ++connectionAttempt);
 });
 $("disconnect").addEventListener("click", () => {
+
+  connectionAttempt++;
+  $("disconnect").hidden = true;
+  $("workspace-credentials").hidden = $("connect").hidden = $("token").disabled = false;
+  models.session(false);
+  clearTimeout(jobTimer);
+  validation.session(null);
   stopMonitoring(); api = null; role = null; projects = []; contracts = [];
   investigations.disconnect();
   referenceWorkflow.disconnect();
@@ -194,18 +265,18 @@ $("disconnect").addEventListener("click", () => {
   $("explorer-result").hidden = true; $("report-result").hidden = true;
   $("trial-list").replaceChildren();
   tenantId = null; forensicsTargets = []; resetForensicsCapabilities();
+  $("forensics-target").replaceChildren();
+  $("model-inventory").replaceChildren();
+  workflow.reset();
   $("forensics-result").textContent = "Disconnected.";
+  for (const id of ["forensics-intervention-form","forensics-capture-form","forensics-sweep-form","forensics-result-form"]) $(id).reset();
+  renderExplorerWorkspace(document, {});
   if (traceDownloadUrl) URL.revokeObjectURL(traceDownloadUrl);
 });
 action("refresh", "click", refresh);
 $("project-list").addEventListener("change", displayProject);
 $("contract-list").addEventListener("change", loadContract);
 $("contract-source").addEventListener("input", updateContractActions);
-$("refund-sample").addEventListener("click", () => {
-  $("credentials").value = "test/refund-credentials";
-  $("fixtures").value = JSON.stringify({ "refund-simulator": "1" });
-  $("tools").value = "refund.lookup_order";
-});
 $("format").addEventListener("change", updateContractActions);
 action("project-form", "submit", async () => {
   const setup = { name: $("project-name").value, adapter: $("adapter").value,
@@ -452,9 +523,14 @@ function resetForensicsCapabilities() {
 $("forensics-target").addEventListener("change", resetForensicsCapabilities);
 $("forensics-mode").addEventListener("change", resetForensicsCapabilities);
 action("forensics-capabilities-form", "submit", async () => {
-  const capabilities = await api.post("/forensics/capabilities", {
+  const client = api;
+  const selected = $("forensics-target").value;
+  const mode = $("forensics-mode").value;
+  $("forensics-status").textContent = "Checking model access…";
+  const capabilities = await client.post("/forensics/capabilities", {
     target_id: $("forensics-target").value, mode: $("forensics-mode").value,
   });
+  if (client !== api || selected !== $("forensics-target").value || mode !== $("forensics-mode").value) return;
   forensicsCapability = capabilities;
   const view = forensicsWorkspaceView({ capabilities, capture: null, intervention: null });
   $("forensics-capabilities").textContent = readable(capabilities);
@@ -480,13 +556,13 @@ function integerList(id) {
   if (parts.some((value) => !/^\d+$/.test(value))) throw new Error("Enter comma-separated nonnegative integers");
   return parts.map(Number);
 }
-async function submitForensics(kind) {
+async function submitCapture() {
   if (!forensicsCapability) throw new Error("Check target capabilities first");
   const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
   if (!target) throw new Error("Select a configured target");
   const layers = integerList("forensics-layers"), positions = integerList("forensics-tokens");
   const request = {
-    target_id: target.target_id, mode: $("forensics-mode").value, kind,
+    target_id: target.target_id, mode: $("forensics-mode").value, kind:"capture",
     prompt: $("forensics-prompt").value,
     plan: {
       tenant_id: tenantId, model_id: target.model_id, model_revision: target.model_revision,
@@ -497,62 +573,114 @@ async function submitForensics(kind) {
       retention_seconds: Number($("forensics-retention").value),
     },
   };
-  if (kind === "intervention") Object.assign(request, {
-    intervention: { kind: $("forensics-kind").value, layer: layers[0], token_index: positions[0] },
-    seeds: integerList("forensics-seeds"), target_token: $("forensics-score-token").value,
-    patch_prompt: $("forensics-donor").value || null,
-  });
-  const result = await api.post("/forensics/jobs", request);
+  if (!$("forensics-capture-form").reportValidity()) return;
+  const client = api;
+  const result = await client.post("/forensics/jobs", request);
+  if (client !== api || target.target_id !== $("forensics-target").value) return;
   $("forensics-job").value = result.job_id;
-  $("forensics-status").textContent = "Job queued in the forensics pool. Refresh result to inspect completion.";
+  $("forensics-status").textContent = "Job queued. The result will refresh automatically.";
+  $("forensics-result").closest("details").open = true;
   $("forensics-result").textContent = "Queued " + result.job_id;
+  $("forensics-result").scrollIntoView({block:"nearest"});
+  scheduleJob(result.job_id);
 }
 async function queueExplorerDiagnostic(question, plan) {
   if (!forensicsCapability) throw new Error("Check target capabilities first");
   const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
   if (!target) throw new Error("Select a configured target");
   const client = api;
+  if (!$("forensics-capture-form").reportValidity()) return;
+  if ((plan.selection ?? plan.intervention).kind === "patch" && !$("forensics-donor").value.trim()) {
+    throw new Error("Add a donor prompt for patching or select ablation.");
+  }
   const investigation = await client.post("/investigations", { target_id: target.target_id, question });
+  if (client !== api) return;
   const path = `/investigations/${investigation.id}`;
   const saved = await client.post(`${path}/plans`, plan);
+  if (client !== api) return;
   const run = await client.post(`${path}/runs`, { plan_version: saved.version });
   if (client !== api) return;
-  $("forensics-status").textContent = "Diagnostic queued.";
-  location.hash = "investigations";
-  await investigations.openRun(investigation.id, run.run_id);
+  $("forensics-status").textContent = "Experiment queued.";
+  notice("Experiment saved. Follow its status under Investigations.");
+  location.hash = "evidence";
+  try { await investigations.openRun(investigation.id, run.run_id); }
+  finally { if (location.hash === "#evidence") showWorkspace(); }
 }
 
 action("forensics-capture-form", "submit", () => {
-  if ($("forensics-raw").checked || !$("forensics-score-token").value) return submitForensics("capture");
+  if ($("forensics-raw").checked || !$("inspect-score").value) return submitCapture();
   const positions = integerList("forensics-tokens");
-  const donor = $("forensics-donor").value || null;
-  const donorPositions = $("forensics-donor-tokens").value ? integerList("forensics-donor-tokens") : [];
-  if (donorPositions.length && donorPositions.length !== positions.length) {
-    throw new Error("Provide one donor token position per selected recipient token, or leave the mapping empty.");
+  const donor = $("inspect-donor").value || null;
+  const mapping = $("inspect-donor-tokens").value.trim() ? integerList("inspect-donor-tokens") : [];
+  if (mapping.length && (!donor || mapping.length !== positions.length)) {
+    throw new Error("Enter a donor prompt and one donor position per recipient position.");
   }
   return queueExplorerDiagnostic("Inspect the selected layers and token positions", {
     operation: "diagnostic", protocol_version: "diagnostic-v2", mode: "inspection",
     input_set_version: "explorer-prompt-v1", expected_direction: "no_change",
     inputs: [{ id: "prompt", group_id: "prompt", prompt: $("forensics-prompt").value, donor_prompt: donor }],
     selection: { kind: "inspect", layers: integerList("forensics-layers"), positions,
-      components: ["residual", "attn", "mlp"], donor_positions: Object.fromEntries(donorPositions.map((item, i) => [positions[i], item])) },
-    metric: { name: "next_token_probability", units: "probability", target_token: $("forensics-score-token").value },
+      components: ["residual", "attn", "mlp"], donor_positions: Object.fromEntries(mapping.map((item, i) => [positions[i], item])) },
+    metric: { name: "next_token_probability", units: "probability", target_token: $("inspect-score").value },
     repetitions: 1, seeds: [0],
     resource_limit: { max_runtime_seconds: $("forensics-runtime").valueAsNumber,
       max_activation_elements: $("forensics-elements").valueAsNumber },
   });
 });
-action("forensics-intervention-form", "submit", () => submitForensics("intervention"));
+action("forensics-intervention-form", "submit", () => {
+  if (!$("forensics-score-token").value.trim()) throw new Error("Enter the token you want to score.");
+  const layers = integerList("forensics-layers");
+  const positions = integerList("forensics-tokens");
+  const kind = $("forensics-kind").value;
+  const seeds = integerList("forensics-seeds");
+  if (layers.length !== 1 || positions.length !== 1) throw new Error("Choose one layer and position for a controlled test, or use Run causal sweep.");
+  const input = {
+    id: "prompt", group: "repeatability", prompt: $("forensics-prompt").value,
+    token_alignment: {rule:"explicit_token_indices", recipient_token_index:positions[0]}
+  };
+  if (kind === "patch") {
+    const donors = integerList("forensics-donor-tokens");
+    if (donors.length !== 1) throw new Error("Provide one aligned donor position.");
+    input.donor_prompt = $("forensics-donor").value;
+    input.token_alignment.donor_token_index = donors[0];
+  }
+  return queueExplorerDiagnostic("Does the selected intervention change the next-token score?", {
+    operation:"intervention", input_set_version:crypto.randomUUID(), expected_direction:$("forensics-sweep-direction").value,
+    inputs:[input], repetitions:seeds.length, seeds,
+    intervention:{kind, layer:layers[0]}, absolute_tolerance:0.001,
+    metric:{name:"next_token_probability", units:"probability", target_token:$("forensics-score-token").value},
+    retain_raw_tensors:$("forensics-raw").checked,
+    resource_limit:{max_runtime_seconds:$("forensics-runtime").valueAsNumber,
+                    max_activation_elements:$("forensics-elements").valueAsNumber}
+  });
+});
+let jobTimer;
+function scheduleJob(id) {
+  const client = api;
+  clearTimeout(jobTimer);
+  jobTimer = setTimeout(() => {
+    if (api === client && $("forensics-job").value === id && !$("forensics-export").checked) {
+      $("forensics-result-form").requestSubmit();
+    }
+  }, 3500);
+}
 action("forensics-result-form", "submit", async () => {
+  clearTimeout(jobTimer);
+  const client = api;
+  const jobId = $("forensics-job").value;
   $("forensics-result").textContent = "Loading result…";
   const query = $("forensics-export").checked ? "?include_raw=true" : "";
   $("forensics-export").checked = false;
   const data = await api.get("/forensics/jobs/" + encodeURIComponent($("forensics-job").value.trim()) + query);
+  if (api !== client || jobId !== $("forensics-job").value) return;
+  if (["queued","running"].includes(data.status)) scheduleJob(jobId);
   const view = forensicsWorkspaceView(data);
+  $("forensics-result").closest("details").open = !data.capture?.summaries;
   $("forensics-status").textContent = data.status + (data.error ? " · " + data.error : "");
   $("forensics-result").textContent = readable({
     ...view, execution: data.execution, stop_reason: data.stop_reason,
     expires_at: data.expires_at, raw_omission_reason: data.raw_omission_reason,
+    activation_histograms: data.capture?.activation_histograms,
     raw_tensors: data.capture?.raw_tensors ?? null,
   });
   const target = forensicsTargets.find((item) => item.target_id === $("forensics-target").value);
@@ -605,3 +733,47 @@ action("forensics-sweep-form", "submit", async () => {
       max_activation_elements: $("forensics-elements").valueAsNumber },
   });
 });
+
+const experiment = new URLSearchParams(location.search).get("experiment");
+const guidance = {
+  inspect: "Enter a prompt, layer indices and token positions. Choose Capture activation summaries to inspect the selected sites.",
+  patch: "Enter a recipient prompt and donor prompt. Align token positions, choose a score and run the causal sweep.",
+  ablate: "Enter your prompt and token positions. Select the layers and score to test, then run the causal sweep."
+};
+if (location.hash === "#forensics" && Object.hasOwn(guidance, experiment)) {
+  $("forensics-mode").value = "white_box";
+  if (experiment !== "inspect") $("forensics-kind").value = experiment;
+  $("experiment-draft").textContent = "Select an approved model. " + guidance[experiment];
+  $("experiment-draft").hidden = false;
+  history.replaceState(history.state, "", location.pathname + (experiment === "inspect" ? "#forensics" : "#hypothesis"));
+  showWorkspace();
+}
+
+const models = mountModels({
+  client: () => api, targets: () => forensicsTargets, notice,
+  reload: client => Promise.all([refreshModels(client), investigations.refreshTargets(client)]),
+  choose: (target,mode) => workflow.choose(target, mode)
+});
+const workflow = mountWorkflow({models, targets: () => forensicsTargets, notice, experiment});
+document.addEventListener("invalid", event => {
+  const field = event.target;
+  if (!field.closest("dialog")) {
+    const details = field.closest("details");
+    if (details) details.open = true;
+    notice((field.labels?.[0]?.textContent?.trim() || "Required field") + " · " + field.validationMessage,true);
+  }
+},true);
+async function initialize() {
+  const attempt = ++connectionAttempt;
+  try {
+    const client = await localClient();
+    if (attempt !== connectionAttempt) return;
+    if (client) await signIn(client,true,attempt);
+    else notice("Connect with a workspace token to load your models.");
+  } catch (error) {
+    if (attempt === connectionAttempt) notice("Connection failed. " + error.message,true);
+  } finally {
+    $("connection").hidden = false;
+  }
+}
+initialize();

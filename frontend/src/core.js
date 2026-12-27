@@ -65,12 +65,14 @@ export function createApiClient({ baseUrl = "", token, fetch: fetcher = globalTh
     if (method === "POST") headers["Idempotency-Key"] = idempotencyKey ?? crypto.randomUUID();
     const response = await fetcher(baseUrl.replace(/\/$/, "") + path, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
-      cache: "no-store",
+      cache: "no-store", redirect: "error",
     });
     if (response.ok && download) return response.blob();
-    const data = await response.json();
+    let data;
+    try { data = await response.json(); }
+    catch { throw new Error("Unexpected response from the EVALS API (" + response.status + "). Check the API address."); }
     if (!response.ok) {
-      const error = new Error(data.message ?? "Request failed");
+      const error = new Error(data.message ?? (typeof data.detail === "string" ? data.detail : "Request failed (" + response.status + ")"));
       error.details = data.details;
       error.status = response.status;
       throw error;

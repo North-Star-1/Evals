@@ -267,7 +267,7 @@ def test_section_08_new_viewer_reopens_paired_evidence(browser_server, playwrigh
             ])
             playwright_api.expect(complete.get_by_text(f"Score 1 · Revision {REVISION} (matched)")).to_be_visible()
             playwright_api.expect(complete.get_by_text(f"Score 0 · Revision {REVISION} (matched)")).to_be_visible()
-            playwright_api.expect(complete.get_by_text("Effect -1 · Counterexample")).to_be_visible()
+            playwright_api.expect(complete.get_by_text("Effect -1 · contradicted")).to_be_visible()
 
             incomplete = panels.filter(has_text="Repetition 2 · Seed 11")
             playwright_api.expect(incomplete.locator(".comparison-columns pre")).to_have_text([
