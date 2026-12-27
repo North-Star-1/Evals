@@ -1,0 +1,357 @@
+{
+  "scope": "neutrino-reciprocal-development.v1",
+  "role": "candidate",
+  "freeze_digest": "sha256:9f5985dc8f493bb2eaf0409425bac8bdb505108657bf0f1b34cc5f9702753ad8",
+  "execution_id": "136898a3-93c5-40ea-a681-7865f1be2dd1",
+  "artifact_digest": "sha256:357a8f51de4e0f89a9022dd2def3b298059e0bc78b4d586735dc13406d9f3162",
+  "runtime_fingerprint": "sha256:2ff72a66f76ddc78951ad6721b5a76dcc87a252a70f02606c0574e5278af860d",
+  "runtime": {
+    "device": "cuda",
+    "dtype": "bfloat16",
+    "adapter_version": "transformer-forensics-3",
+    "dependencies": {
+      "torch": "2.6.0+cu124",
+      "transformers": "5.12.1",
+      "tokenizers": "0.22.2",
+      "safetensors": "0.8.0"
+    },
+    "architecture": {
+      "family": "qwen3",
+      "hidden_size": 4096,
+      "context_length": 40960,
+      "layers": 36,
+      "attention_heads": 32,
+      "vocab_size": 151936
+    },
+    "caps": {
+      "max_forward_passes": 2048,
+      "max_activation_elements": 1000000,
+      "max_memory_mb": 8192
+    },
+    "inference_settings": {
+      "attention": "eager",
+      "use_cache": false,
+      "training": false
+    },
+    "runtime": {
+      "loader_version": "0.2.22",
+      "loader_files": {
+        "__init__.py": "9f4ca0bd710ba7d033a487fb8bb47e0448b3f1164fcca31ccd533bffc2f3455e",
+        "modules.py": "bd5d528ebdc84a3149f543fc0cd1ed9af3c6f9ff770a6ac15d8da0d8489e8e36"
+      },
+      "cuda": "12.4",
+      "device_name": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "device_memory_bytes": 8585216000,
+      "compute_capability": [
+        8,
+        9
+      ]
+    },
+    "checkpoint_format": "trtc-v4",
+    "weights_file": "neutrino-8b_v4.bin",
+    "fingerprint": "sha256:2ff72a66f76ddc78951ad6721b5a76dcc87a252a70f02606c0574e5278af860d"
+  },
+  "heldout_scored": false,
+  "rows": [
+    {
+      "input_id": "bulgaria-monaco-0",
+      "scores": {
+        "clean": 8.625,
+        "changed": -16.625,
+        "patched": -14.0625,
+        "clean_sham": 8.625,
+        "changed_sham": -16.625,
+        "matched_control": -16.546875,
+        "reverse": 5.5625,
+        "half_strength": -16.046875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "bulgaria-monaco-1",
+      "scores": {
+        "clean": 16.625,
+        "changed": -8.625,
+        "patched": -5.5625,
+        "clean_sham": 16.625,
+        "changed_sham": -8.625,
+        "matched_control": -1.5625,
+        "reverse": 14.0625,
+        "half_strength": -7.625
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "chile-luxembourg-0",
+      "scores": {
+        "clean": 10.5,
+        "changed": -15.875,
+        "patched": -15.53125,
+        "clean_sham": 10.5,
+        "changed_sham": -15.875,
+        "matched_control": -15.8125,
+        "reverse": 9.21875,
+        "half_strength": -16.0
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "chile-luxembourg-1",
+      "scores": {
+        "clean": 15.875,
+        "changed": -10.5,
+        "patched": -9.21875,
+        "clean_sham": 15.875,
+        "changed_sham": -10.5,
+        "matched_control": -9.9375,
+        "reverse": 15.53125,
+        "half_strength": -10.09375
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "peru-jamaica-0",
+      "scores": {
+        "clean": 10.625,
+        "changed": -14.28125,
+        "patched": -13.4375,
+        "clean_sham": 10.625,
+        "changed_sham": -14.28125,
+        "matched_control": -14.40625,
+        "reverse": 7.5,
+        "half_strength": -14.09375
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "peru-jamaica-1",
+      "scores": {
+        "clean": 14.28125,
+        "changed": -10.625,
+        "patched": -7.5,
+        "clean_sham": 14.28125,
+        "changed_sham": -10.625,
+        "matched_control": -9.0,
+        "reverse": 13.4375,
+        "half_strength": -9.875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "tunisia-philippines-0",
+      "scores": {
+        "clean": 17.234375,
+        "changed": -12.09375,
+        "patched": -11.5,
+        "clean_sham": 17.234375,
+        "changed_sham": -12.09375,
+        "matched_control": -11.21875,
+        "reverse": 16.359375,
+        "half_strength": -12.25
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "tunisia-philippines-1",
+      "scores": {
+        "clean": 12.09375,
+        "changed": -17.234375,
+        "patched": -16.359375,
+        "clean_sham": 12.09375,
+        "changed_sham": -17.234375,
+        "matched_control": -17.1015625,
+        "reverse": 11.5,
+        "half_strength": -17.0390625
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "hungary-netherlands-0",
+      "scores": {
+        "clean": 9.875,
+        "changed": -10.90625,
+        "patched": -10.5,
+        "clean_sham": 9.875,
+        "changed_sham": -10.90625,
+        "matched_control": -11.125,
+        "reverse": -1.875,
+        "half_strength": -10.8125
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "hungary-netherlands-1",
+      "scores": {
+        "clean": 10.90625,
+        "changed": -9.875,
+        "patched": 1.875,
+        "clean_sham": 10.90625,
+        "changed_sham": -9.875,
+        "matched_control": -2.375,
+        "reverse": 10.5,
+        "half_strength": -6.6875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "ireland-singapore-0",
+      "scores": {
+        "clean": 10.46875,
+        "changed": -11.21875,
+        "patched": -10.9375,
+        "clean_sham": 10.46875,
+        "changed_sham": -11.21875,
+        "matched_control": -11.71875,
+        "reverse": 10.15625,
+        "half_strength": -11.1875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "ireland-singapore-1",
+      "scores": {
+        "clean": 11.21875,
+        "changed": -10.46875,
+        "patched": -10.15625,
+        "clean_sham": 11.21875,
+        "changed_sham": -10.46875,
+        "matched_control": -10.21875,
+        "reverse": 10.9375,
+        "half_strength": -10.375
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "finland-switzerland-0",
+      "scores": {
+        "clean": 11.0,
+        "changed": -10.6875,
+        "patched": -10.8125,
+        "clean_sham": 11.0,
+        "changed_sham": -10.6875,
+        "matched_control": -10.6875,
+        "reverse": 10.75,
+        "half_strength": -10.6875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "finland-switzerland-1",
+      "scores": {
+        "clean": 10.6875,
+        "changed": -11.0,
+        "patched": -10.75,
+        "clean_sham": 10.6875,
+        "changed_sham": -11.0,
+        "matched_control": -11.1875,
+        "reverse": 10.8125,
+        "half_strength": -10.9375
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "greece-austria-0",
+      "scores": {
+        "clean": 8.6875,
+        "changed": -13.0,
+        "patched": -11.6875,
+        "clean_sham": 8.6875,
+        "changed_sham": -13.0,
+        "matched_control": -12.75,
+        "reverse": 3.0,
+        "half_strength": -12.6875
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "greece-austria-1",
+      "scores": {
+        "clean": 13.0,
+        "changed": -8.6875,
+        "patched": -3.0,
+        "clean_sham": 13.0,
+        "changed_sham": -8.6875,
+        "matched_control": -8.375,
+        "reverse": 11.6875,
+        "half_strength": -8.125
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "australia-norway-0",
+      "scores": {
+        "clean": 13.9375,
+        "changed": -12.0,
+        "patched": -12.0,
+        "clean_sham": 13.9375,
+        "changed_sham": -12.0,
+        "matched_control": -12.375,
+        "reverse": 12.96875,
+        "half_strength": -12.03125
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "australia-norway-1",
+      "scores": {
+        "clean": 12.0,
+        "changed": -13.9375,
+        "patched": -12.96875,
+        "clean_sham": 12.0,
+        "changed_sham": -13.9375,
+        "matched_control": -14.15625,
+        "reverse": 12.0,
+        "half_strength": -13.65625
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "turkey-italy-0",
+      "scores": {
+        "clean": 12.875,
+        "changed": -7.25,
+        "patched": 1.375,
+        "clean_sham": 12.875,
+        "changed_sham": -7.25,
+        "matched_control": -7.5,
+        "reverse": 12.0,
+        "half_strength": -7.0
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    },
+    {
+      "input_id": "turkey-italy-1",
+      "scores": {
+        "clean": 7.25,
+        "changed": -12.875,
+        "patched": -12.0,
+        "clean_sham": 7.25,
+        "changed_sham": -12.875,
+        "matched_control": -12.0,
+        "reverse": -1.375,
+        "half_strength": -12.8125
+      },
+      "fresh_forwards": 12,
+      "hooks_restored": true
+    }
+  ]
+}

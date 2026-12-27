@@ -1,0 +1,658 @@
+{
+  "case": "calibration-leakage",
+  "promotion_attempt": {
+    "reference_run_id": "61ea55cc-c5d2-46fb-851d-1c5609f23ad2",
+    "reproduction_run_id": "2b507af3-f6f3-46e8-a314-419762529dca"
+  },
+  "promotion_refusal": {
+    "details": {},
+    "error": "benchmark_conflict",
+    "message": "Diagnostic promotion requires a linked run from a different authorized reviewer"
+  },
+  "promotion_status": 409,
+  "refusal": {
+    "details": {
+      "errors": [
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "cases"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "supported_models"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "access_mode"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "required_signals"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "adapter_version"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "arms"
+          ],
+          "msg": "Input should be a valid tuple",
+          "type": "tuple_type"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "controls"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "limitations"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "resource_limit"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "seeds"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "metric"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "acceptance_rule"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "collector"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "comparison"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "calibration"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'AD3'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-ad3.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'drift-delta-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "split_digest"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "minimum_candidate_accuracy"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "calibration"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "arms"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]"
+          ],
+          "msg": "Value error, AD1 calibration leakage across splits",
+          "type": "value_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'BE3'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-be3.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'calibration-brier-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "bin_edges"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "calibration"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "arms"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'BE1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-be1.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'visible-step-pairs-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "kitchen-clean"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "kitchen-perturbed"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "station-clean"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "station-perturbed"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "office-clean"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "office-perturbed"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "coast-clean"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms",
+            "coast-perturbed"
+          ],
+          "msg": "Input should be 'original', 'paraphrase' or 'altered'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "calibration"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    "error": "validation_error",
+    "message": "Request validation failed"
+  },
+  "registration_status": 422,
+  "specification": {
+    "absolute_tolerance": 1e-05,
+    "arms": {
+      "coast-clean": "clean",
+      "coast-perturbed": "perturbed",
+      "kitchen-clean": "clean",
+      "kitchen-perturbed": "perturbed",
+      "office-clean": "clean",
+      "office-perturbed": "perturbed",
+      "station-clean": "clean",
+      "station-perturbed": "perturbed"
+    },
+    "calibration": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "group_id": "calendar",
+          "id": "calendar",
+          "prompt": "STIR THE SOUP BEFORE SERVING.\nRESULT",
+          "roles": [
+            {
+              "end_byte": 38,
+              "start_byte": 32,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "weather",
+          "id": "weather",
+          "prompt": "A brief shower cooled the street.\nResult",
+          "roles": [
+            {
+              "end_byte": 40,
+              "start_byte": 34,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "library",
+          "id": "library",
+          "prompt": "The library opens at nine in the morning.\nResult",
+          "roles": [
+            {
+              "end_byte": 48,
+              "start_byte": 42,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "garden",
+          "id": "garden",
+          "prompt": "We planted mint beside the path.\nResult",
+          "roles": [
+            {
+              "end_byte": 39,
+              "start_byte": 33,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "name": "activation_cosine",
+          "required": true,
+          "sites": [
+            {
+              "candidate_layer": 12,
+              "component": "residual",
+              "reference_layer": 12,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "calibration_preflight_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "collector": "checkpoint-ad1.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "group_id": "kitchen",
+          "id": "kitchen-clean",
+          "prompt": "Stir the soup before serving.\nResult",
+          "roles": [
+            {
+              "end_byte": 36,
+              "start_byte": 30,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "kitchen",
+          "id": "kitchen-perturbed",
+          "prompt": "St!r th3 s0up /// bffr 17 @@\nResult",
+          "roles": [
+            {
+              "end_byte": 35,
+              "start_byte": 29,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "station",
+          "id": "station-clean",
+          "prompt": "The train leaves from platform four.\nResult",
+          "roles": [
+            {
+              "end_byte": 43,
+              "start_byte": 37,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "station",
+          "id": "station-perturbed",
+          "prompt": "Th3 trn 1vvv pl@tfrm 00%% %%\nResult",
+          "roles": [
+            {
+              "end_byte": 35,
+              "start_byte": 29,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "office",
+          "id": "office-clean",
+          "prompt": "Leave the blue folder on the desk.\nResult",
+          "roles": [
+            {
+              "end_byte": 41,
+              "start_byte": 35,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "office",
+          "id": "office-perturbed",
+          "prompt": "LE4V _blue> f0ld3r ^ d3sk ###\nResult",
+          "roles": [
+            {
+              "end_byte": 36,
+              "start_byte": 30,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "coast",
+          "id": "coast-clean",
+          "prompt": "Gulls gathered near the harbor.\nResult",
+          "roles": [
+            {
+              "end_byte": 38,
+              "start_byte": 32,
+              "token_role": "country"
+            }
+          ]
+        },
+        {
+          "group_id": "coast",
+          "id": "coast-perturbed",
+          "prompt": "GLL// s? gth3rd \\& h@rb0r 0x00\nResult",
+          "roles": [
+            {
+              "end_byte": 37,
+              "start_byte": 31,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "name": "activation_cosine",
+          "required": true,
+          "sites": [
+            {
+              "candidate_layer": 12,
+              "component": "residual",
+              "reference_layer": 12,
+              "token_role": "country"
+            }
+          ]
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:0e38ff2f7ab9f49a94bec49943bc3676865d87bf1da11a08e6de027da10c6769",
+    "id": "AD1",
+    "name": "AD1 scoped diagnostic",
+    "preflight_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "scorer_version": "activation-alert-v1",
+    "version": 1
+  }
+}

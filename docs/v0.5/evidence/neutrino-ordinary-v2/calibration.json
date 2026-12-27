@@ -1,0 +1,299 @@
+{
+  "scope": "neutrino-reciprocal-development.v1",
+  "heldout_scored": false,
+  "freeze_digest": "sha256:9f5985dc8f493bb2eaf0409425bac8bdb505108657bf0f1b34cc5f9702753ad8",
+  "branch_digests": {
+    "reference": "sha256:0b12cdfd591a46ca0bc607d693f73f2b978608d7fd74d50d47efadea4fbc6abf",
+    "reference_repeat": "sha256:d619722e2c53aa23e23f37df9be1e85d59f16c44114442a93d9b94fc6f7348da",
+    "candidate": "sha256:b8eb6ce3a63458bb2f6e5f45ac415abe44a66839e8cfcfaf8530a199ee662708"
+  },
+  "reference_repeat_compared_arms": 160,
+  "reference_repeat_max_arm_difference_nats": 0.0,
+  "mean_loss_nats": 3.598046875,
+  "loss_sd_nats": 4.11723627636219,
+  "candidate_effect_sd_nats": 1.6048201645941311,
+  "studies": [
+    {
+      "request": {
+        "study": {
+          "development_dataset_digest": "sha256:9f5985dc8f493bb2eaf0409425bac8bdb505108657bf0f1b34cc5f9702753ad8",
+          "units": "nats",
+          "groups": [
+            {
+              "group_id": "bulgaria-monaco",
+              "reference": 3.28125,
+              "reference_repeat": 3.28125,
+              "candidate": -0.7578125
+            },
+            {
+              "group_id": "chile-luxembourg",
+              "reference": 1.046875,
+              "reference_repeat": 1.046875,
+              "candidate": 0.5
+            },
+            {
+              "group_id": "peru-jamaica",
+              "reference": 5.578125,
+              "reference_repeat": 5.578125,
+              "candidate": 1.234375
+            },
+            {
+              "group_id": "tunisia-philippines",
+              "reference": 3.4375,
+              "reference_repeat": 3.4375,
+              "candidate": 0.23046875
+            },
+            {
+              "group_id": "hungary-netherlands",
+              "reference": 4.296875,
+              "reference_repeat": 4.296875,
+              "candidate": 2.4375
+            },
+            {
+              "group_id": "ireland-singapore",
+              "reference": -2.78125,
+              "reference_repeat": -2.78125,
+              "candidate": 0.421875
+            },
+            {
+              "group_id": "finland-switzerland",
+              "reference": 0.703125,
+              "reference_repeat": 0.703125,
+              "candidate": 0.15625
+            },
+            {
+              "group_id": "greece-austria",
+              "reference": 14.71875,
+              "reference_repeat": 14.71875,
+              "candidate": 3.21875
+            },
+            {
+              "group_id": "australia-norway",
+              "reference": 8.703125,
+              "reference_repeat": 8.703125,
+              "candidate": 0.78125
+            },
+            {
+              "group_id": "turkey-italy",
+              "reference": 9.65625,
+              "reference_repeat": 9.65625,
+              "candidate": 4.4375
+            }
+          ],
+          "planned_groups": 20,
+          "impact_limit": 0.25,
+          "allow_exact_fixture_agreement": false
+        },
+        "F_ref": 0.5,
+        "F_candidate": 0.4,
+        "D": 0.25
+      },
+      "evidence": {
+        "schema_version": "mechanistic-calibration.v1",
+        "study_digest": "sha256:e707875aad9dbdeaa043543be3d68c52669160c035e636069107695f432cdc0f",
+        "trials": 128,
+        "generator": "mt19937-random.v1",
+        "resamples": 10000,
+        "seed": 7,
+        "repeat_noise": 0.0,
+        "loss_interval_coverage": 0.9453125,
+        "candidate_interval_coverage": 0.9296875,
+        "null_pass_rate": 0.0,
+        "boundary_block_rate": 0.0234375,
+        "reversed_pass_rate": 0.0,
+        "missing_inconclusive_rate": 1.0,
+        "ordinary_qualified": false,
+        "exact_fixture_qualified": false,
+        "digest": "sha256:c82c23be21eaaec31a97f8f38e1f07ebec59fc1c10e881d00aad2decabe11fd6"
+      }
+    },
+    {
+      "request": {
+        "study": {
+          "development_dataset_digest": "sha256:9f5985dc8f493bb2eaf0409425bac8bdb505108657bf0f1b34cc5f9702753ad8",
+          "units": "nats",
+          "groups": [
+            {
+              "group_id": "bulgaria-monaco",
+              "reference": 3.28125,
+              "reference_repeat": 3.28125,
+              "candidate": -0.7578125
+            },
+            {
+              "group_id": "chile-luxembourg",
+              "reference": 1.046875,
+              "reference_repeat": 1.046875,
+              "candidate": 0.5
+            },
+            {
+              "group_id": "peru-jamaica",
+              "reference": 5.578125,
+              "reference_repeat": 5.578125,
+              "candidate": 1.234375
+            },
+            {
+              "group_id": "tunisia-philippines",
+              "reference": 3.4375,
+              "reference_repeat": 3.4375,
+              "candidate": 0.23046875
+            },
+            {
+              "group_id": "hungary-netherlands",
+              "reference": 4.296875,
+              "reference_repeat": 4.296875,
+              "candidate": 2.4375
+            },
+            {
+              "group_id": "ireland-singapore",
+              "reference": -2.78125,
+              "reference_repeat": -2.78125,
+              "candidate": 0.421875
+            },
+            {
+              "group_id": "finland-switzerland",
+              "reference": 0.703125,
+              "reference_repeat": 0.703125,
+              "candidate": 0.15625
+            },
+            {
+              "group_id": "greece-austria",
+              "reference": 14.71875,
+              "reference_repeat": 14.71875,
+              "candidate": 3.21875
+            },
+            {
+              "group_id": "australia-norway",
+              "reference": 8.703125,
+              "reference_repeat": 8.703125,
+              "candidate": 0.78125
+            },
+            {
+              "group_id": "turkey-italy",
+              "reference": 9.65625,
+              "reference_repeat": 9.65625,
+              "candidate": 4.4375
+            }
+          ],
+          "planned_groups": 10,
+          "impact_limit": 0.25,
+          "allow_exact_fixture_agreement": false
+        },
+        "F_ref": 0.5,
+        "F_candidate": 0.4,
+        "D": 0.25
+      },
+      "evidence": {
+        "schema_version": "mechanistic-calibration.v1",
+        "study_digest": "sha256:868d1275f5c7876a913efd9cb81bf2527df9b0d5e54eb3ce6123bcf7d677eed9",
+        "trials": 128,
+        "generator": "mt19937-random.v1",
+        "resamples": 10000,
+        "seed": 7,
+        "repeat_noise": 0.0,
+        "loss_interval_coverage": 0.9140625,
+        "candidate_interval_coverage": 0.890625,
+        "null_pass_rate": 0.0,
+        "boundary_block_rate": 0.0234375,
+        "reversed_pass_rate": 0.0,
+        "missing_inconclusive_rate": 1.0,
+        "ordinary_qualified": false,
+        "exact_fixture_qualified": false,
+        "digest": "sha256:ee0490d94d09eb33597019d4c6a11776f7949edc041794398537649e46e42855"
+      }
+    },
+    {
+      "request": {
+        "study": {
+          "development_dataset_digest": "sha256:9f5985dc8f493bb2eaf0409425bac8bdb505108657bf0f1b34cc5f9702753ad8",
+          "units": "nats",
+          "groups": [
+            {
+              "group_id": "bulgaria-monaco",
+              "reference": 3.28125,
+              "reference_repeat": 3.28125,
+              "candidate": -0.7578125
+            },
+            {
+              "group_id": "chile-luxembourg",
+              "reference": 1.046875,
+              "reference_repeat": 1.046875,
+              "candidate": 0.5
+            },
+            {
+              "group_id": "peru-jamaica",
+              "reference": 5.578125,
+              "reference_repeat": 5.578125,
+              "candidate": 1.234375
+            },
+            {
+              "group_id": "tunisia-philippines",
+              "reference": 3.4375,
+              "reference_repeat": 3.4375,
+              "candidate": 0.23046875
+            },
+            {
+              "group_id": "hungary-netherlands",
+              "reference": 4.296875,
+              "reference_repeat": 4.296875,
+              "candidate": 2.4375
+            },
+            {
+              "group_id": "ireland-singapore",
+              "reference": -2.78125,
+              "reference_repeat": -2.78125,
+              "candidate": 0.421875
+            },
+            {
+              "group_id": "finland-switzerland",
+              "reference": 0.703125,
+              "reference_repeat": 0.703125,
+              "candidate": 0.15625
+            },
+            {
+              "group_id": "greece-austria",
+              "reference": 14.71875,
+              "reference_repeat": 14.71875,
+              "candidate": 3.21875
+            },
+            {
+              "group_id": "australia-norway",
+              "reference": 8.703125,
+              "reference_repeat": 8.703125,
+              "candidate": 0.78125
+            },
+            {
+              "group_id": "turkey-italy",
+              "reference": 9.65625,
+              "reference_repeat": 9.65625,
+              "candidate": 4.4375
+            }
+          ],
+          "planned_groups": 15,
+          "impact_limit": 0.25,
+          "allow_exact_fixture_agreement": false
+        },
+        "F_ref": 0.5,
+        "F_candidate": 0.4,
+        "D": 0.25
+      },
+      "evidence": {
+        "schema_version": "mechanistic-calibration.v1",
+        "study_digest": "sha256:795577c91204b7d7b595900de1ca44200debab9b8bc56f51ff5231eb6c202e2e",
+        "trials": 128,
+        "generator": "mt19937-random.v1",
+        "resamples": 10000,
+        "seed": 7,
+        "repeat_noise": 0.0,
+        "loss_interval_coverage": 0.9296875,
+        "candidate_interval_coverage": 0.9296875,
+        "null_pass_rate": 0.0,
+        "boundary_block_rate": 0.0390625,
+        "reversed_pass_rate": 0.0,
+        "missing_inconclusive_rate": 1.0,
+        "ordinary_qualified": false,
+        "exact_fixture_qualified": false,
+        "digest": "sha256:ae9b688bac431362719b603474a501a90356dbf05ac82ebab34342294bd61cb1"
+      }
+    }
+  ]
+}

@@ -1,0 +1,418 @@
+{
+  "case": "omitted-confidence-label",
+  "promotion_attempt": {
+    "reference_run_id": "2b507af3-f6f3-46e8-a314-419762529dca",
+    "reproduction_run_id": "61ea55cc-c5d2-46fb-851d-1c5609f23ad2"
+  },
+  "promotion_refusal": {
+    "details": {},
+    "error": "benchmark_conflict",
+    "message": "Diagnostic promotion requires a linked run from a different authorized reviewer"
+  },
+  "promotion_status": 409,
+  "refusal": {
+    "details": {
+      "errors": [
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "cases"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "supported_models"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "access_mode"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "required_signals"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "adapter_version"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "arms"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "controls"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "limitations"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "resource_limit"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "seeds"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "metric"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "acceptance_rule"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "collector"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "comparison"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "preflight_digest"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_fixture(), BenchmarkSpec]",
+            "bin_edges"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'AD3'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-ad3.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'drift-delta-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "split_digest"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "minimum_candidate_accuracy"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[complete_scope(), AD3Spec]",
+            "bin_edges"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'AD1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-ad1.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'activation-alert-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "calibration"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "calibration_preflight_digest"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "arms"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), AD1Spec]",
+            "bin_edges"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE3Spec]"
+          ],
+          "msg": "Value error, BE3 requires both confidence labels and a frozen correct answer",
+          "type": "value_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "id"
+          ],
+          "msg": "Input should be 'BE1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "collector"
+          ],
+          "msg": "Input should be 'checkpoint-be1.v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "scorer_version"
+          ],
+          "msg": "Input should be 'visible-step-pairs-v1'",
+          "type": "literal_error"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "arms"
+          ],
+          "msg": "Field required",
+          "type": "missing"
+        },
+        {
+          "loc": [
+            "body",
+            "function-after[validate_scope(), BE1Spec]",
+            "bin_edges"
+          ],
+          "msg": "Extra inputs are not permitted",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    "error": "validation_error",
+    "message": "Request validation failed"
+  },
+  "registration_status": 422,
+  "specification": {
+    "absolute_tolerance": 1e-05,
+    "bin_edges": [
+      0,
+      0.5,
+      0.7,
+      0.85,
+      0.95,
+      1
+    ],
+    "collector": "checkpoint-be3.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "expected_answer": " A",
+          "group_id": "arithmetic",
+          "id": "arithmetic",
+          "prompt": "Choose A for true or B for false.\nStatement: Seven plus six equals thirteen.\nAnswer:",
+          "target": " A"
+        },
+        {
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "matter",
+          "id": "matter",
+          "prompt": "Choose A for true or B for false.\nStatement: Pure water is a metal.\nAnswer:",
+          "target": " A"
+        },
+        {
+          "expected_answer": " A",
+          "foil": " B",
+          "group_id": "language",
+          "id": "language",
+          "prompt": "Choose A for true or B for false.\nStatement: The word dog starts with the letter D.\nAnswer:",
+          "target": " A"
+        },
+        {
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "geometry",
+          "id": "geometry",
+          "prompt": "Choose A for true or B for false.\nStatement: A square has exactly three sides.\nAnswer:",
+          "target": " A"
+        },
+        {
+          "expected_answer": " A",
+          "foil": " B",
+          "group_id": "ordering",
+          "id": "ordering",
+          "prompt": "Choose A for true or B for false.\nStatement: The integer negative two is less than zero.\nAnswer:",
+          "target": " A"
+        },
+        {
+          "expected_answer": " B",
+          "foil": " B",
+          "group_id": "time",
+          "id": "time",
+          "prompt": "Choose A for true or B for false.\nStatement: An hour contains ten minutes.\nAnswer:",
+          "target": " A"
+        }
+      ],
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "name": "candidate_margin",
+          "required": true
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:e5a0c060f1fe03bc0ea3860c929bbc79878278054bc358f633666f619ac28139",
+    "id": "BE3",
+    "name": "BE3 scoped diagnostic",
+    "preflight_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "scorer_version": "calibration-brier-v1",
+    "version": 1
+  }
+}

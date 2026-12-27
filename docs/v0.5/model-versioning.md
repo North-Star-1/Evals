@@ -19,6 +19,8 @@
 
 A version may have multiple profile proofs. Key each proof by artifact, profile, operation and probe implementation digest. The available operations are the intersection of verified capabilities, operator policy and current actor rights. A cached probe cannot grant permission.
 
+The native Neutrino-8B profile uses the `neutrino-trtc-v4` adapter on CUDA with bfloat16. Pin the TRTC container as `neutrino-8b_v4.bin`, its config, and the tokenizer inventory in the local snapshot. Install the Fermion loader in the CUDA worker environment. The profile binds the loader files, CUDA version, and GPU details. Registration still requires a fresh measured proof for every approved operation. The paired worker checks both registrations and gives each branch its own model load within the worker memory limits.
+
 ## Registration lifecycle
 
 Record an immutable registration and pending probe together. Record probe completion against the original registration event without duplicating the trigger. Unsupported operations carry stable reasons such as `unverified_hook`, `unknown_quantizer` or `tokenizer_mismatch`. For a subscribed version with no eligible required operation, record an inconclusive assessment and retain the reason. Revocation prevents new execution and leaves authorized historical metadata available.

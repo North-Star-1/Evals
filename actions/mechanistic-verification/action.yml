@@ -1,0 +1,13 @@
+name: EVALS mechanistic verification
+description: Submit approved verification and publish a signed status for the tested PR head
+inputs:
+  pull-request:
+    description: Pull request number in the workflow repository
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: python -m backend.sdk.github_check
+      env:
+        EVALS_PULL_REQUEST: ${{ inputs.pull-request }}

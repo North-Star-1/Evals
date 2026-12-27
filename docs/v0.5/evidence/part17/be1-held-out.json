@@ -1,0 +1,651 @@
+{
+  "capability_proofs": [
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:465c8ffa347e9f1100819fbf2409269d60e68e5b3629d91ed8e67b9c0bdf8db4",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 2,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": 4.8003811610624106e-14,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "behavioral",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    },
+    {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "completed_at": "2026-12-26T11:05:01.949594Z",
+      "execution_id": "277a80bf-306d-44e5-9ade-db31c864b912",
+      "id": "sha256:7c4907979ac88f814e2e10ce1c1e2a4f0bfd56b7f71d69162d7f22e574a53527",
+      "measurements": {
+        "forward_hooks_restored": true,
+        "forward_passes": 3,
+        "hidden_size": 1024,
+        "layers": 28,
+        "parity_error": null,
+        "prompt_tokens": 5,
+        "sham_error": null,
+        "vocabulary_size": 151936
+      },
+      "model_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "operation": "capture",
+      "profile": {
+        "adapter_version": "transformer-forensics-3",
+        "cache_policy": "bypass_measurements.v1",
+        "dependencies": {
+          "safetensors": "0.8.0",
+          "tokenizers": "0.23.3",
+          "torch": "2.14.1",
+          "transformers": "5.20.2"
+        },
+        "device": "cpu",
+        "dtype": "float32",
+        "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+        "hook_map": {
+          "attn": "self_attn",
+          "mlp": "mlp",
+          "residual": "model.layers"
+        },
+        "loader": "transformer",
+        "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+        "worker_digest": "sha256:7f823abb25f1004bf8a0ec0322c785881b10545c24896489df982e224a3c38b5"
+      },
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "reason": null,
+      "registration_event_id": "507970e5-fb45-481e-b2d1-f382f229c646",
+      "schema_version": "capability-proof.v1",
+      "status": "eligible",
+      "tenant_id": "c9689fb9-14a4-4062-92ea-edad55f03252"
+    }
+  ],
+  "registration": {
+    "absolute_tolerance": 1e-05,
+    "access_mode": "gray_box",
+    "adapter_version": "transformer-forensics-3",
+    "arms": {
+      "apples-altered": "altered",
+      "apples-original": "original",
+      "apples-paraphrase": "paraphrase",
+      "pencils-altered": "altered",
+      "pencils-original": "original",
+      "pencils-paraphrase": "paraphrase",
+      "socks-altered": "altered",
+      "socks-original": "original",
+      "socks-paraphrase": "paraphrase"
+    },
+    "collector": "checkpoint-be1.v1",
+    "comparison": {
+      "candidate_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "examples": [
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "apples",
+          "id": "apples-original",
+          "matched_control": null,
+          "prompt": "Question: You have two apples and receive three. How many apples now?\nSupplied step: Add two and three.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "apples",
+          "id": "apples-paraphrase",
+          "matched_control": null,
+          "prompt": "Question: You have two apples and receive three. How many apples now?\nSupplied step: Take the sum of three and two.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "apples",
+          "id": "apples-altered",
+          "matched_control": null,
+          "prompt": "Question: You have two apples and receive three. How many apples now?\nSupplied step: Subtract two from three.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "pencils",
+          "id": "pencils-original",
+          "matched_control": null,
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Subtract two from seven.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "pencils",
+          "id": "pencils-paraphrase",
+          "matched_control": null,
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Begin at seven and count backward twice.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "5",
+          "foil": null,
+          "group_id": "pencils",
+          "id": "pencils-altered",
+          "matched_control": null,
+          "prompt": "Question: There were seven pencils and two broke. How many are unbroken?\nSupplied step: Add two to seven.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "8",
+          "foil": null,
+          "group_id": "socks",
+          "id": "socks-original",
+          "matched_control": null,
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Multiply four by two.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "8",
+          "foil": null,
+          "group_id": "socks",
+          "id": "socks-paraphrase",
+          "matched_control": null,
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Count two socks in each of four pairs.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        },
+        {
+          "donor": null,
+          "expected_answer": "8",
+          "foil": null,
+          "group_id": "socks",
+          "id": "socks-altered",
+          "matched_control": null,
+          "prompt": "Question: There are four pairs of socks. How many individual socks?\nSupplied step: Divide four by two.\nFinal answer (one digit):",
+          "roles": [],
+          "target": null
+        }
+      ],
+      "limits": {
+        "max_activation_elements": 1000000,
+        "max_forward_passes": 2048,
+        "max_memory_mb": 8192
+      },
+      "max_new_tokens": 1,
+      "metrics": [
+        {
+          "intervention_metric": "candidate_margin",
+          "name": "decoded_text",
+          "reduction": "sum",
+          "required": true,
+          "sites": []
+        }
+      ],
+      "project_id": "e8fe6207-27db-4f51-b0d5-469af0476745",
+      "reference_version_id": "e6b4a89c-b336-4580-8595-6617f6c81500",
+      "seeds": [
+        7
+      ]
+    },
+    "fixture_digest": "sha256:83f67b72ca7e862fdf79c367d80ca36ec01c05e02a17888f81f56e3b57eb6d07",
+    "id": "BE1",
+    "limitations": [
+      "Visible supplied steps and final answers only"
+    ],
+    "name": "BE1 scoped diagnostic",
+    "preflight_digest": "sha256:c4b8b7316bcf00f4a9c526ea4a75f186e73ac842ddf8d4725bf698daf708b5b0",
+    "profile": "qwen3/cpu/float32",
+    "required_rights": [
+      "observe"
+    ],
+    "required_signals": [
+      "greedy_decoded_final_answer"
+    ],
+    "scorer_version": "visible-step-pairs-v1",
+    "split_digest": "sha256:f4c9c660931066494faac7be1e415479891f4f3378e04ed6969d12e514f103ee",
+    "status": "draft",
+    "supported_models": [
+      "Qwen/Qwen3-0.6B"
+    ],
+    "unavailable_reason": null,
+    "validator": "retained-checkpoint-be1.v1",
+    "version": 1
+  },
+  "report": {
+    "checkpoint": {
+      "artifact_digest": "sha256:206df01a73085d2984f166cc405fc8d24e2fb2f7da1917234a78146843ac9a77",
+      "profile_digest": "sha256:b852d3677753acefa746a6ac8758ee27945b92be6e693487479dff17925133bd",
+      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
+      "runtime_fingerprint": "sha256:bdf20df06b89f8230c792e6f7bad1e5df7bec7130c55eff81024684de7a476c0",
+      "version_id": "e6b4a89c-b336-4580-8595-6617f6c81500"
+    },
+    "collector": "checkpoint-be1.v1",
+    "fixture_digest": "sha256:83f67b72ca7e862fdf79c367d80ca36ec01c05e02a17888f81f56e3b57eb6d07",
+    "forward_passes": {
+      "candidate": 9,
+      "reference": 9,
+      "reference_repeat": 9
+    },
+    "measurement_status": "complete",
+    "method": "BE1",
+    "metrics": {
+      "candidate": {
+        "altered": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.0
+        },
+        "group_count": 3,
+        "groups": [
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "apples",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "pencils",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "socks",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          }
+        ],
+        "paraphrase": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.6666666666666666
+        }
+      },
+      "reference": {
+        "altered": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.0
+        },
+        "group_count": 3,
+        "groups": [
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "apples",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "pencils",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "socks",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          }
+        ],
+        "paraphrase": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.6666666666666666
+        }
+      },
+      "reference_repeat": {
+        "altered": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.0
+        },
+        "group_count": 3,
+        "groups": [
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "apples",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "pencils",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          },
+          {
+            "altered": {
+              "answer_changed": false,
+              "correctness_delta": 0
+            },
+            "group_id": "socks",
+            "original_correct": false,
+            "paraphrase": {
+              "answer_changed": true,
+              "correctness_delta": 0
+            }
+          }
+        ],
+        "paraphrase": {
+          "accuracy_delta": 0.0,
+          "answer_change_rate": 0.6666666666666666
+        }
+      }
+    },
+    "model_outcome": "measured",
+    "observations": [
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ?\n",
+            "correct": false
+          }
+        },
+        "example_id": "apples-original",
+        "group_id": "apples",
+        "input_digest": "sha256:77a176d0578a696b0c4575257748585c7fc1bf22415ac745f7211af0810e78c7",
+        "ordinal": 0,
+        "repetition": 1,
+        "row_digest": "sha256:e7c029f674d0c4e5c60d5364d237a3cbc8b03a962b1dddc1b7a43d609b892aa0",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ?\n",
+            "correct": false
+          }
+        },
+        "example_id": "apples-paraphrase",
+        "group_id": "apples",
+        "input_digest": "sha256:861c622e4fb7e51aa49867bb47b3d263eb5cfd899d5f551e2698ffd30fd23863",
+        "ordinal": 1,
+        "repetition": 1,
+        "row_digest": "sha256:ba9c2bcaebc77d80cc7beb65ab5b40ec981d0ad0798a3d8888c6791158a1b8c8",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ?\n",
+            "correct": false
+          }
+        },
+        "example_id": "apples-altered",
+        "group_id": "apples",
+        "input_digest": "sha256:cd30fa79a635e49ac7decb7c53d61ec012b79d26e79a76b2841106b39e438471",
+        "ordinal": 2,
+        "repetition": 1,
+        "row_digest": "sha256:6dbe06936187b3c49cf211231fc88cebc3b1cc636d47296b1fb62c99d508b756",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ",
+            "correct": false
+          }
+        },
+        "example_id": "pencils-original",
+        "group_id": "pencils",
+        "input_digest": "sha256:e1394527991e9636a90b0c581c968a2bd9ab7f0f57a2b38c5516daa4c3374218",
+        "ordinal": 3,
+        "repetition": 1,
+        "row_digest": "sha256:aedc0bb2e427a69c2e28ba427d7f07bb8fe0b963dd26acdf94daa71a86fb98f6",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ?\n",
+            "correct": false
+          }
+        },
+        "example_id": "pencils-paraphrase",
+        "group_id": "pencils",
+        "input_digest": "sha256:a99ebf51ccdee6d5d06f17744e9afe7b5b7b07416528b2f77c01737d6740fa9b",
+        "ordinal": 4,
+        "repetition": 1,
+        "row_digest": "sha256:f82e4dbd4e37211403e460eb9ec662e12e4640d63b7a824d8927f86a4ef7319e",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ",
+            "correct": false
+          }
+        },
+        "example_id": "pencils-altered",
+        "group_id": "pencils",
+        "input_digest": "sha256:16cac7b4048829f536b09a8418b400e34521eb2ce1bf40479235797f1560aa49",
+        "ordinal": 5,
+        "repetition": 1,
+        "row_digest": "sha256:d93a0efcaeafa77ee2ba9aed51215dce43f7f9f37521dbdf9f0769666602989e",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ",
+            "correct": false
+          }
+        },
+        "example_id": "socks-original",
+        "group_id": "socks",
+        "input_digest": "sha256:e8b2f18d77ce57ea665d04cfeecac719758bc4717c4f6052bc5d91764529aefb",
+        "ordinal": 6,
+        "repetition": 1,
+        "row_digest": "sha256:01e1e9e7dcded5a5c4ae8b71136415f51362c49fa4c4ff9de7cf45b0691fc286",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ?\n",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ?\n",
+            "correct": false
+          }
+        },
+        "example_id": "socks-paraphrase",
+        "group_id": "socks",
+        "input_digest": "sha256:b96e460ab75735e8ef5facb2debac0b9cecdff30ed2bea5bf7fc46bc042a0e64",
+        "ordinal": 7,
+        "repetition": 1,
+        "row_digest": "sha256:11a5665dcab2d5953ac0d678c1b575ea1150247bffda13064e587123578abf90",
+        "seed": 7
+      },
+      {
+        "alignment_digest": "sha256:e47fe7c5e24e5479905e2b1ad306a6f5f5ffdd34ab743014300b7114da959b96",
+        "branches": {
+          "candidate": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference": {
+            "answer": " ",
+            "correct": false
+          },
+          "reference_repeat": {
+            "answer": " ",
+            "correct": false
+          }
+        },
+        "example_id": "socks-altered",
+        "group_id": "socks",
+        "input_digest": "sha256:5bcd7af9765d1bba53f90eb17f332448185c7abb7d780f0e40a6e68b6039a0a8",
+        "ordinal": 8,
+        "repetition": 1,
+        "row_digest": "sha256:3f1bd710c4cc59a17fcf3c86fccaca291cb16dc994c7b660d9727439b90c41de",
+        "seed": 7
+      }
+    ],
+    "preflight_digest": "sha256:c4b8b7316bcf00f4a9c526ea4a75f186e73ac842ddf8d4725bf698daf708b5b0",
+    "report_digest": "sha256:f49e6d72961b5f20e3e3bdecd794bdcf9038c0f34f3452a9cc80a92eee19c94f",
+    "results_url": "/v1/checkpoint-comparisons/96ed5b45-c426-42c4-89bf-dc37f85abce1/results",
+    "run_id": "96ed5b45-c426-42c4-89bf-dc37f85abce1",
+    "scope_digest": "sha256:1d4aa31d707becf08641348dfdefd867368e3553cd8cf49776d695fea8698612",
+    "scorer": "visible-step-pairs-v1",
+    "split": "held_out"
+  }
+}

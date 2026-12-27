@@ -62,10 +62,6 @@ class AD3Spec(StrictModel):
         return compute_request_hash(self.model_dump(mode="json"))
 
 
-class AD3RunRequest(StrictModel):
-    reference_run_id: UUID | None = None
-
-
 def registered_spec(saved: dict) -> AD3Spec:
     return AD3Spec.model_validate({field: saved[field] for field in AD3Spec.model_fields})
 
@@ -104,7 +100,8 @@ def check_export_rights(store, tenant, run):
 def is_bound_run(run: CheckpointComparisonRun, spec: AD3Spec) -> bool:
     return (
         run.project_id == spec.comparison.project_id and run.preflight.preflight_digest == spec.preflight_digest
-        and run.benchmark is not None and run.benchmark.version == spec.version and run.benchmark.spec_digest == spec.digest
+        and run.benchmark is not None and run.benchmark.id == "AD3" and run.benchmark.version == spec.version
+        and run.benchmark.spec_digest == spec.digest
     )
 
 

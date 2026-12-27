@@ -5,10 +5,10 @@ from __future__ import annotations
 from collections import defaultdict
 from math import isfinite
 from statistics import fmean
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import FiniteFloat, PositiveInt, model_serializer, model_validator
+from pydantic import Field, FiniteFloat, PositiveInt, model_serializer, model_validator
 
 from backend.core.diagnostic_experiments import DatasetBinding, DiagnosticPlan, SweepInput, planned_sweep_cells
 from backend.core.idempotency import compute_request_hash
@@ -27,6 +27,7 @@ BranchRole = Literal["reference", "reference_repeat", "candidate"]
 RunStatus = Literal["queued", "running", "succeeded", "failed", "rejected", "cancelled", "interrupted"]
 ROLES: tuple[BranchRole, ...] = ("reference", "reference_repeat", "candidate")
 ARMS = tuple(CapitalArmScores.model_fields)
+PairedActivationLimit = Annotated[int, Field(strict=True, ge=1, le=1_000_000)]
 
 
 class SubmitVerification(StrictModel):
@@ -107,7 +108,15 @@ class FrozenPairedPlan(StrictModel):
     groups: tuple[FrozenGroup, ...]
     reference: FrozenCheckpoint
     candidate: FrozenCheckpoint
+    paired_activation_limit: PairedActivationLimit | None = None
     digest: Sha256Digest
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_plan(self, serialize):
+        data = serialize(self)
+        if self.paired_activation_limit is None:
+            data.pop("paired_activation_limit", None)
+        return data
 
     def require_digest(self, expected: str | None) -> None:
         if self.digest != expected or self.digest != compute_request_hash(self.model_dump(mode="json", exclude={"digest"})):
@@ -150,6 +159,7 @@ def scoring_event(plan: DiagnosticPlan, example: SweepInput) -> dict:
 
 def freeze_paired_plan(
     run: VerificationRun, candidate: ModelVersion, source: VerifiedCapitalSource, reference: FrozenCheckpoint,
+    *, paired_activation_limit: PairedActivationLimit | None = None,
 ) -> FrozenPairedPlan:
     plan = source.plan
     inputs = {item.id: compute_request_hash(item.model_dump(mode="json")) for item in plan.inputs}
@@ -172,7 +182,7 @@ def freeze_paired_plan(
             artifact_digest=candidate.artifact_digest, target_id=candidate.target_id, revision=candidate.revision,
             registration_digest=candidate.registration_digest, runtime_fingerprint=run.runtime_fingerprint,
             model_version_id=candidate.id, capability_proof_id=run.capability_proof_id,
-        ), digest=source.manifest_digest,
+        ), paired_activation_limit=paired_activation_limit, digest=source.manifest_digest,
     )
     return body.model_copy(update={"digest": compute_request_hash(body.model_dump(mode="json", exclude={"digest"}))})
 
@@ -323,6 +333,10 @@ def validate_paired_arms(view: VerificationPlanView, result: PairedInferenceResu
         or any(child.status not in {"running", "succeeded"} for child in view.children)
     ):
         raise PairedInferenceError("verification_plan_mismatch")
+    if plan.paired_activation_limit is not None and (
+        result.resource_estimate is None or result.resource_estimate.activation_elements > plan.paired_activation_limit
+    ):
+        raise PairedInferenceError("paired_budget_unavailable")
     for branch, checkpoint in zip(result.branches, (plan.reference, plan.reference, plan.candidate), strict=True):
         if (branch.artifact_digest, branch.target_id, branch.revision, branch.runtime_fingerprint) != (
             checkpoint.artifact_digest, checkpoint.target_id, checkpoint.revision, checkpoint.runtime_fingerprint,

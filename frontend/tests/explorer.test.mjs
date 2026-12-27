@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import assert from "node:assert/strict";
+import { describe, test } from "node:test";
 import {
   EVIDENCE_LEVELS,
   buildAttentionExplorerView,
@@ -14,7 +15,7 @@ import { renderExplorerWorkspace } from '../src/explorer_dom.js';
 
 describe('Interactive Model Explorer projections', () => {
   test('normalizes the legacy capture dictionary and preserves unavailable and signed values', () => {
-    expect(buildLayerInspectorView({ 'layer.3': { element_count: 768, mean: 0, min: -2 } }).layers).toEqual([
+    assert.deepEqual(buildLayerInspectorView({ 'layer.3': { element_count: 768, mean: 0, min: -2 } }).layers, [
       { layer: 'layer.3', component: null, position: null, count: 768, mean: 0, min: -2,
         max: null, norm: null, units: 'activation', artifactUrl: null },
     ]);
@@ -27,9 +28,9 @@ describe('Interactive Model Explorer projections', () => {
       [0.2, -2.5, 0.9],
       { level: 'L2' },
     );
-    expect(layerView.evidenceLevel).toBe(EVIDENCE_LEVELS.L2_OBSERVATIONAL);
-    expect(layerView.topNeurons[0].index).toBe(1);
-    expect(layerView.claimLimit).toContain('do not establish causal necessity');
+    assert.equal(layerView.evidenceLevel, EVIDENCE_LEVELS.L2_OBSERVATIONAL);
+    assert.equal(layerView.topNeurons[0].index, 1);
+    assert.ok(layerView.claimLimit.includes('do not establish causal necessity'));
 
     const causalView = buildCausalHeatmapView({
       model_id: 'Qwen/Qwen2.5-0.5B',
@@ -48,10 +49,10 @@ describe('Interactive Model Explorer projections', () => {
       ranked_effects: [{ component: 'residual', layer: 0, token_index: 1, delta: 0.35 }],
       statistics: { n: 4, mean_diff: 0.13, cohens_d: 1.2 },
     });
-    expect(causalView.available).toBe(true);
-    expect(causalView.evidenceLevel).toBe('Retained evidence unavailable');
-    expect(causalView.maxAbsDelta).toBeCloseTo(0.35, 6);
-    expect(causalView.topEffects[0].layer).toBe(0);
+    assert.equal(causalView.available, true);
+    assert.equal(causalView.evidenceLevel, 'Retained evidence unavailable');
+    assert.ok(Math.abs(causalView.maxAbsDelta - 0.35) <= 0.0000005);
+    assert.equal(causalView.topEffects[0].layer, 0);
   });
 
   test('renders model architecture, redacted tokens, attention heads, and prediction evolution', () => {
@@ -66,30 +67,30 @@ describe('Interactive Model Explorer projections', () => {
       recommended_device: 'cuda',
       tokenizer_compatible: true,
     });
-    expect(arch.available).toBe(true);
-    expect(arch.blockPath).toBe('model.layers');
-    expect(arch.recommendedDevice).toBe('cuda');
+    assert.equal(arch.available, true);
+    assert.equal(arch.blockPath, 'model.layers');
+    assert.equal(arch.recommendedDevice, 'cuda');
 
     const tokens = buildTokenInspectorView([
       { id: 10, text: 'Hello' },
       { id: 11, text: 'secret', omission_reason: 'Redacted' },
     ]);
-    expect(tokens.tokens[0].text).toBe('Hello');
-    expect(tokens.tokens[1].text).toBe('[REDACTED]');
+    assert.equal(tokens.tokens[0].text, 'Hello');
+    assert.equal(tokens.tokens[1].text, '[REDACTED]');
 
     const attn = buildAttentionExplorerView(
       [{ head: 0, weights: [[1.0, 0.0], [0.2, 0.8]] }],
       tokens.tokens,
     );
-    expect(attn.available).toBe(true);
-    expect(attn.heads[0].topAttendedIndex).toBe(1);
+    assert.equal(attn.available, true);
+    assert.equal(attn.heads[0].topAttendedIndex, 1);
 
     const pred = buildPredictionEvolutionView([
       { layer: 0, top_token: 'the', probability: 0.12, entropy: 4.5 },
       { layer: 11, top_token: 'Paris', probability: 0.88, entropy: 0.6 },
     ]);
-    expect(pred.available).toBe(true);
-    expect(pred.steps[1].topToken).toBe('Paris');
+    assert.equal(pred.available, true);
+    assert.equal(pred.steps[1].topToken, 'Paris');
   });
 
   test('renders the assessments attached to the capture and sweep', () => {
@@ -143,12 +144,12 @@ describe('Interactive Model Explorer projections', () => {
       component: 'residual',
     });
 
-    expect(elements.get('forensics-explorer-panel').hidden).toBe(false);
-    expect(elements.get('explorer-arch').children[0].textContent).toContain('openai-community/gpt2');
-    expect(elements.get('explorer-tokens-view').children[0].textContent).toBe(EVIDENCE_LEVELS.L2_OBSERVATIONAL);
-    expect(elements.get('explorer-heatmap-view').children[0].textContent).toBe('Retained evidence unavailable');
-    expect(elements.get('explorer-heatmap-view').children.some((n) => n.tagName === 'TABLE')).toBe(true);
-    expect(elements.get('explorer-prediction-evolution').children[1].textContent).toContain('Paris');
+    assert.equal(elements.get('forensics-explorer-panel').hidden, false);
+    assert.ok(elements.get('explorer-arch').children[0].textContent.includes('openai-community/gpt2'));
+    assert.equal(elements.get('explorer-tokens-view').children[0].textContent, EVIDENCE_LEVELS.L2_OBSERVATIONAL);
+    assert.equal(elements.get('explorer-heatmap-view').children[0].textContent, 'Retained evidence unavailable');
+    assert.equal(elements.get('explorer-heatmap-view').children.some((n) => n.tagName === 'TABLE'), true);
+    assert.ok(elements.get('explorer-prediction-evolution').children[1].textContent.includes('Paris'));
   });
 
   test('blocks misleading L3 label on output_restoration_only and separates epistemic axes', () => {
@@ -161,13 +162,13 @@ describe('Interactive Model Explorer projections', () => {
         reviewer_approval: 'pending',
       },
     };
-    expect(evidenceLabel(assessment)).toBe('Output-state restoration only (not mechanism localization)');
+    assert.equal(evidenceLabel(assessment), 'Output-state restoration only (not mechanism localization)');
     const axes = epistemicAxesView(assessment);
-    expect(axes.available).toBe(true);
-    expect(axes.misleadingLabelBlocked).toBe(true);
-    expect(axes.interventionSupport).toBe('output_restoration_only');
-    expect(axes.statisticalReplication).toBe('replicated');
-    expect(axes.independentReproduction).toBe('pending');
-    expect(axes.reviewerApproval).toBe('pending');
+    assert.equal(axes.available, true);
+    assert.equal(axes.misleadingLabelBlocked, true);
+    assert.equal(axes.interventionSupport, 'output_restoration_only');
+    assert.equal(axes.statisticalReplication, 'replicated');
+    assert.equal(axes.independentReproduction, 'pending');
+    assert.equal(axes.reviewerApproval, 'pending');
   });
 });

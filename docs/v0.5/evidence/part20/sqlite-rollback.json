@@ -1,0 +1,22 @@
+{
+  "archived_reader_decision_byte_exact": true,
+  "backup_bytes": 724992,
+  "backup_sha256": "sha256:b5742f619ee487744b4f776a9281913ee980ea38d5b5f9a4c9ac09442f0e3408",
+  "blocked_producers": 6,
+  "cross_tenant_denied": true,
+  "elapsed_seconds": 13.021,
+  "evidence_scope": "synthetic_rehearsal",
+  "fresh_bundle_signing_paused": true,
+  "legacy_frozen_plan_equal": true,
+  "legacy_records_byte_exact": [
+    "decision",
+    "finding_history"
+  ],
+  "legacy_source_commit": "56225d316ab079a0664d3afcf99c6279cae5e25d",
+  "offline_recomputed_components": 1,
+  "paused_reliance_denied": true,
+  "pending_job_preserved": true,
+  "signed_decision": "1785e1cf-354c-4f00-9da8-ff83ac693c01",
+  "signed_report_digest": "sha256:c0dca22839951bbff094ea2a1d04ffc13e9fb6fbe8f3c6a94ecccba32c9dd6cd",
+  "status": "passed"
+}

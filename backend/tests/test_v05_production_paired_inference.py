@@ -13,10 +13,12 @@ from fastapi.testclient import TestClient
 import pytest
 
 from backend.api.app import get_app
+from backend.core.comparison_budget import ResourceShape
 from backend.core.evidence import _sha256_digest
 from backend.core.idempotency import compute_request_hash
 from backend.core.model_registry import file_digest
 from backend.core.paired_inference import configured_paired_executor
+from backend.core.paired_inference_results import PairedInferenceError
 from backend.core.paired_verification_worker import PairedVerificationWorker
 from backend.core.storage import ControlPlaneStore
 from backend.tests.test_investigation_findings import body
@@ -220,3 +222,45 @@ def test_preflight_counts_reference_repeat_candidate_and_every_control(compiler_
     run = execute_queued(case, run_id)
     assert run["status"] == "failed" and run["reason"] == "paired_budget_unavailable"
     assert "paired_result" not in run
+
+
+@pytest.mark.parametrize(("reviewed_limit", "operator_limit", "expected"), [
+    (None, 128, "paired_budget_unavailable"),
+    (96, 128, "budget_test_reached_worker"),
+    (96, 95, "paired_budget_unavailable"),
+])
+def test_signed_paired_activation_limit_preserves_source_and_respects_operator_cap(
+    compiler_source, checkpoint, tmp_path, monkeypatch, reviewed_limit, operator_limit, expected,
+):
+    case = compiler_source
+    entry, _, _ = checkpoint
+    reference = {**entry, "caps": {"max_activation_elements": operator_limit}}
+    candidate = {**reference, "target_id": "candidate"}
+    set_operator_inputs(case, tmp_path, monkeypatch, [reference, candidate])
+    monkeypatch.setattr("backend.core.paired_inference.frozen_capital_alignment",
+                        lambda *args: (compute_request_hash("alignment"), ([5], [5])))
+    monkeypatch.setattr(ResourceShape, "read", lambda *args: ResourceShape(1024, 8, 64, 2, 2))
+
+    def stop_before_loading(claim, donors, ref, cand, limits, journal):
+        assert claim.plan.resource_limit.max_activation_elements == 32
+        assert limits["max_activation_elements"] == 96
+        raise PairedInferenceError("budget_test_reached_worker")
+
+    monkeypatch.setattr("backend.core.paired_inference._isolated_pair", stop_before_loading)
+    install = case.install_package
+
+    def with_single_branch_limit(*, edit_records, **kwargs):
+        def edit(records):
+            edit_records(records)
+            records["plan.json"]["resource_limit"]["max_activation_elements"] = 32
+
+        return install(edit_records=edit, **kwargs)
+
+    case.install_package = with_single_branch_limit
+    if reviewed_limit is not None:
+        case.request["policy"]["paired_activation_limit"] = reviewed_limit
+    run_id = enqueue_pair(case, reference, 2, candidate)
+    frozen = body(case.client.get(f"/v1/verifications/{run_id}/plan"), 200)
+    assert frozen["plan"].get("paired_activation_limit") == reviewed_limit
+    run = execute_queued(case, run_id)
+    assert run["reason"] == expected

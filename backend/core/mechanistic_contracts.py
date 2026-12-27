@@ -17,7 +17,7 @@ from backend.core.diagnostic_experiments import (
 from backend.core.findings import FindingReview
 from backend.core.idempotency import compute_request_hash
 from backend.core.intervention_experiments import InterventionBudget
-from backend.core.paired_plan import ARMS, FrozenCheckpoint
+from backend.core.paired_plan import ARMS, FrozenCheckpoint, PairedActivationLimit
 from backend.core.registration_dispatch import (
     RegistrationError, operator_checkpoint_registry, resolve_registered_checkpoint,
 )
@@ -36,12 +36,15 @@ class MechanisticPolicy(StrictModel):
     evaluation_horizon: AwareDatetime
     calibration_digest: Sha256Digest
     study: DecisionStudy | None = None
+    paired_activation_limit: PairedActivationLimit | None = None
 
     @model_serializer(mode="wrap")
     def preserve_legacy_policy(self, serialize):
         data = serialize(self)
         if self.study is None:
             data.pop("study", None)
+        if self.paired_activation_limit is None:
+            data.pop("paired_activation_limit", None)
         return data
 
 

@@ -1,0 +1,153 @@
+{
+  "assessment": {
+    "absolute_tolerance": 0.001,
+    "cells": [
+      {
+        "cell_id": "sha256:c8f43116679eb9d3963c5d717768015037a7601fdd7ae964af405b003930b049",
+        "clean_gaps": {
+          "candidate": 14.5625,
+          "reference": 14.5625,
+          "reference_repeat": 14.5625
+        },
+        "failed_shams": [],
+        "near_zero_clean_gap": [],
+        "reference_repeat_outside_tolerance": []
+      }
+    ],
+    "clean_gap_epsilon": 0.001,
+    "complete_group_coverage": true,
+    "eligible_groups": 1,
+    "exclusions": [],
+    "mean_candidate_effect": 8.0625,
+    "mean_loss": 0.0,
+    "mean_reference_effect": 8.0625,
+    "mean_reference_repeat_effect": 8.0625,
+    "planned_groups": 1,
+    "predicted_direction": "increase",
+    "schema_version": "paired-assessment.v1"
+  },
+  "branches": [
+    {
+      "artifact_digest": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+      "forward_hooks_restored": true,
+      "measurement_cache_hits": 0,
+      "provenance": {
+        "activation_cache_hits": 0,
+        "cache_policy": "bypass_measurements.v1",
+        "capability_proof_id": "sha256:e99c3feb80a1c4edcf7617bcb4aa31bfefc2b2b62de229e1e2a99d1eef9a21eb",
+        "execution_id": "9ae350ea-dc75-40c8-aa9c-56e57cc20766",
+        "forward_passes": 12,
+        "kv_cache_hits": 0,
+        "response_cache_hits": 0,
+        "score_cache_hits": 0,
+        "scored_arms": 8
+      },
+      "revision": "83680bf550cb5e2b4c5a03b72697a882db859aa9",
+      "role": "reference",
+      "runtime_fingerprint": "sha256:2463779057d9d864d57514df6b5dffc20141cf3bbff78288512b6f5a8b1460a8",
+      "target_id": "reference",
+      "worker_receipt_id": "900499b4-f2cd-4b58-b568-cbfe95001bfd"
+    },
+    {
+      "artifact_digest": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+      "forward_hooks_restored": true,
+      "measurement_cache_hits": 0,
+      "provenance": {
+        "activation_cache_hits": 0,
+        "cache_policy": "bypass_measurements.v1",
+        "capability_proof_id": "sha256:e99c3feb80a1c4edcf7617bcb4aa31bfefc2b2b62de229e1e2a99d1eef9a21eb",
+        "execution_id": "9ae350ea-dc75-40c8-aa9c-56e57cc20766",
+        "forward_passes": 12,
+        "kv_cache_hits": 0,
+        "response_cache_hits": 0,
+        "score_cache_hits": 0,
+        "scored_arms": 8
+      },
+      "revision": "83680bf550cb5e2b4c5a03b72697a882db859aa9",
+      "role": "reference_repeat",
+      "runtime_fingerprint": "sha256:2463779057d9d864d57514df6b5dffc20141cf3bbff78288512b6f5a8b1460a8",
+      "target_id": "reference",
+      "worker_receipt_id": "a8ca185b-0bd1-4852-9104-d155f42f2653"
+    },
+    {
+      "artifact_digest": "sha256:288a61231d30b6b9fab4864373838c70ef7cd787435a945c7dbd39d85d2a16d4",
+      "forward_hooks_restored": true,
+      "measurement_cache_hits": 0,
+      "provenance": {
+        "activation_cache_hits": 0,
+        "cache_policy": "bypass_measurements.v1",
+        "capability_proof_id": "sha256:1a04dc42ec8adb545aaa56258da114b3b935c80331feb621aa8c76d4d591c4f3",
+        "execution_id": "9ae350ea-dc75-40c8-aa9c-56e57cc20766",
+        "forward_passes": 12,
+        "kv_cache_hits": 0,
+        "response_cache_hits": 0,
+        "score_cache_hits": 0,
+        "scored_arms": 8
+      },
+      "revision": "83680bf550cb5e2b4c5a03b72697a882db859aa9",
+      "role": "candidate",
+      "runtime_fingerprint": "sha256:439e85f939df10d3ff54b4ba2779c3b7e4be3587958b89ad132c370ba6bc9b9b",
+      "target_id": "alias",
+      "worker_receipt_id": "378c9d3c-1b0d-4701-be21-be0cac84ae59"
+    }
+  ],
+  "capability_proof": {
+    "id": "sha256:f8bc3160d1ee0bb194c29ff9b48e02ddfa12920eaf898e4fb4bf34988e392034",
+    "measurements": {
+      "forward_hooks_restored": true,
+      "forward_passes": 12,
+      "hidden_size": 4096,
+      "layers": 36,
+      "parity_error": 5.960464477539063e-08,
+      "prompt_tokens": 5,
+      "sham_error": 0.0,
+      "vocabulary_size": 151936
+    },
+    "profile": {
+      "adapter_version": "transformer-forensics-3",
+      "cache_policy": "bypass_measurements.v1",
+      "dependencies": {
+        "safetensors": "0.8.0",
+        "tokenizers": "0.22.2",
+        "torch": "2.6.0+cu124",
+        "transformers": "5.12.1"
+      },
+      "device": "cuda",
+      "dtype": "bfloat16",
+      "hardware_digest": "sha256:dfd080b6515a236ce9eecec1b519e1a556e5800800403d30c92f3168cd855ed0",
+      "hook_map": {
+        "attn": "self_attn",
+        "mlp": "mlp",
+        "residual": "model.layers"
+      },
+      "loader": "neutrino-trtc-v4",
+      "runtime_fingerprint": "sha256:a1c502c9e614fef841846e8c8a6d6eb60fff5d1685734ba4941372012b456d0c",
+      "worker_digest": "sha256:13d35c8ba669bf3aeaa14dfa8a2729b75e0f1c6bd62ae95cc4fbc87d767f6183"
+    },
+    "profile_digest": "sha256:28389fec6dfacb3ef1f5d694cdb9e898c8ffe4fc551a137033e47f3993e06c3c",
+    "status": "eligible"
+  },
+  "device": "cuda",
+  "dtype": "bfloat16",
+  "fermion_loader_version": "0.2.22",
+  "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+  "gpu_device_capacity_mib": 8188,
+  "gpu_sampling_scope": "whole GPU including other processes",
+  "host_memory_cap_mib": 12288,
+  "junit_digest": "sha256:9eb74018f688e088edfe829169ad112b9e2cdf26d3cfd9d9d2fd58ec51c1549c",
+  "model": "FermionResearch/Neutrino-8B",
+  "plan_digest": "sha256:36c0a00c1f7e6a18a02f3b86b735d0d4f7ac09e226a9d70f2ad5471e14fdd03f",
+  "process_measurement": {
+    "elapsed_seconds": 452.047,
+    "exit_code": 0,
+    "gpu_device_baseline_mib": 507,
+    "gpu_device_peak_mib": 4675,
+    "gpu_device_samples": 510,
+    "peak_process_tree_rss_bytes": 10206818304,
+    "rss_interval_seconds": 0.2,
+    "rss_samples": 2035
+  },
+  "reference_repeat_within_tolerance": true,
+  "scope": "registration and one-group development fixture surveillance",
+  "shams_within_tolerance": true
+}

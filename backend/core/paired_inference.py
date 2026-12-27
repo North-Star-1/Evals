@@ -69,6 +69,7 @@ class ProductionPairedExecutor:
         limits = _preflight(
             claim.plan, claim.matched_controls, donors, reference, candidate,
             shared_artifacts=_reference_basis(claim, candidate),
+            paired_activation_limit=claim.frozen_plan.paired_activation_limit,
         )
         if journal is not None and journal.cancelled():
             raise PairedInferenceError("cancelled")
@@ -156,7 +157,7 @@ def _reference_basis(claim: PairedVerificationClaim, candidate: LocalCheckpoint)
 def _preflight(
     plan: DiagnosticPlan, controls: dict[str, CapitalControl], donors: dict[str, str],
     reference: LocalCheckpoint, candidate: LocalCheckpoint | None = None,
-    *, shared_artifacts: set[str] | None = None,
+    *, shared_artifacts: set[str] | None = None, paired_activation_limit: int | None = None,
 ) -> dict:
     if plan.mode != "validation" or plan.dataset is None or plan.frozen_hypothesis is None:
         raise PairedInferenceError("paired_plan_unavailable")
@@ -189,13 +190,15 @@ def _preflight(
         estimate = total_cost([(branches[0], branches[1], 0)])
         bounds = ComparisonLimits(
             max_forward_passes=min(checkpoint.entry.caps.max_forward_passes for checkpoint in checkpoints),
-            max_activation_elements=min(plan.resource_limit.max_activation_elements,
+            max_activation_elements=min(paired_activation_limit or plan.resource_limit.max_activation_elements,
                                         *(checkpoint.entry.caps.max_activation_elements for checkpoint in checkpoints)),
             max_memory_mb=limits["max_memory_mb"],
         )
         if exceeded_limits(estimate, bounds):
             raise PairedInferenceError("paired_budget_unavailable")
-        limits.update(alignment_digest=alignment_digest, resource_estimate=estimate)
+        limits.update(max_activation_elements=bounds.max_activation_elements,
+                      device=reference.profile["device"], dtype=reference.profile["dtype"],
+                      alignment_digest=alignment_digest, resource_estimate=estimate)
         return limits
 
     # The authenticated reference collection still reads the original single-checkpoint plan.
@@ -281,7 +284,7 @@ def _capital_adapter(checkpoint: LocalCheckpoint, plan: DiagnosticPlan, *, allow
     entry = checkpoint.entry
     return TransformerForensicsAdapter(
         model_id=entry.model_id, revision=entry.revision, prompt=plan.inputs[0].prompt,
-        checkpoint=entry, cache=checkpoint.cache, runtime_fingerprint=checkpoint.profile["fingerprint"],
+        checkpoint=entry, cache=checkpoint.cache, runtime_fingerprint=checkpoint.profile["fingerprint"], device=entry.device,
         **({"allow_derived": True} if allow_derived else {}),
     )
 
@@ -346,6 +349,15 @@ def _collect_branch(
                 )
         except CacheUseError as exc:
             raise PairedInferenceError("measurement_cache_reuse") from exc
+        finally:
+            if entry.device == "cuda":
+                from gc import collect
+
+                torch = adapter.torch
+                adapter.clear_hooks()
+                del adapter
+                collect()
+                torch.cuda.empty_cache()
         cells.update((cell.cell_id, cell) for cell in fresh)
         forward_passes += forwards.count
     return PairedBranch(
@@ -370,6 +382,7 @@ def _summarize(
     return PairedInferenceResult(
         execution_id=claim.execution.id, plan_digest=claim.frozen_plan.digest, source_manifest_digest=claim.source_manifest_digest,
         dataset_digest=plan.dataset.dataset_digest, metric=plan.metric.name, units=plan.metric.units,
+        device=limits.get("device", "cpu"), dtype=limits.get("dtype", "float32"),
         branches=branches, **reduce_paired_measurements(claim.frozen_plan, branches, plan),
         alignment_digest=limits["alignment_digest"], resource_estimate=limits["resource_estimate"],
     )
@@ -390,8 +403,12 @@ def _watch_verification_parent() -> Event:
 
 
 def _pair_child(path, claim, donors, reference, candidate, limits, channel=None):
+    from backend.core import neutrino_runtime
+
     finished = _watch_verification_parent()
     try:
+        if reference.entry.adapter == neutrino_runtime.ADAPTER:
+            neutrino_runtime.cap_worker_memory(limits["max_memory_mb"])
         result = _summarize(claim, (
             _collect_branch("reference", reference, claim, donors, channel),
             _collect_branch("reference_repeat", reference, claim, donors, channel),

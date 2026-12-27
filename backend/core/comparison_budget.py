@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field, NonNegativeInt
 
-from backend.core.forensics_budget import _float32_weight_bytes
+from backend.core.forensics_budget import checkpoint_weight_bytes
 from backend.schemas.entities import StrictModel
 
 
@@ -49,7 +49,7 @@ class ResourceShape:
     @classmethod
     def read(cls, snapshot: Path, profile: dict):
         arch = profile["architecture"]
-        weights = _float32_weight_bytes(snapshot / "model.safetensors")
+        weights = checkpoint_weight_bytes(snapshot, profile)
         return cls(weights, arch["hidden_size"], arch["vocab_size"], arch["layers"], arch["attention_heads"])
 
     def estimate(self, name, *, lengths, repeats, sites, heads, generation_tokens, score_passes) -> BranchCost:

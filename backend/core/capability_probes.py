@@ -124,8 +124,12 @@ def operation_is_approved(entry: ApprovedCheckpoint, operation: Operation) -> bo
 
 
 def device_unavailable_reason(entry: ApprovedCheckpoint) -> str | None:
+    from backend.core import neutrino_runtime
+
     if entry.device != "cuda":
         return None
+    if entry.adapter == neutrino_runtime.ADAPTER:
+        return None if neutrino_runtime.accelerator_available() else "cuda_bfloat16_unavailable"
     try:
         import torch
 
@@ -136,6 +140,7 @@ def device_unavailable_reason(entry: ApprovedCheckpoint) -> str | None:
 
 
 def capability_profile(entry: ApprovedCheckpoint, runtime: dict | None) -> CapabilityProfile:
+    from backend.core import neutrino_runtime
     from backend.core.forensics_adapter import TransformerForensicsAdapter
 
     source = files("backend.core")
@@ -146,6 +151,8 @@ def capability_profile(entry: ApprovedCheckpoint, runtime: dict | None) -> Capab
     }
     worker["python"] = sys.version
     worker["threads"] = [environ.get(name) for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS")]
+    if entry.adapter == neutrino_runtime.ADAPTER:
+        worker["neutrino_runtime.py"] = _sha256_digest(source.joinpath("neutrino_runtime.py").read_bytes())
     architecture = DEFAULT_ARCHITECTURES[runtime["architecture"]["family"]] if runtime else None
     hooks = {"residual": architecture.block_path, "attn": architecture.attention_attr,
              "mlp": architecture.mlp_attr} if architecture else {}
@@ -172,7 +179,7 @@ def probe_registration(model, event_id: UUID, clock) -> tuple[list[CapabilityPro
     composition_reason = entry.execution_unavailable_reason
     if composition_reason != "unverified_derived_checkpoint":
         reason = reason or composition_reason
-    elif entry.dtype not in {None, "float32"}:
+    elif not entry.supports_derived_profile:
         reason = reason or "unverified_execution_profile"
     if reason is None:
         try:
@@ -256,7 +263,7 @@ def _observe_operations(entry, cache, runtime, profile, operations):
 
     adapter = TransformerForensicsAdapter(
         model_id=entry.model_id, revision=entry.revision, prompt=_PROMPT, patch_prompt=_DONOR,
-        checkpoint=entry, cache=cache, runtime_fingerprint=runtime["fingerprint"], allow_derived=True,
+        checkpoint=entry, cache=cache, runtime_fingerprint=runtime["fingerprint"], allow_derived=True, device=entry.device,
     )
     try:
         architecture = adapter.describe_architecture()
@@ -270,7 +277,7 @@ def _observe_operations(entry, cache, runtime, profile, operations):
                      and tokenizer.encode(row["text"], add_special_tokens=False) == [row["id"]])
         vocabulary = adapter.model.get_input_embeddings().num_embeddings
         expected = runtime["architecture"]
-        if (str(adapter.tokens.device) != profile.device or architecture["dtype"] != profile.dtype
+        if (adapter.tokens.device.type != profile.device or architecture["dtype"] != profile.dtype
                 or architecture["component_sites"] != profile.hook_map
                 or architecture["layer_count"] != expected["layers"] or architecture["hidden_width"] != expected["hidden_size"]
                 or architecture["attention_heads"] != expected["attention_heads"] or vocabulary != expected["vocab_size"]
@@ -306,9 +313,13 @@ _RESULT = TypeAdapter(dict[Operation, OperationProbe])
 
 
 def _probe_child(path, entry, cache, runtime, profile, operations):
+    from backend.core import neutrino_runtime
+
     try:
         if capability_profile(entry, runtime).digest != profile.digest:
             raise ValueError("The probe worker does not match the frozen profile")
+        if entry.adapter == neutrino_runtime.ADAPTER:
+            neutrino_runtime.cap_worker_memory(entry.caps.max_memory_mb)
         results = _observe_operations(entry, cache, runtime, profile, operations)
     except Exception:
         results = {operation: unavailable("probe_model_load_or_profile_failed") for operation in operations}
@@ -316,6 +327,7 @@ def _probe_child(path, entry, cache, runtime, profile, operations):
 
 
 def execute_probe(entry, cache, runtime, profile, operations) -> dict[Operation, OperationProbe]:
+    from backend.core import neutrino_runtime
     from backend.core.investigation_worker import supervise_inference, utcnow
 
     with TemporaryDirectory(prefix="evals-capability-") as directory:
@@ -323,7 +335,8 @@ def execute_probe(entry, cache, runtime, profile, operations) -> dict[Operation,
         child = get_context("spawn").Process(target=_probe_child, args=(path, entry, cache, runtime, profile, operations))
         child.start()
         try:
-            reason, _ = supervise_inference(child, utcnow() + timedelta(seconds=60), {
+            timeout = 240 if entry.adapter == neutrino_runtime.ADAPTER else 60
+            reason, _ = supervise_inference(child, utcnow() + timedelta(seconds=timeout), {
                 "max_memory_mb": entry.caps.max_memory_mb,
             })
             if not reason and not child.exitcode and path.is_file():

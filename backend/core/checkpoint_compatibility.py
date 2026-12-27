@@ -165,6 +165,8 @@ def site_basis(reference, candidate, shared_artifacts: set[str]) -> dict:
     left, right = reference.profile, candidate.profile
     if left["architecture"] != right["architecture"]:
         raise AlignmentError("architecture_mismatch")
+    if (left.get("device"), left.get("dtype")) != (right.get("device"), right.get("dtype")):
+        raise AlignmentError("execution_profile_mismatch")
     if (reference.entry.files["config.json"] != candidate.entry.files["config.json"]
             or left["inference_settings"] != right["inference_settings"]):
         raise AlignmentError("site_semantics_unverified")

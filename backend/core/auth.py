@@ -37,6 +37,7 @@ class Role(str, Enum):
     REVIEWER = "reviewer"
     VIEWER = "viewer"
     WORKER = "worker"
+    CI = "ci"
 
 
 class Permission(str, Enum):
@@ -53,6 +54,7 @@ class Permission(str, Enum):
     CAMPAIGN_WRITE = "campaign:write"
     TENSOR_EXPORT = "tensor:export"
     TRIAL_REPORT = "trial:report"
+    CI_VERIFY = "ci:verify"
 
 
 ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
@@ -88,6 +90,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
         }
     ),
     Role.WORKER: frozenset({Permission.TRIAL_REPORT}),
+    Role.CI: frozenset({Permission.CI_VERIFY}),
 }
 
 

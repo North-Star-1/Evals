@@ -13,6 +13,9 @@ from backend.core.investigation_redaction import redact_investigation
 from backend.schemas.entities import StrictModel
 
 
+DIAGNOSTIC_COLLECTORS = {"AD1": "checkpoint-ad1.v1", "BE3": "checkpoint-be3.v1", "BE1": "checkpoint-be1.v1"}
+
+
 # A registry version is an experiment. A supported method also needs a
 # corresponding evaluator and independently reproduced reference evidence.
 PROTOCOLS = {
@@ -40,6 +43,8 @@ SCORER_REGISTRY: dict[str, dict[str, str]] = {
     "normalized-match-v1": {"kind": "behavioral", "description": "Case- and whitespace-normalized match"},
     "contains-v1": {"kind": "behavioral", "description": "Substring inclusion match"},
     "calibration-brier-v1": {"kind": "calibration", "description": "Brier score / confidence calibration"},
+    "activation-alert-v1": {"kind": "drift", "description": "Held-out activation alert rates"},
+    "visible-step-pairs-v1": {"kind": "behavioral", "description": "Paired changes under visible step controls"},
     "causal-restoration-v1": {"kind": "mechanistic", "description": "Activation patching restoration score"},
     "logit-lens-v1": {"kind": "mechanistic", "description": "Layer-wise logit lens agreement"},
     "sae-fidelity-v1": {"kind": "mechanistic", "description": "SAE reconstruction L2 and L0 sparsity"},
@@ -53,14 +58,14 @@ METHOD_ALLOWED_SCORERS: dict[str, tuple[str, ...]] = {
     "MI2": ("sae-fidelity-v1", "exact-match-v1"),
     "MI3": ("logit-lens-v1", "exact-match-v1"),
     "MI4": ("causal-restoration-v1", "exact-match-v1"),
-    "BE1": ("exact-match-v1", "normalized-match-v1", "contains-v1"),
+    "BE1": ("visible-step-pairs-v1", "exact-match-v1", "normalized-match-v1", "contains-v1"),
     "BE2": ("exact-match-v1", "normalized-match-v1"),
     "BE3": ("calibration-brier-v1", "exact-match-v1"),
     "OB1": ("exact-match-v1", "contains-v1"),
     "OB2": ("contains-v1", "exact-match-v1"),
     "OB3": ("exact-match-v1", "telemetry-latency-v1"),
     "OB4": ("telemetry-latency-v1", "exact-match-v1"),
-    "AD1": ("exact-match-v1", "causal-restoration-v1"),
+    "AD1": ("activation-alert-v1", "exact-match-v1", "causal-restoration-v1"),
     "AD2": ("exact-match-v1", "contains-v1"),
     "AD3": ("drift-delta-v1", "exact-match-v1"),
     "DX1": ("telemetry-latency-v1", "exact-match-v1"),
@@ -92,7 +97,7 @@ def validate_run_protocol(snapshot: dict, operation: str) -> None:
 def present_benchmark(spec: dict) -> dict:
     if spec.get("status") == "supported" and "verification_status" not in spec:
         spec = {**spec, "status": "unverified", "verification_status": "legacy_unverified"}
-    if spec.get("collector") == "checkpoint-ad3.v1":
+    if spec.get("collector") in (*DIAGNOSTIC_COLLECTORS.values(), "checkpoint-ad3.v1"):
         return {**spec, "unavailable_reason": None}
     try:
         paired_protocol(spec["id"], spec["scorer_version"])
@@ -106,8 +111,9 @@ def method_catalog(versions):
     methods = []
     for identifier, (name, requirement) in PROTOCOLS.items():
         supported = [v["version"] for v in versions if v["id"] == identifier and v["status"] == "supported"]
-        registered_ad3 = identifier == "AD3" and any(v.get("collector") == "checkpoint-ad3.v1" for v in versions)
-        status = "supported" if supported else "experimental" if identifier == "BE2" or registered_ad3 else "unsupported"
+        collector = {**DIAGNOSTIC_COLLECTORS, "AD3": "checkpoint-ad3.v1"}.get(identifier)
+        registered = collector is not None and any(v.get("collector") == collector for v in versions)
+        status = "supported" if supported else "experimental" if identifier == "BE2" or registered else "unsupported"
         methods.append({"id": identifier, "name": name, "requirement": requirement,
                         "status": status, "supported_versions": supported})
     return methods
@@ -197,6 +203,11 @@ class BenchmarkSpec(StrictModel):
 
 class BenchmarkRunRequest(StrictModel):
     investigation_id: UUID
+
+
+class CheckpointBenchmarkRunRequest(StrictModel):
+    reference_run_id: UUID | None = None
+    calibration_run_id: UUID | None = None
 
 
 class BenchmarkPromotion(StrictModel):

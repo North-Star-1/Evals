@@ -1,0 +1,38 @@
+{
+  "activation_atol": 1e-06,
+  "bundle_digest": "sha256:8791de86d457af9ddbcc4783a57a80b9304a9087cbdf36c63facb9527dee63de",
+  "first_mismatch": null,
+  "maximum_activation_absolute_error": 0.0,
+  "network_attempts": 0,
+  "network_boundary": "python_socket_and_child_process_audit",
+  "observations": [
+    {
+      "activation_exact_digest": true,
+      "activation_max_absolute_error": 0.0,
+      "activation_within_tolerance": true,
+      "id": "orchard",
+      "input_exact": true,
+      "output_exact": true
+    },
+    {
+      "activation_exact_digest": true,
+      "activation_max_absolute_error": 0.0,
+      "activation_within_tolerance": true,
+      "id": "geometry",
+      "input_exact": true,
+      "output_exact": true
+    },
+    {
+      "activation_exact_digest": true,
+      "activation_max_absolute_error": 0.0,
+      "activation_within_tolerance": true,
+      "id": "river",
+      "input_exact": true,
+      "output_exact": true
+    }
+  ],
+  "reference_decision": "FAIL",
+  "replayed_decision": "FAIL",
+  "schema_version": "dx2-local-result.v1",
+  "status": "matched"
+}

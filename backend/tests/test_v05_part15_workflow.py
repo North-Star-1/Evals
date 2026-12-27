@@ -1,20 +1,25 @@
 """A15 portable evidence and reference workflow."""
 
 from contextlib import closing, contextmanager
+from functools import partial
 import json
 from pathlib import Path
 import socket
 from threading import Thread
 from time import monotonic, sleep
+from uuid import UUID, uuid4
 
 import pytest
 import uvicorn
 
 from backend.api.app import create_app
-from backend.core.mechanistic_bundle import verify_bundle
+from backend.core.auth import Role
+from backend.core.idempotency import compute_request_hash
+from backend.core.mechanistic_bundle import SignedBundle, SignedRerun, compare_independent_rerun, main, verify_bundle
 from backend.core.mechanistic_contracts import load_tenant_trust
 from backend.core.mechanistic_lifecycle import MechanisticLifecycleError
 from backend.core.model_registry import file_digest
+from backend.core.rate_limit import RateLimitConfig
 from backend.core.storage import ControlPlaneStore
 from backend.tests.test_investigation_browser_contract import launch_browser, playwright_api
 from backend.tests.test_investigation_findings import body, post
@@ -25,6 +30,7 @@ from backend.tests.test_v05_part11_compiler import compiler_source
 from backend.tests.test_postgres_queue import postgres
 from backend.tests.test_v05_part01_source import fixture_id, signed_source
 from backend.tests.test_v05_part01_v041 import v041_plan
+from backend.tests.test_v05_production_paired_inference import pinned_target, set_operator_inputs
 from backend.tests.test_v05_registration_dispatch import checkpoint
 from backend.tests.test_v05_verification_holdout import queue
 
@@ -53,6 +59,41 @@ def test_a15_signed_download_recomputes_and_rejects_altered_arms(configured, var
     with pytest.raises(ValueError, match="bundle_digest_mismatch"):
         verify_bundle(json.dumps(bundle).encode(), trust, approvals, expected_tenant=case.tenant)
 
+
+def test_a15_offline_verifier_compares_independent_worker_receipts_before_verdict(configured, tmp_path, capsys):
+    case, study, candidate, trust, trust_path = configured
+    calibrated_policy(case, study)
+    contract = active_contract(case, "independent-replay")
+    manifest, selection = run_contract(case, contract, candidate, "block")
+    report = publish(case, {**manifest, "required": [selection]})["report"]
+    raw = case.client.get(f"{RELEASE}/{report['id']}/bundle").content
+    bundle = SignedBundle.model_validate_json(raw)
+    tenant = case.tenant
+    approvals = load_tenant_trust("EVALS_MECHANISTIC_APPROVAL_TRUST_FILE", tenant)
+    assert verify_bundle(raw, trust, approvals, expected_tenant=tenant, expected_decision=UUID(report["id"])).decision == "BLOCK"
+    with pytest.raises(ValueError, match="bundle_decision_mismatch"):
+        verify_bundle(raw, trust, approvals, expected_tenant=tenant, expected_decision=uuid4())
+    reviewer = {"Authorization": f"Bearer {case.tokens.issue_actor_token(tenant, uuid4(), Role.DEVELOPER)}"}
+    rerun_endpoint = f"/v1/verifications/{selection['run_id']}/rerun"
+    good = body(post(case.client, rerun_endpoint, headers=reviewer), 202)
+    execute_scored(case, contract, candidate, "block", good["run_id"])
+    run = body(case.client.get(good["status_url"] + "/receipt"), 200)
+    bundle_file = tmp_path / "release.json"
+    rerun_file = tmp_path / "rerun.json"
+    bundle_file.write_bytes(raw)
+    rerun_file.write_text(json.dumps(run), encoding="utf-8")
+    assert main([str(bundle_file), "--tenant", str(tenant), "--decision-trust", str(trust_path),
+                 "--approval-trust", str(case.approval_trust_file), "--rerun", str(rerun_file)]) == 0
+    _, agreement = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert agreement == {"run_id": good["run_id"], "compared_arms": 240,
+                         "maximum_absolute_difference": 0.0, "decision": "BLOCK"}
+    run["run"]["paired_result"]["branches"][0]["cells"][0]["scores"]["clean"] += 1
+    with pytest.raises(ValueError, match="bundle_rerun_digest_mismatch"):
+        compare_independent_rerun(bundle, SignedRerun.model_validate(run), trust)
+    altered = body(post(case.client, rerun_endpoint, headers=reviewer), 202)
+    execute_scored(case, contract, candidate, "null", altered["run_id"])
+    with pytest.raises(ValueError, match="bundle_rerun_arm_disagreement"):
+        compare_independent_rerun(bundle, SignedRerun.model_validate(body(case.client.get(altered["status_url"] + "/receipt"), 200)), trust)
 
 def distinct_targets(checkpoint):
     reference, _, weights = checkpoint
@@ -107,11 +148,38 @@ def test_a15_incompatible_challenge_never_claims_holdout(configured, checkpoint)
     assert verify_bundle(raw, trust, approvals, expected_tenant=case.tenant).unavailable_components == 1
 
 
+def test_a15_pinned_qwen_challenge_stops_before_holdout(compiler_source, tmp_path, monkeypatch):
+    case = compiler_source
+    reference, layers = pinned_target(case, "gpt2", "reference")
+    candidate, _ = pinned_target(case, "qwen", "incompatible")
+    candidate["family_id"] = fixture_id(25)
+    set_operator_inputs(case, tmp_path, monkeypatch, [reference, candidate])
+    case.request["reference_version_id"] = queue(case, reference)["model_version"]["id"]
+
+    def pin_source(records):
+        records["source_eligibility.json"]["num_layers"] = layers
+        for member in ("model_identity.json", "source_eligibility.json", "run.json", "rerun.json"):
+            records[member]["checkpoint_digest"] = compute_request_hash(reference["files"])
+
+    case.install_package = partial(case.install_package, edit_records=pin_source)
+    selection = active_contract(case, "pinned-qwen-compatibility")
+    model = queue(case, candidate)["model_version"]
+    receipt = body(post(case.client, "/v1/verifications", {
+        **selection, "candidate_version_id": model["id"], "compatibility_challenge": True,
+    }), 202)
+    run = body(case.client.get(receipt["status_url"]), 200)
+    assert run["status"] == "rejected" and "execution" not in run
+    assert run["compatibility_reasons"] == ["candidate_family_mismatch", "architecture_mismatch", "tokenizer_mismatch"]
+    with closing(ControlPlaneStore(case.database)) as store:
+        assert store._conn.execute("SELECT COUNT(*) FROM verification_holdout_reservations").fetchone()[0] == 0
+
+
 @contextmanager
 def browser_api(case):
     if not (Path(__file__).resolve().parents[2] / "node_modules/yaml/browser/index.js").is_file():
         pytest.skip("Install the frontend YAML dependency in the repository root")
-    app = create_app(db_path=case.database, token_service=case.tokens, inline_investigation_worker=False)
+    app = create_app(db_path=case.database, token_service=case.tokens, inline_investigation_worker=False,
+                     rate_limit_config=RateLimitConfig(ip_limit=1000))
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
@@ -173,6 +241,7 @@ def test_a15_browser_connects_finding_to_all_three_signed_outcomes(configured, c
         for target, expected, variant in (("changed", "BLOCK", "block"), ("unchanged", "PASS", "exact"),
                                           ("incompatible", "INSUFFICIENT EVIDENCE", None)):
             page.locator("#reference-target").fill(target)
+            page.locator("#reference-lineage").select_option({"changed": "derived_from", "unchanged": "alias_of"}.get(target, ""))
             click("Register candidate")
             expect(page.locator("#reference-status")).to_contain_text("Registration:")
             event_id = page.locator("#reference-event-id").input_value()
