@@ -301,7 +301,7 @@ def summarize_validation(rows: list[dict], *, site_id: str, sham_tolerance: floa
         "localization_class": "output_state_restoration" if all_trivial_restoration else "intermediate_mechanism",
         "mechanism_supported": (result == "supported") and not all_trivial_restoration,
         "counterexamples": [row for row in measured if row["used_for_group_estimate"] and (
-            row["matched_effect"] <= 0 if direction == "increase" else row["matched_effect"] >= 0
+            row["matched_effect"] < 0 if direction == "increase" else row["matched_effect"] > 0
         )],
         "outcome": result,
     }

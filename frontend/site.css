@@ -1,0 +1,57 @@
+@font-face{font-family:Jakarta;src:url(fonts/plus-jakarta-sans-latin.woff2)}
+@font-face{font-family:Mono;src:url(fonts/jetbrains-mono-latin.woff2)}
+:root{color-scheme:dark;--ink:#f3f2ec;--sub:#bab9b3;--rule:#393937;--gold:#ffc454;--mono:Mono,Consolas,monospace}
+*{box-sizing:border-box}
+body{font:500 17px/1.65 Jakarta,system-ui;color:var(--ink);background:#151515;margin:0 auto;width:min(89%,1340px)}
+header,nav,.links,.brand,.axis,figcaption,dialog form{display:flex;align-items:center;gap:1.6rem;flex-wrap:wrap}
+header,.axis,figcaption,dialog form{justify-content:space-between}
+header{padding:23px 0;border-bottom:1px solid var(--rule)}
+.brand{font-size:24px;font-weight:800;gap:10px;letter-spacing:-1px}
+.brand img{width:32px}
+nav{font-size:15px}
+a{color:inherit;text-decoration:none}
+button,summary,label{cursor:pointer}
+a:hover,summary:hover{color:var(--gold)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:6%;padding:7% 0;border-bottom:1px solid var(--rule)}
+.hero{align-items:center;min-height:min(75vh,820px)}
+small,.axis{font:13px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:var(--gold)}
+h1,h2{font-family:var(--mono);line-height:1.08;letter-spacing:-.067em;margin:24px 0}
+h1{font-size:clamp(39px,5.36vw,81px)}
+em{font-style:normal;color:var(--gold)}
+h2{font-size:clamp(30px,3.2vw,48px)}
+p{color:var(--sub);margin:0 0 24px;max-width:50ch}
+.links{gap:12px;margin-top:34px}
+.action{display:inline-flex;align-items:center;justify-content:center;background:transparent;color:var(--ink);border:1px solid #686762;padding:12px 18px;font:600 14px Jakarta;min-height:47px;border-radius:4px}
+.action:hover{color:var(--gold);border-color:var(--gold)}
+.primary{background:var(--gold);border-color:var(--gold);color:#161616}
+.primary:hover{background:#ffd785;color:#111}
+figure{margin:0;min-width:0;border:1px solid #484744;background:#1d1d1c;font:14px var(--mono);padding:0 6%;border-radius:5px}
+figcaption{padding:23px 0;border-bottom:1px solid var(--rule)}
+figcaption b{font-size:17px;font-weight:500}
+figcaption small,.axis{color:var(--sub);font-size:11px}
+.tokens{display:grid;grid-template-columns:auto 1fr;gap:14px 5%;padding:27px 0;border-bottom:1px solid var(--rule);color:var(--sub)}
+code{font:inherit;color:var(--ink)}
+mark{background:#463921;color:#ffcf72;padding:2px 3px}
+.axis{padding:24px 0 12px;gap:6px}
+#plot button{width:100%;display:grid;grid-template-columns:9em 1fr 3.6em;gap:3%;align-items:center;text-align:left;background:none;border:0;color:var(--sub);font:inherit;padding:12px 0}
+#plot button:hover{color:white}
+#plot button[aria-pressed=true]{color:var(--gold)}
+i{height:15px;background:repeating-linear-gradient(90deg,currentColor 0 4px,transparent 4px 6px);transform-origin:left}
+button:nth-child(1) i{width:16%}button:nth-child(2) i{width:40%}button:nth-child(4) i{width:52%}
+output{display:block;line-height:1.6;min-height:92px;padding:18px 0;border-top:1px solid var(--rule);margin-top:14px;font-size:13px;color:var(--sub)}
+fieldset{margin:0;border:0;padding:0;font-size:15px}
+legend{font-weight:700;margin-bottom:9px}
+label{display:inline-block;margin-right:12px;padding:6px 0}
+input{accent-color:var(--gold)}
+#method,.note{font-size:14px;margin-top:16px}
+#review nav{color:var(--gold)}
+dialog{background:#181818;border:1px solid #555;width:min(95vw,1000px);padding:18px}
+dialog::backdrop{background:#000c}
+video{display:block;width:100%;max-height:70vh;margin:15px 0}
+@media(max-width:1050px){section{gap:4%}figure{font-size:12px}.links .action{padding:10px;font-size:13px}}
+@media(max-width:860px){section{display:block;padding:55px 0}.hero{min-height:0}figure{margin-top:44px}header nav{display:none}h1{font-size:clamp(32px,9vw,64px)}header{gap:10px}.brand{font-size:18px}.brand img{width:25px}.action{padding:9px 12px;font-size:13px}figcaption{gap:8px}.tokens{gap:10px}.axis{font-size:10px}#plot button{grid-template-columns:8.4em 1fr 3.5em}.hero p{font-size:16px}}
+@media(max-width:440px){.tokens{grid-template-columns:1fr}.tokens code{margin-bottom:7px}figure{padding:0 5%}.links{gap:7px}.links .action{font-size:12px}header .action{font-size:12px}.axis{letter-spacing:0}}
+
+#example label{display:block;border-bottom:1px solid var(--rule);padding:12px 0}
+#example label:has(input:checked){color:var(--gold)}

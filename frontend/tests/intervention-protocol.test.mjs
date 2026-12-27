@@ -113,3 +113,16 @@ test("small effects remain reconstructable alongside the selected tokens and dev
   assert.ok(text.some(line => line.startsWith("Device cpu")));
   assert.ok(text.includes("Sham control passed."));
 });
+
+test("probability bars distinguish measured zero from a missing result", () => {
+  const panel = render("patch", { effect: null, sham_effect: 0 }, [
+    { condition: "baseline", score: 0 },
+    { condition: "sham", score: 0.001 },
+    { condition: "intervention", score: null },
+  ]);
+  const meters = node => node.tag === "meter" ? [node] : node.children.flatMap(meters);
+  assert.deepEqual(meters(panel).map(bar => [bar.ariaLabel, bar.value, bar.max]), [
+    ["Baseline next-token probability", 0, 1],
+    ["Sham next-token probability", 0.001, 1],
+  ]);
+});

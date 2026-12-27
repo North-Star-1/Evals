@@ -1,0 +1,28 @@
+{
+  "qwen": {
+    "model": "Qwen/Qwen2.5-0.5B",
+    "revision": "060db6499f32faf8b98477b0a26969ef7d8b9987",
+    "files": {
+      "vocab.json": "sha256:ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "generation_config.json": "sha256:8c970692323e3ea0e9b8b0a4dca79388d31226e41f83c9fd6014804280ebf6e8",
+      "tokenizer_config.json": "sha256:c91efca15ceff6e9ee9424db58a6f59cd41294e550a86cbd07e3c1fb500b34f9",
+      "merges.txt": "sha256:599bab54075088774b1733fde865d5bd747cbcc7a547c5bc12610e874e26f5e3",
+      "config.json": "sha256:479dcf0c5286339e41ad3992cd08ae88a467c4187587936248e2b7c96283484b",
+      "model.safetensors": "sha256:88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342",
+      "tokenizer.json": "sha256:c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539"
+    }
+  },
+  "neutrino": {
+    "model": "FermionResearch/Neutrino-8B",
+    "revision": "83680bf550cb5e2b4c5a03b72697a882db859aa9",
+    "files": {
+      "merges.txt": "sha256:8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+      "tokenizer_config.json": "sha256:02e7044c846290e910d9c9deca9812315d64be56a6aeee3cfbedc99d177644c4",
+      "tokenizer.json": "sha256:aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4",
+      "vocab.json": "sha256:ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+      "config.json": "sha256:b589426e255e9616a6a755a00e73c9d6a49dbadff91dfb58ecb45251a93262b7",
+      "neutrino-8b_v4.bin": "sha256:016c6f362ad237a8cf4043601efbc1e766574f76ea58691e78fdef51b4155fa0",
+      "generation_config.json": "sha256:2537909d4312b7155b60fe0aee96d342de1a00b7841ed3e7eba4c3835d16d8ae"
+    }
+  }
+}

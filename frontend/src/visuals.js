@@ -1,3 +1,4 @@
+import { activationDistribution } from "./lab.js";
 /* Presentation-only instrumentation for the workspace.
  * Everything drawn here is copied from text that app modules already rendered
  * from server responses. This module never invents evidence, never sends a
@@ -154,7 +155,7 @@ function scoreChart(arms) {
 function renderEffect() {
   const host = $("effect-viz");
   if (!host) return;
-  const arms = armScores();
+  const arms = $("comparison-evidence").dataset.controlled === "yes" ? [] : armScores();
   if (!arms.length) {
     host.hidden = true;
     if (host.childElementCount) host.replaceChildren();
@@ -194,6 +195,7 @@ function renderEffect() {
 }
 
 function renderPairs() {
+  if ($("comparison-evidence").dataset.controlled === "yes") return;
   for (const pair of document.querySelectorAll("#comparison-evidence .comparison-pair")) {
     if (pair.dataset.viz === "1") continue;
     const columns = pair.querySelector(".comparison-columns");
@@ -282,6 +284,8 @@ function renderForensics() {
     parts.push(fx);
   }
   if (summaries) {
+    const distribution = activationDistribution(summaries, data.activation_histograms);
+    if (distribution) parts.push(distribution);
     const layers = Object.entries(summaries).filter(([, summary]) => summary && Number.isFinite(Number(summary.mean)));
     if (layers.length) {
       parts.push(node("p", "viz-kicker", "Mean activation by layer · min–max whisker"));

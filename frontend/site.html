@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>EVALS · Model forensics</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script type="module" src="src/site.js"></script>
+</head>
+<body>
+<header><a class="brand" href="/"><img src="mark.svg" alt="">EVALS</a>
+<nav><a href="#example">Experiment</a><a href="#review">Review</a><a href="/docs">API docs ↗</a></nav>
+<a class="action" href="/app/">Open workspace ↗</a></header>
+<main>
+  <section class="hero">
+    <div>
+      <small>01 / Model forensics</small>
+      <h1>Trace a change<br>across <em>layers.</em></h1>
+      <p>Compare prompts on a pinned checkpoint. Patch activations, challenge a hypothesis and give another engineer the evidence to reproduce it.</p>
+      <div class="links"><a class="action primary" href="/app/?models=1#investigations">Connect a model →</a>
+      <button id="watch" class="action">▷ &nbsp;Watch demo · 0:30</button></div>
+    </div>
+    <figure>
+      <figcaption><b>Patch sweep</b><small>Illustrative data</small></figcaption>
+      <div class="tokens"><span>Donor</span><code>The review was <mark>positive</mark></code>
+      <span>Recipient</span><code>The review was <mark>negative</mark></code></div>
+      <div class="axis">Layer / component <span>Δ margin · nats</span></div>
+      <div id="plot" role="group" aria-label="Inspect an illustrative token position">
+        <button aria-pressed="false"><span>00 &nbsp;Residual</span><i></i>+0.08</button>
+        <button aria-pressed="false"><span>03 &nbsp;MLP</span><i></i>+0.20</button>
+        <button aria-pressed="true"><span>07 &nbsp;Attention</span><i></i>+0.50</button>
+        <button aria-pressed="false"><span>11 &nbsp;Residual</span><i></i>+0.26</button>
+      </div>
+      <output id="readout" aria-live="polite">Layer 07 · Attention has the largest shift in this example. Test it on unseen inputs.</output>
+    </figure>
+  </section>
+  <section id="example">
+    <div><small>02 / Experiment design</small><h2>What do you want to investigate?</h2>
+    <p>Bring your own prompts and an approved model. Choose the question first, then inspect what your access allows.</p></div>
+    <div>
+      <fieldset><legend>Choose an experiment</legend>
+        <label><input type="radio" name="experiment" value="compare" checked> Compare responses</label>
+        <label><input type="radio" name="experiment" value="inspect"> Inspect activations</label>
+        <label><input type="radio" name="experiment" value="patch"> Patch a representation</label>
+        <label><input type="radio" name="experiment" value="ablate"> Remove a signal</label>
+      </fieldset>
+      <p id="method" role="status">Change an instruction, context or output format. Compare the two responses against your expected answer with matched seeds.</p>
+      <a class="action primary" id="draft" href="/app/#investigations">Compare responses →</a>
+      <p class="note">A hosted inference API can return text and selected metadata. Inspecting internal layers requires a compatible checkpoint and permission.</p>
+    </div>
+  </section>
+  <section id="review">
+    <div><small>03 / Independent review</small><h2>Can someone else reproduce it?</h2></div>
+    <div><p>Freeze the proposed explanation and test it on unseen inputs with controls. Keep null, opposite and inconclusive results in the review.</p>
+    <p>A reviewer can reopen the plan and inspect each run. A supported finding can become a versioned contract for checking later checkpoints.</p>
+    <nav><a href="/app/#reference">Verify a finding →</a><a href="/app/#drift">Inspect drift →</a></nav></div>
+  </section>
+</main>
+<dialog id="walkthrough" aria-labelledby="demo-title">
+  <form method="dialog"><b id="demo-title">Investigation walkthrough</b><button class="action">Close ×</button></form>
+  <video controls playsinline preload="none" poster="/app/workflow.png" src="/app/workflow.mp4" aria-label="Silent, captioned walkthrough of a model investigation"></video>
+  <details><summary>Read the walkthrough</summary><p>Choose an approved checkpoint, select white-box access and check capabilities. Align the token positions in your two prompts. Patch donor activations and run a sweep. Compare candidate margins against controls. Freeze one site for validation on unseen pairs, then share the plan and run history for independent review. The values shown are illustrative.</p></details>
+</dialog>
+<script type="module" src="/app/src/video.js"></script>
+</body></html>

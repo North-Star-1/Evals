@@ -44,11 +44,11 @@ Run `09a2e3ea-45fe-4484-aea1-94d4b79f5257` completed in 28.61 seconds through **
 
 Both sham controls passed exactly. The trace recorded all expected spans, including capture, intervention, and artifact publication. The mean drop was 10.67 percentage points across these two prompts. This run covers one intervention site and estimates no sampling uncertainty. The earlier standalone CPU float32 run used the same site and prompts and recorded a 12.35 percentage-point drop.
 
-[Live report capture](../../../neutrino-live/live-ablation/report.png) · [Trace capture](../../../neutrino-live/live-ablation/trace.png) · [Evidence ZIP](../../../neutrino-live/live-ablation/evidence.zip) · [Prior CPU measurements](../../../neutrino-live/ablation-report.json)
+Live report capture (local archive `live-ablation/report.png`) · Trace capture (local archive `live-ablation/trace.png`) · Evidence ZIP (local archive `live-ablation/evidence.zip`) · Prior CPU measurements (local archive `ablation-report.json`)
 
 ### Workspace checks
 
 - In Edge, all four workspace navigation entries rendered their expected sections after developer sign-in.
-- The prior Neutrino prompt comparison returned `4` and `two.` against expected `4`, with scores 1 and 0 and verified evidence exports. [Comparison report](../../../neutrino-live/qwen-prompt-comparison/report.png)
-- The 13-file investigation, forensics, release-gate, and governance suite passed 178 tests and skipped 15. Skips required a live PostgreSQL DSN, opt-in trained checkpoint runs, or a test Chromium binary. [Test results](../../../neutrino-live/review-tests.xml)
-- The nine-file registry, compatibility, checkpoint comparison, gray-box, explorer, and CI suite passed 52 tests and skipped 18. Pytest emitted two JUnit metadata warnings for opt-in trained checkpoint tests. [Additional test results](../../../neutrino-live/review-extra-tests.xml)
+- The prior Neutrino prompt comparison returned `4` and `two.` against expected `4`, with scores 1 and 0 and verified evidence exports. Comparison report (local archive `qwen-prompt-comparison/report.png`)
+- The 13-file investigation, forensics, release-gate, and governance suite passed 178 tests and skipped 15. Skips required a live PostgreSQL DSN, opt-in trained checkpoint runs, or a test Chromium binary. Test results (local archive `review-tests.xml`)
+- The nine-file registry, compatibility, checkpoint comparison, gray-box, explorer, and CI suite passed 52 tests and skipped 18. Pytest emitted two JUnit metadata warnings for opt-in trained checkpoint tests. Additional test results (local archive `review-extra-tests.xml`)

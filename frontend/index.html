@@ -5,27 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>EVALS · Investigations</title>
   <link rel="stylesheet" href="/app/styles.css">
+  <link rel="stylesheet" href="/app/workspace.css">
+  <link rel="stylesheet" href="/app/validation.css">
+  <link rel="icon" href="/app/mark.svg">
   <script type="importmap">{"imports":{"yaml":"/app/vendor/yaml/index.js"}}</script>
-  <script type="module" src="/app/src/app.js"></script>
+  <script type="module" src="/app/src/boot.js"></script>
 </head>
 <body>
   <div class="ambient" aria-hidden="true"><span class="glow g1"></span><span class="glow g2"></span><span class="grid"></span></div>
   <aside class="rail">
-    <a class="wordmark" href="/app/"><span>EVALS<span class="sub">WORKSPACE · v0.5</span></span></a>
+    <a class="wordmark" href="/" aria-label="EVALS home"><span>EVALS<span class="sub">WORKSPACE · v0.5</span></span></a>
     <p class="rlabel">Workspace</p>
     <nav aria-label="Workspace">
       <a href="#investigations"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 14 14"/></svg>Investigations</a>
       <a href="#forensics"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="3" cy="8" r="1.6"/><circle cx="8" cy="3.5" r="1.6"/><circle cx="8" cy="12.5" r="1.6"/><circle cx="13" cy="8" r="1.6"/><path d="M4.4 7.1 6.6 4.4M4.4 8.9 6.6 11.6M9.4 4.4 11.6 7.1M9.4 11.6 11.6 8.9"/></svg>Model forensics</a>
+      <a href="#validation" id="validation-nav" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M2 14V7m4 7V3m4 11v-4m4 4V6M8 4l2 2 4-5"/></svg>Validation lab</a>
       <a href="#projects"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2 13 4v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/><path d="M5.8 8 7.3 9.5 10.4 6.3"/></svg>Deployment assurance</a>
-      <a href="#reference">Reference verification</a>
-      <a href="#drift">Drift dashboard</a>
+      <a href="#reference"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2"/><path d="m5 8 2 2 4-4"/></svg>Reference verification</a>
+      <a href="#drift"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M0 9h4l2-6 3 10 2-6 2 2h3"/></svg>Drift dashboard</a>
     </nav>
-    <form id="connection" class="conn">
-      <label for="token">Access token</label>
-      <input id="token" type="password" autocomplete="off" required>
+    <div class="resources"><a href="/app/site.html#example" target="_blank" rel="noopener">Experiment guide ↗</a><a href="/docs" target="_blank" rel="noopener">API docs ↗</a></div>
+    <form id="connection" class="conn" hidden>
+      <div id="workspace-credentials"><label for="token">Access token</label>
+      <input id="token" placeholder="Paste your token" type="password" autocomplete="off" required></div>
       <div class="conn-actions">
-        <button class="btn primary">Connect</button>
-        <button id="disconnect" type="button" class="btn secondary">Disconnect</button>
+        <button id="connect" class="btn primary">Connect</button>
+        <button id="disconnect" hidden type="button" class="btn secondary">Disconnect</button>
       </div>
       <p id="session" class="hint" role="status">Connect with a control-plane token.</p>
     </form>
@@ -37,11 +42,23 @@
         <h1 id="workspace-title">Investigations</h1>
       </div>
       <div class="topbar-actions">
-        <span class="chip">v0.5 · local</span>
+        <button class="btn secondary small" type="button" id="models">Models</button>
+        <button class="btn secondary small" type="button" id="watch">▷ Watch demo · 0:30</button>
+        <button class="btn secondary small" type="button" id="guide">Quick guide</button>
         <button id="new-investigation" type="button" class="secondary btn small" disabled>New investigation</button>
       </div>
     </div>
-    <p id="notice" role="status" aria-live="polite">Ready to connect.</p>
+    <p id="notice" role="status" aria-live="polite">Checking workspace access…</p>
+    <nav class="workflow" id="workflow" aria-label="Investigation steps">
+      <button type="button" data-step="connect">01 <span>Connect model</span></button>
+      <button type="button" data-step="design">02 <span>Design</span></button>
+      <button type="button" data-step="inspect">03 <span>Inspect</span></button>
+      <button type="button" data-step="test">04 <span>Test hypothesis</span></button>
+      <button type="button" data-step="evidence">05 <span>Visualize</span></button>
+      <button type="button" data-step="reproduce">06 <span>Reproduce</span></button>
+    </nav>
+    <p class="hint" id="step-hint" role="status">Choose a model to design your investigation.</p>
+    <section id="validation" hidden aria-label="Validation lab"></section>
     <section id="drift-workspace" aria-label="Drift dashboard" hidden>
       <section class="card reference-card">
         <form id="drift-form">
@@ -130,7 +147,7 @@
       </section>
     </section>
     <section id="investigations" aria-label="Investigations">
-      <div id="instrument" class="instrument card" data-state="idle" role="img" aria-label="Investigation pipeline: target, plan, run, challenge, finding">
+      <div id="instrument" hidden class="instrument card" data-state="idle" role="img" aria-label="Investigation pipeline: target, plan, run, challenge, finding">
         <div class="inst-hd">
           <span class="inst-title"><span class="live-dot"></span>Investigation pipeline</span>
           <span class="inst-meta">target → plan → run → challenge → finding</span>
@@ -139,8 +156,8 @@
           <svg class="pipe" viewBox="0 0 620 118" aria-hidden="true">
             <defs>
               <radialGradient id="pipeSweep" cx="50%" cy="50%" r="50%">
-                <stop offset="0" stop-color="#4DE3D2" stop-opacity=".22"/>
-                <stop offset="1" stop-color="#4DE3D2" stop-opacity="0"/>
+                <stop offset="0" stop-color="#FFC454" stop-opacity=".22"/>
+                <stop offset="1" stop-color="#FFC454" stop-opacity="0"/>
               </radialGradient>
               <filter id="pipeGlow" x="-70%" y="-70%" width="240%" height="240%">
                 <feGaussianBlur stdDeviation="2.4" result="blur"/>
@@ -150,9 +167,9 @@
             <rect class="pipe-sweep" x="-160" y="20" width="160" height="64" fill="url(#pipeSweep)"/>
             <path class="pipe-track" d="M52 52H568"/>
             <path id="pipe-flow" class="pipe-flow" d="M52 52H568"/>
-            <g class="pipe-pulse" filter="url(#pipeGlow)"><circle r="2.8" fill="#4DE3D2"><animateMotion dur="4.2s" repeatCount="indefinite"><mpath href="#pipe-flow"/></animateMotion></circle></g>
+            <g class="pipe-pulse" filter="url(#pipeGlow)"><circle r="2.8" fill="#FFC454"><animateMotion dur="4.2s" repeatCount="indefinite"><mpath href="#pipe-flow"/></animateMotion></circle></g>
             <g class="pipe-pulse" filter="url(#pipeGlow)"><circle r="2.2" fill="#F5B94C"><animateMotion dur="4.2s" begin="1.4s" repeatCount="indefinite"><mpath href="#pipe-flow"/></animateMotion></circle></g>
-            <g class="pipe-pulse" filter="url(#pipeGlow)"><circle r="2.2" fill="#4DE3D2"><animateMotion dur="4.2s" begin="2.8s" repeatCount="indefinite"><mpath href="#pipe-flow"/></animateMotion></circle></g>
+            <g class="pipe-pulse" filter="url(#pipeGlow)"><circle r="2.2" fill="#FFC454"><animateMotion dur="4.2s" begin="2.8s" repeatCount="indefinite"><mpath href="#pipe-flow"/></animateMotion></circle></g>
             <g class="pipe-node" data-step="1">
               <circle class="halo" cx="52" cy="52" r="21"/><circle class="ring" cx="52" cy="52" r="15"/><circle class="core" cx="52" cy="52" r="3.6"/>
               <text class="pipe-step" x="52" y="16" text-anchor="middle">01</text>
@@ -334,7 +351,7 @@
           </details>
           <details id="benchmark-review"><summary>Independent review</summary>
             <form id="benchmark-promote">
-              <label>Reference run ID<input id="reference-run" required></label>
+              <label>Reference run ID<input id="benchmark-reference-run" required></label>
               <label>Independent rerun ID<input id="independent-run" required></label>
               <button>Promote selected version</button>
             </form>
@@ -365,7 +382,7 @@
         </div>
         <div class="card-bd">
           <p id="comparison-status" class="hint" role="status" aria-live="polite"></p>
-          <div id="effect-viz" class="effect-viz" hidden></div>
+          <a class="edit-link" href="#investigations">← Return to investigation and edit plan</a><div id="effect-viz" class="effect-viz" hidden></div>
           <div id="comparison-evidence"></div>
           <form id="pilot-close" hidden>
             <label>Evidence limitation<textarea id="pilot-reason" required maxlength="2000"></textarea></label>
@@ -441,7 +458,7 @@
               <div class="field"><label for="fixtures">Fixture versions · JSON object</label><textarea id="fixtures" rows="2" required>{}</textarea></div>
               <div class="field"><label for="tools">Allowed tool inventory · one per line</label><textarea id="tools" rows="2" required></textarea></div>
               <p class="hint">MCP stdio is supported. Network egress is denied. Credentials must reference your test environment.</p>
-              <div class="actions"><button id="refund-sample" type="button" class="secondary btn small">Load refund assurance sample</button><button class="btn primary">Create project</button></div>
+              <div class="actions"><button class="btn primary">Create project</button></div>
             </div>
           </form>
         </div>
@@ -545,8 +562,66 @@
         </div></div>
       </section>
     </div>
+    <section id="hypothesis" hidden>
+      <div class="lab-grid">
+        <div>
+          <article class="lab-map card">
+            <div class="lab-eyebrow" id="lab-model"></div>
+            <h2 id="lab-question">Test a prediction</h2>
+            <div id="lab-circuit"></div>
+            <p class="hint">Diagram of the planned operation. Nodes represent the signal path. Individual neuron values are unavailable.</p>
+            <div id="lab-layers" role="group" aria-label="Choose a layer"></div>
+          </article>
+          <div id="lab-input"></div>
+          <details class="lab-drawer"><summary>Model access and permissions</summary><div id="lab-access"></div></details>
+        </div>
+        <div>
+          <form id="forensics-intervention-form" class="card stacked">
+            <div class="card-hd"><h3>What should change?</h3><span class="hint">Controlled intervention</span></div>
+            <div class="card-bd">
+              <div class="comparison-columns">
+                <div><label for="forensics-kind">Intervention</label><select id="forensics-kind"><option value="ablate">Ablate selected activation</option><option value="patch">Patch from donor prompt</option></select></div>
+                <div><label for="forensics-score-token">Score target · single next token</label><input id="forensics-score-token" required maxlength="128"></div>
+              </div>
+              <div class="token-proof"><span id="token-proof"></span><button class="btn secondary small" type="button" id="add-space">Add leading space</button></div>
+              <div class="field"><label for="forensics-donor">Donor prompt · required for patching</label><textarea id="forensics-donor" rows="2" maxlength="8192"></textarea></div>
+              <div class="field"><label for="forensics-donor-tokens">Donor token positions · comma separated</label><input id="forensics-donor-tokens"></div>
+              <div class="field"><label for="forensics-seeds">Matched seeds · comma separated</label><input id="forensics-seeds" value="11,22" required></div>
+              <div class="field"><label for="control-direction">Expected direction · shared with sweep</label>
+                <select id="control-direction"><option value="no_change">No change</option><option value="increase">Increase</option><option value="decrease">Decrease</option></select>
+              </div>
+              <p class="hint">The baseline uses the original prompt. The sham repeats the procedure without changing the signal. The intervention tests your edit.</p>
+              <p class="hint">One site per test. An increase or decrease must exceed 0.001 probability (0.1 percentage points).</p>
+              <div class="actions"><button id="forensics-intervene" class="btn primary" disabled>Compare with controls</button></div>
+            </div>
+          </form>
+
+          <details class="lab-drawer"><summary>Compare multiple sites with a causal sweep</summary>
+            <p>Enter multiple layers or positions in the recipient settings. The sweep tests each site separately.</p>
+          <form id="forensics-sweep-form" class="inline-row">
+            <div class="field"><label for="forensics-sweep-component">Sweep components</label>
+              <select id="forensics-sweep-component" multiple size="3" required><option value="residual" selected>Residual stream</option><option value="attn">Attention output</option><option value="mlp">MLP output</option></select>
+            </div>
+            <div class="field"><label for="forensics-sweep-metric">Scoring metric</label>
+              <select id="forensics-sweep-metric"><option value="next_token_probability">Next-token probability</option><option value="candidate_margin">Candidate margin</option><option value="sequence_log_probability">Sequence log probability</option><option value="sequence_contrast">Sequence contrast</option></select>
+            </div>
+            <div class="field" id="forensics-sweep-foil-field" hidden><label for="forensics-sweep-foil">Foil continuation</label><input id="forensics-sweep-foil" maxlength="128"></div>
+            <div class="field" id="forensics-sweep-reduction-field" hidden><label for="forensics-sweep-reduction">Sequence reduction</label>
+              <select id="forensics-sweep-reduction"><option value="sum">Sum</option><option value="mean">Mean</option></select>
+            </div>
+            <div class="field"><label for="forensics-sweep-direction">Expected direction</label>
+              <select id="forensics-sweep-direction"><option value="no_change">No change</option><option value="increase">Increase</option><option value="decrease">Decrease</option></select>
+            </div>
+            <button id="forensics-sweep-btn" class="btn primary" disabled>Run causal sweep</button>
+          </form>
+
+          </details>
+        </div>
+      </div>
+    </section>
     <section id="forensics" hidden>
-      <div class="section-heading"><p class="hint">Inspect approved model signals and compare scoped interventions against matched controls.</p><span class="chip">access-bound</span></div>
+      <p id="experiment-draft" hidden role="status"></p>
+      <div class="section-heading"><p class="hint">Choose where to measure the model. Capture a summary, then test one site in Step 4.</p><button type="button" class="btn secondary" id="next-test">Test hypothesis →</button></div>
       <div class="columns">
         <div>
           <form id="forensics-capabilities-form" class="card">
@@ -565,12 +640,18 @@
               </div>
             </div>
           </form>
-          <div class="card stacked"><div class="card-hd"><h3>Resolved capability</h3></div><pre id="forensics-capabilities">No capabilities resolved.</pre></div>
+          <details class="lab-drawer"><summary>Technical permissions</summary><pre id="forensics-capabilities">No capabilities resolved.</pre></details>
         </div>
         <div>
           <form id="forensics-capture-form" class="card">
-            <div class="card-hd"><h3>Capture activation summaries</h3><span class="hint">bounded</span></div>
+            <div class="card-hd"><h3 id="site-title">Capture activation summaries</h3><span class="hint">zero-based indices</span></div>
             <div class="card-bd">
+              <div id="token-alignment" hidden>
+                <strong>Token alignment</strong>
+                <div><span>Donor</span> The color of <mark>grass</mark> is</div>
+                <div><span>Recipient</span> The color of <mark>snow</mark> is</div>
+                <small>Position 3 · Count from zero</small>
+              </div>
               <div class="field"><label for="forensics-prompt">Experiment prompt</label><textarea id="forensics-prompt" required maxlength="8192" rows="3"></textarea></div>
               <div class="comparison-columns">
                 <div><label for="forensics-layers">Layer indices · comma separated</label><input id="forensics-layers" value="0" required></div>
@@ -580,24 +661,18 @@
                 <div><label for="forensics-retention">Retention · seconds</label><input id="forensics-retention" type="number" min="1" max="2592000" value="3600" required></div>
               </div>
               <label class="check"><input id="forensics-raw" type="checkbox"> Retain scoped raw tensors · requires export permission</label>
-              <div class="actions"><button id="forensics-capture" class="btn primary" disabled>Capture activation summaries</button></div>
+              <div id="inspect-only">
+              <label for="inspect-score">Optional next token for a saved inspection</label><input id="inspect-score" maxlength="128">
+              <details class="lab-drawer">
+                <summary>Align a donor for saved inspection</summary>
+                <label for="inspect-donor">Donor prompt</label><textarea id="inspect-donor" maxlength="8192"></textarea>
+                <label for="inspect-donor-tokens">Donor token positions · comma separated</label><input id="inspect-donor-tokens">
+              </details>
+              <p class="hint">Leave the score empty for a temporary capture. Raw tensor capture is always temporary.</p>
+              <div class="actions"><button id="forensics-capture" class="btn primary" disabled>Capture activation summaries</button></div></div>
             </div>
           </form>
-          <form id="forensics-intervention-form" class="card stacked">
-            <div class="card-hd"><h3>Controlled intervention</h3><span class="hint">matched controls</span></div>
-            <div class="card-bd">
-              <div class="comparison-columns">
-                <div><label for="forensics-kind">Intervention</label><select id="forensics-kind"><option value="ablate">Ablate selected activation</option><option value="patch">Patch from donor prompt</option></select></div>
-                <div><label for="forensics-score-token">Score target · single next token</label><input id="forensics-score-token" required maxlength="128"></div>
-              </div>
-              <div class="field"><label for="forensics-donor">Donor prompt · required for patching</label><textarea id="forensics-donor" rows="2" maxlength="8192"></textarea></div>
-              <div class="field"><label for="forensics-donor-tokens">Donor token positions · comma separated</label><input id="forensics-donor-tokens"></div>
-              <div class="field"><label for="forensics-seeds">Matched seeds · comma separated</label><input id="forensics-seeds" value="11,22" required></div>
-              <p class="hint">Uses the first selected layer and token position. Effect is the change in target-token probability under the selected intervention.</p>
-              <div class="actions"><button id="forensics-intervene" class="btn primary" disabled>Compare with controls</button></div>
-            </div>
-          </form>
-          <div class="card stacked"><div class="card-hd"><h3>Result</h3></div><pre id="forensics-result">No experiment results.</pre><div id="forensics-viz" class="forensics-viz" hidden></div></div>
+          <div class="card stacked"><div class="card-hd"><h3>Result</h3></div><div id="forensics-viz" class="forensics-viz" hidden></div><details class="lab-drawer" open><summary>Capture record</summary><pre id="forensics-result">No experiment results.</pre></details></div>
         </div>
       </div>
       <form id="forensics-result-form" class="monitor card"><div class="card-bd inline-row">
@@ -608,22 +683,6 @@
       <div id="forensics-explorer-panel" class="card stacked">
         <div class="card-hd"><h3>Interactive model explorer</h3></div>
         <div class="card-bd">
-          <form id="forensics-sweep-form" class="inline-row">
-            <div class="field"><label for="forensics-sweep-component">Sweep components</label>
-              <select id="forensics-sweep-component" multiple size="3" required><option value="residual" selected>Residual stream</option><option value="attn">Attention output</option><option value="mlp">MLP output</option></select>
-            </div>
-            <div class="field"><label for="forensics-sweep-metric">Scoring metric</label>
-              <select id="forensics-sweep-metric"><option value="next_token_probability">Next-token probability</option><option value="candidate_margin">Candidate margin</option><option value="sequence_log_probability">Sequence log probability</option><option value="sequence_contrast">Sequence contrast</option></select>
-            </div>
-            <div class="field" id="forensics-sweep-foil-field" hidden><label for="forensics-sweep-foil">Foil continuation</label><input id="forensics-sweep-foil" maxlength="128"></div>
-            <div class="field" id="forensics-sweep-reduction-field" hidden><label for="forensics-sweep-reduction">Sequence reduction</label>
-              <select id="forensics-sweep-reduction"><option value="sum">Sum</option><option value="mean">Mean</option></select>
-            </div>
-            <div class="field"><label for="forensics-sweep-direction">Expected direction</label>
-              <select id="forensics-sweep-direction"><option value="no_change">No change</option><option value="increase">Increase</option><option value="decrease">Decrease</option></select>
-            </div>
-            <button id="forensics-sweep-btn" class="btn primary" disabled>Run causal sweep</button>
-          </form>
           <div class="columns stacked">
             <div><h4>Model architecture</h4><div id="explorer-arch"><p class="hint">Select a target to inspect architecture.</p></div></div>
             <div><h4>Sweep results</h4><div id="explorer-heatmap-view"><p class="hint">Run a sweep to inspect the retained cell effects and controls.</p></div></div>
@@ -640,5 +699,47 @@
       </div>
     </section>
   </main>
+  <dialog id="help" aria-labelledby="guide-title">
+    <form method="dialog"><button class="btn secondary small">Close</button></form>
+    <h2 id="guide-title">Quick guide</h2>
+    <p>Local mode signs you in as the developer. For a shared server, use your workspace token. Open Models to connect a checkpoint or select an existing one.</p>
+    <dl>
+      <dt>Investigations</dt><dd>Choose a model, define a test and review the resulting finding.</dd>
+      <dt>Model forensics</dt><dd>Inspect available signals for an approved target.</dd>
+      <dt>Deployment assurance</dt><dd>Create a project, validate a contract and run a campaign.</dd>
+      <dt>Reference verification</dt><dd>Open a reviewed finding by ID and revision to build a reference contract.</dd>
+      <dt>Drift dashboard</dt><dd>Enter a signed decision ID to review changes since release.</dd>
+    </dl>
+    <a href="/app/site.html#example" target="_blank" rel="noopener">Choose an experiment ↗</a>
+  </dialog>
+<dialog id="model-directory" aria-labelledby="model-heading">
+  <form method="dialog"><button class="btn secondary small">Close</button></form>
+  <h2 id="model-heading">Model access</h2>
+    <p>Choose a registered checkpoint or import one from a private repository.</p>
+    <div id="model-inventory"></div>
+    <p id="import-disabled" class="hint">Connect to a workspace with model import permission.</p>
+    <form id="import-checkpoint" hidden autocomplete="off">
+      <fieldset id="import-fields">
+        <legend>Connect a private model</legend>
+        <label for="repo-url">Hugging Face or GitHub link</label>
+        <input id="repo-url" type="url" maxlength="350" required placeholder="https://huggingface.co/owner/model">
+        <p class="hint" id="provider-note">Use a repository link or a GitHub release link.</p>
+        <label for="repo-secret">Repository read token</label>
+        <input id="repo-secret" type="password" autocomplete="new-password" maxlength="4096" required placeholder="Read-only API key">
+        <p class="hint">The server uses the key for this download only. Files stay in the workspace cache and are available to authorized users in this tenant.</p>
+        <details><summary>Supported files and limits</summary>
+          <p>A compatible base checkpoint with config.json, tokenizer.json and a single model.safetensors. Maximum total size 8 GiB. GitHub requires individual release assets. No repository code is run.</p>
+        </details>
+        <button class="btn primary" type="submit">Connect model</button>
+      </fieldset>
+    </form>
+    <p id="import-status" role="status" aria-live="polite"></p>
+</dialog>
+<dialog id="walkthrough" aria-labelledby="demo-title">
+  <form method="dialog"><b id="demo-title">Investigation walkthrough</b><button class="action">Close ×</button></form>
+  <video controls playsinline preload="none" poster="/app/workflow.png" src="/app/workflow.mp4" aria-label="Silent, captioned walkthrough of a model investigation"></video>
+  <details><summary>Read the walkthrough</summary><p>Choose an approved checkpoint, select white-box access and check capabilities. Align the token positions in your two prompts. Patch donor activations and run a sweep. Compare candidate margins against controls. Freeze one site for validation on unseen pairs, then share the plan and run history for independent review. The values shown are illustrative.</p></details>
+</dialog>
+<script type="module" src="/app/src/video.js"></script>
 </body>
 </html>

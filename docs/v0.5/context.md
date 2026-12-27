@@ -18,7 +18,7 @@ The integration branch contains the pinned v0.4.1 source `56225d316ab079a0664d3a
 
 The focused Part 01, compiler, authenticated-reference and worker suites passed 83 tests on Windows, Python 3.10 and SQLite. The two opt-in trained GPT-2 worker tests passed in a separate run. The pinned GPT-2 and Qwen baseline references both passed offline on CPU. The tests cover direct replacement, missing measurements, wrong donor, expiry, changed signatures or trust roots, conflicting signed identities and missing source at compile and activation. See the [A01 evidence](acceptance-tests.md#a01) for commands and results.
 
-The local GPT-2 reference archive verified 160 arm measurements across ten groups and two runs. Its review intake still awaits an authenticated independent agreement and an authoritative signed package. The successful authenticated API test uses isolated actors, a test signing key and stubbed inference. The compiler and activation path reject a missing package and a package labeled synthetic. Track v0.4.1 Gate 4 and the external pilot in the [upstream release record](../v0.4.1/release-evidence.md).
+The local GPT-2 reference archive verified 160 arm measurements across ten groups and two runs. Its review intake still awaits an authenticated independent agreement and an authoritative signed package. The successful authenticated API test uses isolated actors, a test signing key and stubbed inference. The compiler and activation path reject a missing package and a package labeled synthetic. Track v0.4.1 Gate 4 and the external pilot in the [upstream release record](https://github.com/North-Star-1/Evals/blob/4e6544f855760c80dde68ff311b9d00ff9ff2515/docs/v0.4.1/release-evidence.md).
 
 ## Part 02 version store and handoff
 

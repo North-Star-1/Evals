@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,10 @@ from backend.core.forensics import TokenAlignmentError, validate_revision
 from backend.core.forensics_scoring import compute_distribution_metrics, summarize_discovery
 from backend.core.investigation_redaction import redact_investigation
 from backend.core.model_registry import ApprovedCheckpoint, ArchitectureSpec, detect_architecture, resolve_approved_checkpoint
+
+
+# Process-local numerical test observer. No API or environment switch.
+_score_observer = ContextVar("evals_score_observer", default=None)
 
 
 def classify_intervention_site(
@@ -406,7 +411,8 @@ class TransformerForensicsAdapter:
     def _score_tokens(self, encoded: list[int]) -> dict[str, Any]:
         """Score single-token or multi-token target continuation under current hooks."""
         logits = self.continuation_logits(encoded)
-        per_token = [float(row.log_softmax(dim=-1)[token_id].item()) for row, token_id in zip(logits, encoded, strict=True)]
+        # Accumulate the full vocabulary in FP64 without changing model inference precision.
+        per_token = [float(row.double().log_softmax(dim=-1)[token_id].item()) for row, token_id in zip(logits, encoded, strict=True)]
         total = sum(per_token)
         result = {
             "score": math.exp(total), "log_prob": total,
@@ -517,6 +523,10 @@ class TransformerForensicsAdapter:
                     result.update(score=target_score - foil_score, target_score=target_score, foil_score=foil_score,
                                   foil_token_count=len(foil), foil_per_token_log_probs=foil_scored["per_token_log_probs"])
                 result["_logits"] = scored["logits"]
+                observer = _score_observer.get()
+                if observer is not None:
+                    observer(self.prompt, self.patch_prompt, seed, dict(intervention or {}),
+                             encoded[0], foil[0] if foil else None, tuple(scored["logits"]), self.tokens[0].tolist())
                 return result
             finally:
                 self.clear_hooks()

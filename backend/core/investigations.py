@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import Field, StringConstraints, model_serializer, model_validator
 
+from backend.core.hypothesis import classify_effect
 from backend.core.forensics_adapter import TransformerForensicsAdapter
 from backend.core.forensics_service import ForensicsService, ForensicsTarget
 from backend.core.gray_box import GrayBoxAdapter, unavailable
@@ -152,11 +153,13 @@ def compare(
             )
             if effect is not None and (baseline_revision is None) != (changed_revision is None):
                 revision_incomplete = True
-            counterexample = effect is not None and {
-                "decrease": effect >= 0, "increase": effect <= 0, "no_change": effect != 0,
-            }[plan.expected_direction]
+            status = classify_effect(
+                effect, plan.expected_direction, 0,
+                valid=not revision_drift and (baseline_revision is None) == (changed_revision is None),
+            )
+            counterexample = status == "contradicted"
             pairs.append({
-                **pair, "effect": effect, "counterexample": counterexample,
+                **pair, "effect": effect, "counterexample": counterexample, "hypothesis_status": status,
                 "revision_drift": revision_drift,
             })
     effects = [pair["effect"] for pair in pairs if pair["effect"] is not None]

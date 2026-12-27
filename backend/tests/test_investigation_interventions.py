@@ -198,7 +198,8 @@ def test_report_preserves_sham_controls_alignment_and_held_out_counterexamples(o
         if pair["input_id"] == "held-out":
             assert pair["group"] == "held_out"
             assert pair["effect"] == 0
-            assert pair["counterexample"] is True
+            assert pair["counterexample"] is None
+            assert pair["hypothesis_status"] == "inconclusive"
         else:
             assert pair["group"] == "repeatability"
             assert pair["effect"] == pytest.approx(0.375)
